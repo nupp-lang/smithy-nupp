@@ -1,0 +1,82 @@
+#!/bin/sh
+# Compiler wrapper for this repository.
+#
+# Every build, test, run, bench, check, and fmt command goes through here. It
+# resolves the compiler from NUPP_HOME, refuses any compiler whose commit is not
+# the one nupp.pin.json pins, runs the smithy.compat guard when that package
+# exists, and then replaces itself with the compiler.
+#
+# Exit codes: 64 for an unusable NUPP_HOME or pin file, 65 for a refused
+# compiler, otherwise the compiler's own exit code.
+set -eu
+
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+PIN_FILE="$ROOT/nupp.pin.json"
+
+if [ -z "${NUPP_HOME:-}" ]; then
+    echo "bin/nupp: NUPP_HOME is not set; set it to a Nupp checkout" >&2
+    exit 64
+fi
+if [ ! -x "$NUPP_HOME/bin/nupp" ]; then
+    echo "bin/nupp: NUPP_HOME ($NUPP_HOME) does not hold an executable bin/nupp" >&2
+    exit 64
+fi
+COMPILER="$NUPP_HOME/bin/nupp"
+
+# Fail closed: an option may take a value, so no later word is trusted as the
+# subcommand. The guard is skipped only when the first argument is itself an
+# unguarded subcommand, or when every argument is a dash option (or none).
+case "${1:-}" in
+    version|help|clean) exec "$COMPILER" "$@" ;;
+esac
+only_options=yes
+for arg in "$@"; do
+    case "$arg" in
+        -*) ;;
+        *) only_options=no; break ;;
+    esac
+done
+if [ "$only_options" = yes ]; then
+    exec "$COMPILER" "$@"
+fi
+
+if [ ! -f "$PIN_FILE" ]; then
+    echo "bin/nupp: nupp.pin.json is missing at $PIN_FILE" >&2
+    exit 64
+fi
+expected=$(sed -n 's/.*"compilerCommit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PIN_FILE" | head -n 1)
+case "$expected" in
+    *[!0-9a-f]*|'') valid=no ;;
+    *) if [ ${#expected} -eq 40 ]; then valid=yes; else valid=no; fi ;;
+esac
+if [ "$valid" != yes ]; then
+    echo "bin/nupp: nupp.pin.json compilerCommit is not 40 lowercase hexadecimal characters" >&2
+    exit 64
+fi
+
+if ! actual=$(git -C "$NUPP_HOME" rev-parse HEAD 2>/dev/null); then
+    echo "bin/nupp: NUPP_HOME ($NUPP_HOME) is not a git checkout" >&2
+    exit 64
+fi
+if [ "$actual" != "$expected" ]; then
+    echo "bin/nupp: compiler commit mismatch: expected $expected, actual $actual" >&2
+    exit 65
+fi
+
+NUPP_COMPILER_COMMIT=$actual
+NUPP_PIN_FILE=$PIN_FILE
+export NUPP_COMPILER_COMMIT NUPP_PIN_FILE
+
+# The guard runs with the checkout's own compiler, never this wrapper, from the
+# smithy-compat package so its module name resolves from that include root.
+if [ -f "$ROOT/packages/smithy-compat/src/smithy/compat/main.nupp" ]; then
+    status=0
+    output=$(cd "$ROOT/packages/smithy-compat" && "$COMPILER" run src/smithy/compat/main.nupp pin 2>&1) || status=$?
+    if [ "$status" -ne 0 ]; then
+        printf '%s\n' "$output" >&2
+        echo "bin/nupp: compatibility guard refused the compiler (exit $status)" >&2
+        exit 65
+    fi
+fi
+
+exec "$COMPILER" "$@"
