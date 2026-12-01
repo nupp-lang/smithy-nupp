@@ -67,6 +67,12 @@ refusesDifferentCompilerCommit() {
     # An option before the subcommand does not skip the guard.
     run "$repo" env NUPP_HOME="$STUB" sh "$repo/bin/nupp" --verbose build
     [ "$STATUS" -eq 65 ] || fail $name "--verbose build exited $STATUS, want 65"
+    # A value-taking option before the subcommand does not skip the guard.
+    run "$repo" env NUPP_HOME="$STUB" sh "$repo/bin/nupp" --manifest x.lua build
+    [ "$STATUS" -eq 65 ] || fail $name "--manifest x.lua build exited $STATUS, want 65"
+    run "$repo" env NUPP_HOME="$STUB" sh "$repo/bin/nupp" -C packages build
+    [ "$STATUS" -eq 65 ] || fail $name "-C packages build exited $STATUS, want 65"
+    [ ! -s "$LOG" ] || fail $name "an option value started the compiler"
     # The exact pinned commit is accepted and the arguments reach the compiler.
     repo=$(make_repo matching "$(pin_json "$STUB_COMMIT")")
     run "$repo" env NUPP_HOME="$STUB" sh "$repo/bin/nupp" build --flag

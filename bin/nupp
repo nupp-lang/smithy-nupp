@@ -23,7 +23,9 @@ if [ ! -x "$NUPP_HOME/bin/nupp" ]; then
 fi
 COMPILER="$NUPP_HOME/bin/nupp"
 
-# The subcommand is the first argument that is not an option.
+# Fail closed: the first non-option word is taken as the subcommand, and only a
+# known unguarded one (or no word at all) skips the guard. An option's value
+# (as in '-C dir build') is therefore never mistaken for an unguarded command.
 subcommand=""
 for arg in "$@"; do
     case "$arg" in
@@ -33,8 +35,7 @@ for arg in "$@"; do
 done
 
 case "$subcommand" in
-    build|test|run|bench|check|fmt) ;;
-    *) exec "$COMPILER" "$@" ;;
+    ''|version|help|clean) exec "$COMPILER" "$@" ;;
 esac
 
 if [ ! -f "$PIN_FILE" ]; then
