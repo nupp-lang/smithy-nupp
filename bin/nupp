@@ -23,20 +23,22 @@ if [ ! -x "$NUPP_HOME/bin/nupp" ]; then
 fi
 COMPILER="$NUPP_HOME/bin/nupp"
 
-# Fail closed: the first non-option word is taken as the subcommand, and only a
-# known unguarded one (or no word at all) skips the guard. An option's value
-# (as in '-C dir build') is therefore never mistaken for an unguarded command.
-subcommand=""
+# Fail closed: an option may take a value, so no later word is trusted as the
+# subcommand. The guard is skipped only when the first argument is itself an
+# unguarded subcommand, or when every argument is a dash option (or none).
+case "${1:-}" in
+    version|help|clean) exec "$COMPILER" "$@" ;;
+esac
+only_options=yes
 for arg in "$@"; do
     case "$arg" in
         -*) ;;
-        *) subcommand=$arg; break ;;
+        *) only_options=no; break ;;
     esac
 done
-
-case "$subcommand" in
-    ''|version|help|clean) exec "$COMPILER" "$@" ;;
-esac
+if [ "$only_options" = yes ]; then
+    exec "$COMPILER" "$@"
+fi
 
 if [ ! -f "$PIN_FILE" ]; then
     echo "bin/nupp: nupp.pin.json is missing at $PIN_FILE" >&2
