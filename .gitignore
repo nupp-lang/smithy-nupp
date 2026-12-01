@@ -1,0 +1,4 @@
+/packages/*/build/
+/services/slice/build/out/
+/.rocks/
+/build/

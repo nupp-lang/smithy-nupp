@@ -1,0 +1,127 @@
+#!/bin/sh
+# Writes and verifies the repository's Nupp manifests: the root nupp.lua, one
+# nupp.lua per package under packages/, and services/slice/nupp.lua.
+#
+#   sh scripts/bootstrap.sh            write missing manifests; exit 3 on a differing one
+#   sh scripts/bootstrap.sh --force    overwrite every manifest with its generated content
+#   sh scripts/bootstrap.sh --verify   write nothing; exit 1 naming the first drifted manifest
+#
+# Nupp resolves imports only from the project root and its include roots, and the
+# manifest has no test-only include key. So each package keeps two lists, its
+# source roots and its test roots, and include is src, then the source roots,
+# then the test roots.
+set -eu
+
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+
+# Fixed dependency order, shared with check-all.sh.
+PACKAGES="smithy-model smithy-compat smithy-schema smithy-http smithy-codec smithy-binding smithy-endpoints smithy-client smithy-dynamic smithy-transport smithy-aws smithy-endpoint-compiler smithy-codegen smithy-conformance"
+
+# The src roots of a package's transitive architecture dependencies, in
+# dependency order.
+src_roots() {
+    case "$1" in
+        smithy-schema) echo "../smithy-model/src" ;;
+        smithy-transport) echo "../smithy-http/src" ;;
+        smithy-endpoints) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src" ;;
+        smithy-codec) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src" ;;
+        smithy-binding) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src ../smithy-codec/src" ;;
+        smithy-client) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src ../smithy-codec/src" ;;
+        smithy-dynamic) echo "$(src_roots smithy-client) ../smithy-client/src" ;;
+        smithy-endpoint-compiler) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src" ;;
+        smithy-aws) echo "$(src_roots smithy-client) ../smithy-binding/src ../smithy-client/src" ;;
+        smithy-codegen) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src ../smithy-endpoint-compiler/src" ;;
+        *) echo "" ;;
+    esac
+}
+
+# Roots only a package's own test suites import.
+test_roots() {
+    case "$1" in
+        smithy-client) echo "tests/helpers" ;;
+        smithy-dynamic) echo "../smithy-client/tests/helpers" ;;
+        smithy-transport) echo "tests/helpers" ;;
+        smithy-aws) echo "../smithy-transport/src ../smithy-transport/tests/helpers" ;;
+        smithy-codegen) echo "../smithy-codec/src ../smithy-binding/src ../smithy-client/src ../smithy-aws/src" ;;
+        *) echo "" ;;
+    esac
+}
+
+SLICE_ROOTS="build/generated/slice ../../packages/smithy-model/src ../../packages/smithy-schema/src ../../packages/smithy-http/src ../../packages/smithy-codec/src ../../packages/smithy-binding/src ../../packages/smithy-endpoints/src ../../packages/smithy-client/src ../../packages/smithy-aws/src ../../packages/smithy-dynamic/src ../../packages/smithy-client/tests/helpers"
+
+# Renders its arguments as a Lua string list body: "a", "b".
+lua_list() {
+    out=""
+    for item in "$@"; do
+        out="$out, \"$item\""
+    done
+    printf '%s' "${out#, }"
+}
+
+root_manifest() {
+    cat <<'EOF'
+return { include = { "scripts" }, tasks = { ["check-all"] = { description = "Check, build, and test every package", argv = { "sh", "scripts/check-all.sh" } }, ["test-wrapper"] = { description = "Test the compiler wrapper", argv = { "sh", "scripts/test-wrapper.sh" } } } }
+EOF
+}
+
+package_manifest() {
+    # shellcheck disable=SC2046 # root lists are space-separated paths without spaces
+    printf 'return { include = { %s }, build = { outDir = "build" } }\n' \
+        "$(lua_list src $(src_roots "$1") $(test_roots "$1"))"
+}
+
+slice_manifest() {
+    # shellcheck disable=SC2086
+    printf 'return { include = { %s }, build = { outDir = "build/out" } }\n' \
+        "$(lua_list $SLICE_ROOTS)"
+}
+
+mode=write
+case "${1:-}" in
+    '') ;;
+    --verify) mode=verify ;;
+    --force) mode=force ;;
+    *) echo "bootstrap.sh: unknown option $1 (use --verify or --force)" >&2; exit 2 ;;
+esac
+if [ $# -gt 1 ]; then
+    echo "bootstrap.sh: expected at most one option" >&2
+    exit 2
+fi
+
+EXPECTED=$(mktemp)
+trap 'rm -f "$EXPECTED"' EXIT
+
+# Applies the mode to one manifest; its content is read from EXPECTED.
+apply() {
+    path=$1
+    target="$ROOT/$path"
+    if [ -f "$target" ] && cmp -s "$EXPECTED" "$target"; then
+        return 0
+    fi
+    case "$mode" in
+        verify)
+            echo "bootstrap.sh: $path differs from its generated content" >&2
+            exit 1 ;;
+        write)
+            if [ -e "$target" ]; then
+                echo "bootstrap.sh: $path differs from its generated content; rerun with --force to restore it" >&2
+                exit 3
+            fi ;;
+    esac
+    mkdir -p "$(dirname -- "$target")"
+    cp "$EXPECTED" "$target"
+    echo "bootstrap.sh: wrote $path"
+}
+
+if [ "$mode" != verify ]; then
+    mkdir -p "$ROOT/packages" "$ROOT/services/slice"
+fi
+
+root_manifest >"$EXPECTED"
+apply nupp.lua
+for pkg in $PACKAGES; do
+    package_manifest "$pkg" >"$EXPECTED"
+    apply "packages/$pkg/nupp.lua"
+done
+slice_manifest >"$EXPECTED"
+apply services/slice/nupp.lua
