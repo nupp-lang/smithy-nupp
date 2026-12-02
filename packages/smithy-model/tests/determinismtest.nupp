@@ -22,11 +22,11 @@ local function sources(): {model.ModelSource}
 end
 
 local function load(): model.Model
-    const loaded, problem = model.ModelLoader.load(sources(), options())
-    if loaded == nil then
-        error(`load failed: ${problem?.kind} ${problem?.pointer}`)
+    const assembler = model.ModelAssembler.create(options())
+    for _, source in ipairs(sources()) do
+        assembler:addSource(source)
     end
-    return loaded as model.Model
+    return assembler:assemble():unwrap()
 end
 
 local function ids(list: {model.ShapeId}): string
@@ -78,18 +78,15 @@ function suite.parallelLoadsShareNoState(): nil
         bodies[index] = || -> fingerprint(load())
     end
     bodies[9] = function(): string
-        const _, problem = model.ModelLoader.load(
-            {model.ModelSource(label = "sensitive.json", path = "tests/fixtures/malformed/sensitive.json")},
-            options()
-        )
-        return problem?.kind ?? "none"
+        const result = model.ModelAssembler.create(options()):addImport("tests/fixtures/sensitive.json"):assemble()
+        return result.events[1]?.id ?? "none"
     end
     const values, errors = coroutine.gather(bodies)
     test.eq(next(errors), nil)
     for index = 1, 8 do
         test.eq(values[index], expected)
     end
-    test.eq(values[9], "UnknownTarget")
+    test.eq(values[9], "Model.UnknownTarget")
     test.eq(fingerprint(load()), expected)
 end
 

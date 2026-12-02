@@ -1,12 +1,13 @@
 --[[
-smithy.model: shape identifiers, the interned shape graph, and the bounded
-Smithy 2.0 JSON AST loader. Packages import this module, never a file below it.
+smithy.model: shape identifiers, the interned shape graph, validation events,
+and ModelAssembler, the bounded Smithy 2.0 JSON AST loader. Packages import this
+module, never a file below it.
 ]]
 module smithy.model
 
 local shapeid = require("smithy.model.shapeid")
 local shape = require("smithy.model.shape")
-local errors = require("smithy.model.errors")
+local validation = require("smithy.model.validation")
 local limits = require("smithy.model.limits")
 local source = require("smithy.model.source")
 local model = require("smithy.model.model")
@@ -32,7 +33,14 @@ export type LoadOptions = source.LoadOptions
 export const LoadOptions = source.LoadOptions
 export type LoadLimits = limits.LoadLimits
 export const LoadLimits = limits.LoadLimits
-export type LoadError = errors.LoadError
-export const LoadError = errors.LoadError
-export type LoadErrorKind = errors.LoadErrorKind
-export const ModelLoader = require("smithy.model.loader")
+export type Severity = validation.Severity
+export type SourceLocation = validation.SourceLocation
+export const SourceLocation = validation.SourceLocation
+export type ValidationEvent = validation.ValidationEvent
+export const ValidationEvent = validation.ValidationEvent
+export type ValidatedResult = validation.ValidatedResult
+export const ValidatedResult = validation.ValidatedResult
+export type Validator = validation.Validator
+local assembler = require("smithy.model.assembler")
+export type ModelAssembler = assembler.ModelAssembler
+export const ModelAssembler = assembler.ModelAssembler

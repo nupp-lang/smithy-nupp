@@ -21,14 +21,10 @@ local function fixture(_: Invocation): any
 end
 
 local function loadSliceModel(_: any, _: Invocation): any
-    const loaded, problem = model.ModelLoader.load(
-        {model.ModelSource(label = "slice.json", path = SLICE)},
-        model.LoadOptions(declaredRoots = {"tests/fixtures"}, limits = model.LoadLimits.defaults())
-    )
-    if loaded == nil then
-        error(`load failed: ${problem?.kind}`)
-    end
-    return loaded
+    return model.ModelAssembler.create(model.LoadOptions(declaredRoots = {"tests/fixtures"}, limits = model.LoadLimits.defaults()))
+        :addImport(SLICE)
+        :assemble()
+        :unwrap()
 end
 
 local function decodeSlice(text: any, _: Invocation): any

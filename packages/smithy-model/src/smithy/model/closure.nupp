@@ -5,8 +5,8 @@ module smithy.model.closure
 
 const {type ShapeId} = require("smithy.model.shapeid")
 const {type Shape, type ShapeKind} = require("smithy.model.shape")
-const {type LoadError} = require("smithy.model.errors")
-const {LoadError} = require("smithy.model.errors")
+const {type ValidationEvent} = require("smithy.model.validation")
+const validation = require("smithy.model.validation")
 
 const SINGLE: {[string]: boolean} = {
     input = true, output = true, create = true, put = true, read = true, update = true, delete = true, list = true,
@@ -50,10 +50,10 @@ end
 
 --- Walks operations, resources, errors, inputs, outputs and member targets
 --- breadth-first from the service, marking an ID visited when it is queued.
-export function compute(shapes: {[string]: Shape}, service: ShapeId): ({ShapeId}?, LoadError?)
+export function compute(shapes: {[string]: Shape}, service: ShapeId): ({ShapeId}?, ValidationEvent?)
     const start = shapes[service:tostring()]
     if start == nil or start.kind ~= "service" then
-        return nil, LoadError(kind = "ServiceNotFound", file = "", pointer = "", detail = `${service:tostring()} is not a service shape in the model`)
+        return nil, validation.failure("Model.ServiceNotFound", service, `${service:tostring()} is not a service shape in the model`, "", "")
     end
     const queue: {ShapeId} = {start.id}
     const visited: {[string]: boolean} = {[start.id:tostring()] = true}

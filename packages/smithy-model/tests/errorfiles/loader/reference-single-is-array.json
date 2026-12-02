@@ -1,0 +1,13 @@
+{
+    "smithy": "2.0",
+    "shapes": {
+        "example#O": {
+            "type": "operation",
+            "input": [
+                {
+                    "target": "smithy.api#Unit"
+                }
+            ]
+        }
+    }
+}

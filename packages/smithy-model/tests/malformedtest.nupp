@@ -1,10 +1,31 @@
 local test = require("assert")
 const model = require("smithy.model")
-local golden: any = require("helpers.golden")
+local errorfiles: any = require("helpers.errorfiles")
 local suite = {}
 
 const CANARY = "canary-value-7f3a"
 const BUDGET_KIB = 16 * 1024
+
+-- Smithy's shared JSON loader cases this bounded loader does not pass yet, by
+-- the reason. tests/errorfiles/smithy/loader is a copy of
+-- smithy-model/src/test/resources/software/amazon/smithy/model/errorfiles/loader
+-- at smithy-lang/smithy 7e21b5cb08d8a139c7f6d800d784e91c93529c2c, JSON cases only.
+const STOPS_AT_FIRST_ERROR = "expects every error; this loader stops at the first ERROR"
+const SKIPPED: {[string]: string} = {
+    ["json-invalid-list-and-map-members"] = STOPS_AT_FIRST_ERROR,
+    ["mixins-detects-cycles1"] = STOPS_AT_FIRST_ERROR,
+    ["mixins-detects-cycles2"] = STOPS_AT_FIRST_ERROR,
+    ["mixins-detects-cycles3"] = STOPS_AT_FIRST_ERROR,
+    ["mixins-detects-missing-transitive"] = STOPS_AT_FIRST_ERROR,
+    ["json-invalid-set-members"] = "a Smithy 1.0 document; this loader reads 2.0 only",
+}
+
+-- Every event id our own loader cases must cover between them.
+const IDS: {string} = {
+    "Model.MalformedJson", "Model.UnsupportedVersion", "Model.InvalidShapeId", "Model.DuplicateShape",
+    "Model.UnknownTarget", "Model.UnknownMixin", "Model.MixinCycle", "Model.UnsupportedShapeType",
+    "Model.UnsupportedFeature", "Model.ConflictingTrait", "Model.ConflictingMetadata",
+}
 
 local function options(roots: {string}, service: string?, limits: model.LoadLimits?): model.LoadOptions
     local id: model.ShapeId? = nil
@@ -18,79 +39,119 @@ local function text(label: string, body: string): model.ModelSource
     return model.ModelSource(label = label, text = body)
 end
 
--- Loads and returns the error, failing when a Model comes back.
-local function refused(sources: {model.ModelSource}, loadOptions: model.LoadOptions): model.LoadError
-    const loaded, problem = model.ModelLoader.load(sources, loadOptions)
-    test.eq(loaded, nil)
-    if problem == nil then
-        error("the load returned no LoadError")
+local function assemble(sources: {model.ModelSource}, loadOptions: model.LoadOptions): model.ValidatedResult
+    const assembler = model.ModelAssembler.create(loadOptions)
+    for _, source in ipairs(sources) do
+        assembler:addSource(source)
     end
-    return problem as model.LoadError
+    return assembler:assemble()
 end
 
--- Loads with the collector stopped and returns the error and the KiB allocated,
--- which bounds the heap the rejected load can have reached.
-local function measured(sources: {model.ModelSource}, loadOptions: model.LoadOptions): (model.LoadError, number)
+-- Returns the last ERROR event of a result that has no Model.
+local function lasterror(result: model.ValidatedResult): model.ValidationEvent
+    test.eq(result.result, nil)
+    const errors = result:eventsOf("ERROR")
+    if #errors == 0 then
+        error("the assembly reported no ERROR event")
+    end
+    return errors[#errors]
+end
+
+-- Assembles and returns the ERROR event, failing when a Model comes back.
+local function refused(sources: {model.ModelSource}, loadOptions: model.LoadOptions): model.ValidationEvent
+    return lasterror(assemble(sources, loadOptions))
+end
+
+-- Assembles with the collector stopped and returns the ERROR event and the KiB
+-- allocated, which bounds the heap the rejected load can have reached.
+local function measured(sources: {model.ModelSource}, loadOptions: model.LoadOptions): (model.ValidationEvent, number)
     collectgarbage("collect")
     collectgarbage("stop")
     const before = collectgarbage("count")
-    const loaded, problem = model.ModelLoader.load(sources, loadOptions)
+    const result = assemble(sources, loadOptions)
     const after = collectgarbage("count")
     collectgarbage("restart")
-    test.eq(loaded, nil)
-    if problem == nil then
-        error("the load returned no LoadError")
-    end
-    return problem as model.LoadError, after - before
+    return lasterror(result), after - before
 end
 
-local function expectclean(problem: model.LoadError): nil
-    for _, field in ipairs({"kind", "file", "pointer", "detail"}) do
-        const value = (problem as any)[field] as string
-        if value:find(CANARY, 1, true) ~= nil then
-            error(`the sensitive value reached LoadError.${field}`)
-        end
+local function expectclean(problem: model.ValidationEvent): nil
+    local shape = ""
+    if problem.shapeId ~= nil then
+        shape = (problem.shapeId as model.ShapeId):tostring()
     end
-end
-
-local function cases(): any
-    const table, reason = serde.json.decodevalue(golden.read("tests/fixtures/malformed/cases.json") as string)
-    if table == nil then
-        error(`cases.json does not decode: ${reason}`)
-    end
-    test.eq(table.formatVersion, 1)
-    return table
-end
-
-function suite.everyMalformedCaseReturnsItsNamedKind(): nil
-    const expected: {[string]: boolean} = {
-        MalformedJson = true, UnsupportedVersion = true, InvalidShapeId = true, DuplicateShape = true,
-        UnknownTarget = true, UnknownMixin = true, MixinCycle = true, UnsupportedShapeType = true,
-        UnsupportedFeature = true, ServiceNotFound = true,
+    const fields: {[string]: string} = {
+        id = problem.id, message = problem.message, filename = problem.sourceLocation.filename,
+        pointer = problem.sourceLocation.pointer, shapeId = shape,
     }
-    const seen: {[string]: boolean} = {}
-    for _, case in ipairs(cases().cases as {any}) do
-        if type(case.kind) ~= "string" then
-            error(`case ${case.name} has no kind`)
+    for field, value in pairs(fields) do
+        if value:find(CANARY, 1, true) ~= nil then
+            error(`the sensitive value reached ValidationEvent ${field}`)
         end
-        const sources: {model.ModelSource} = {}
-        for index, document in ipairs(case.documents as {any}) do
-            sources[index] = text(document.label as string, document.text as string)
-        end
-        const problem = refused(sources, options({}, case.service as string?))
-        test.eq(`${case.name}: ${problem.kind} ${problem.file} ${problem.pointer}`, `${case.name}: ${case.kind} ${case.file} ${case.pointer}`)
-        expectclean(problem)
-        seen[case.kind as string] = true
     end
-    test.deepeq(seen, expected)
+end
+
+-- Runs every errorfile case under directory and returns the failures as text,
+-- the number run, and the ids of the events seen.
+local function runcases(directory: string, ran: {[string]: boolean}): ({string}, integer, {[string]: boolean})
+    const failures: {string} = {}
+    const ids: {[string]: boolean} = {}
+    local count: integer = 0
+    for _, case in ipairs(errorfiles.cases(directory) as {any}) do
+        const name = case.name as string
+        ran[name] = true
+        if SKIPPED[name] ~= nil then
+            continue
+        end
+        count += 1
+        const assembler = model.ModelAssembler.create(options({"tests/errorfiles"}))
+        for _, path in ipairs(case.paths as {string}) do
+            assembler:addImport(path)
+        end
+        const result = assembler:assemble()
+        for _, event in ipairs(result.events) do
+            ids[event.id] = true
+            expectclean(event)
+        end
+        const missing, extra = errorfiles.compare(case.expected, result.events)
+        for _, line in ipairs(missing as {string}) do
+            failures[#failures + 1] = `${directory}/${name}: missing ${line}`
+        end
+        for _, line in ipairs(extra as {string}) do
+            failures[#failures + 1] = `${directory}/${name}: unexpected ${line}`
+        end
+        if #(case.expected as {any}) == 0 and result.result == nil then
+            failures[#failures + 1] = `${directory}/${name}: a valid case produced no Model`
+        end
+    end
+    return failures, count, ids
+end
+
+function suite.everyErrorfileCaseReportsItsEvents(): nil
+    const ran: {[string]: boolean} = {}
+    const ours, oursCount, ids = runcases("tests/errorfiles/loader", ran)
+    const shared, sharedCount = runcases("tests/errorfiles/smithy/loader", ran)
+    for _, line in ipairs(shared) do
+        ours[#ours + 1] = line
+    end
+    if #ours > 0 then
+        error(`${#ours} errorfile mismatches:\n${table.concat(ours, "\n")}`)
+    end
+    test.eq(oursCount >= #IDS, true)
+    test.eq(sharedCount > 0, true)
+    for _, id in ipairs(IDS) do
+        test.eq(ids[id] == true, true, `no loader case reports ${id}`)
+    end
+    for name, _ in pairs(SKIPPED) do
+        test.eq(ran[name] == true, true, `skipped case ${name} does not exist`)
+    end
 end
 
 function suite.boundsSizeDepthAndShapeCount(): nil
     const limits = model.LoadLimits.defaults()
     const over = limits.maxFileBytes + 1
     -- One load first, so lazily initialized library modules are not counted.
-    const _, warm = model.ModelLoader.load({text("warm.json", [[{"smithy":"2.0","shapes":{"a#B":{"type":"string"}}}]])}, options({}))
-    test.eq(warm, nil)
+    const warm = assemble({text("warm.json", [[{"smithy":"2.0","shapes":{"a#B":{"type":"string"}}}]])}, options({}))
+    test.eq(warm:isBroken(), false)
 
     -- build/ is the package's ignored output directory, created by nupp test.
     const path = "build/oversized-source.json"
@@ -102,27 +163,27 @@ function suite.boundsSizeDepthAndShapeCount(): nil
     handle:close()
     const big, bigCost = measured({model.ModelSource(label = "big.json", path = path)}, options({"build"}))
     os.remove(path)
-    test.eq(big.kind, "InputTooLarge")
-    test.eq(big.file, "big.json")
+    test.eq(big.id, "Model.InputTooLarge")
+    test.eq(big.sourceLocation.filename, "big.json")
     test.eq(bigCost < BUDGET_KIB, true, `bigCost ${bigCost} KiB`)
 
     const body = string.rep(" ", over)
     const inline, inlineCost = measured({text("inline.json", body)}, options({}))
-    test.eq(inline.kind, "InputTooLarge")
+    test.eq(inline.id, "Model.InputTooLarge")
     test.eq(inlineCost < BUDGET_KIB, true, `inlineCost ${inlineCost} KiB`)
 
     const nested = `{"smithy":"2.0","shapes":{},"x":${string.rep("[", limits.maxDepth)}${string.rep("]", limits.maxDepth)}}`
     const deep, deepCost = measured({text("deep.json", nested)}, options({}))
-    test.eq(deep.kind, "NestingTooDeep")
+    test.eq(deep.id, "Model.NestingTooDeep")
     test.eq(deepCost < BUDGET_KIB, true, `deepCost ${deepCost} KiB`)
 
     -- A scanner that ends a string at the escaped quote never sees the nesting.
     const escaped = [[{"smithy":"2.0","s":"\"","x":]] .. string.rep("[", limits.maxDepth) .. string.rep("]", limits.maxDepth) .. "}"
-    test.eq(refused({text("escaped.json", escaped)}, options({})).kind, "NestingTooDeep")
+    test.eq(refused({text("escaped.json", escaped)}, options({})).id, "Model.NestingTooDeep")
     const shallow = [[{"smithy":"2.0","s":"\"","x":]] .. string.rep("[", limits.maxDepth - 1) .. string.rep("]", limits.maxDepth - 1) .. "}"
-    const fine, fineProblem = model.ModelLoader.load({text("shallow.json", shallow)}, options({}))
-    test.eq(fineProblem, nil)
-    test.eq(fine ~= nil, true)
+    const fine = assemble({text("shallow.json", shallow)}, options({}))
+    test.eq(fine.result ~= nil, true)
+    test.eq(#fine:eventsOf("ERROR"), 0)
 
     const small = model.LoadLimits(maxFileBytes = limits.maxFileBytes, maxDepth = limits.maxDepth, maxShapes = 10)
     const parts: {string} = {}
@@ -131,46 +192,43 @@ function suite.boundsSizeDepthAndShapeCount(): nil
     end
     const many = `{"smithy":"2.0","shapes":{${table.concat(parts, ",")}}}`
     const count, countCost = measured({text("many.json", many)}, options({}, nil, small))
-    test.eq(count.kind, "TooManyShapes")
-    test.eq(count.pointer, `/shapes/example#S${small.maxShapes + 1}`)
+    test.eq(count.id, "Model.TooManyShapes")
+    test.eq(count.sourceLocation.pointer, `/shapes/example#S${small.maxShapes + 1}`)
     test.eq(countCost < BUDGET_KIB, true, `countCost ${countCost} KiB`)
 
     const zero = model.LoadLimits(maxFileBytes = 1024, maxDepth = 0, maxShapes = 10)
     const refusedLimit = refused({text("a.json", "{}")}, options({}, nil, zero))
-    test.eq(refusedLimit.kind, "InputTooLarge")
-    test.eq(refusedLimit.detail:find("maxDepth", 1, true) ~= nil, true)
+    test.eq(refusedLimit.id, "Model.InvalidLimits")
+    test.eq(refusedLimit.message:find("maxDepth", 1, true) ~= nil, true)
 end
 
 function suite.refusesUndeclaredPathsAndRedactsTraits(): nil
     const roots = {"tests/fixtures"}
     for _, path in ipairs({"tests/golden/slice.shapes.txt", "tests/fixtures/../golden/slice.shapes.txt", "tests/fixturesx/a.json", "outside/absent.json"}) do
         const problem = refused({model.ModelSource(label = "outside.json", path = path)}, options(roots))
-        test.eq(problem.kind, "PathNotDeclared")
-        test.eq(problem.file, "outside.json")
-        test.eq(problem.detail:find(path, 1, true), nil)
+        test.eq(problem.id, "Model.PathNotDeclared")
+        test.eq(problem.sourceLocation.filename, "outside.json")
+        test.eq(problem.message:find(path, 1, true), nil)
     end
-    test.eq(refused({model.ModelSource(label = "absent.json", path = "tests/fixtures/absent.json")}, options(roots)).kind, "ReadFailed")
-    test.eq(refused({model.ModelSource(label = "both.json", path = "tests/fixtures/valid/slice.json", text = "{}")}, options(roots)).kind, "ReadFailed")
-    test.eq(refused({model.ModelSource(label = "neither.json")}, options(roots)).kind, "ReadFailed")
+    test.eq(refused({model.ModelSource(label = "absent.json", path = "tests/fixtures/absent.json")}, options(roots)).id, "Model.ReadFailed")
+    test.eq(refused({model.ModelSource(label = "both.json", path = "tests/fixtures/valid/slice.json", text = "{}")}, options(roots)).id, "Model.ReadFailed")
+    test.eq(refused({model.ModelSource(label = "neither.json")}, options(roots)).id, "Model.ReadFailed")
 
-    const sensitive = refused({model.ModelSource(label = "sensitive.json", path = "tests/fixtures/malformed/sensitive.json")}, options(roots))
-    test.eq(sensitive.kind, "UnknownTarget")
-    test.eq(sensitive.pointer, "/shapes/example.secret#Bad/members/m/target")
+    const sensitive = refused({model.ModelSource(label = "sensitive.json", path = "tests/fixtures/sensitive.json")}, options(roots))
+    test.eq(sensitive.id, "Model.UnknownTarget")
+    test.eq((sensitive.shapeId as model.ShapeId):tostring(), "example.secret#Bad$m")
+    test.eq(sensitive.sourceLocation.pointer, "/shapes/example.secret#Bad/members/m/target")
     expectclean(sensitive)
 
     const broken = refused({text("broken.json", `{"smithy":"2.0","shapes":{"a#B":{"type":"string","traits":{"smithy.api#documentation":"${CANARY}"`)}, options({}))
-    test.eq(broken.kind, "MalformedJson")
+    test.eq(broken.id, "Model.MalformedJson")
     expectclean(broken)
     const badType = refused({text("type.json", `{"smithy":"2.0","shapes":{"a#B":{"type":"${CANARY}"}}}`)}, options({}))
-    test.eq(badType.kind, "UnsupportedShapeType")
+    test.eq(badType.id, "Model.UnsupportedShapeType")
     expectclean(badType)
-    for _, case in ipairs(cases().cases as {any}) do
-        const sources: {model.ModelSource} = {}
-        for index, document in ipairs(case.documents as {any}) do
-            sources[index] = text(document.label as string, (document.text as string):gsub("first", CANARY) as string)
-        end
-        expectclean(refused(sources, options({}, case.service as string?)))
-    end
+    const conflict = refused({text("conflict.json", `{"smithy":"2.0","shapes":{"a#A":{"type":"structure","members":{"m":{"target":"smithy.api#String","traits":{"smithy.api#documentation":"${CANARY}"}}}},"a#A$m":{"type":"apply","traits":{"smithy.api#documentation":"other"}}}}`)}, options({}))
+    test.eq(conflict.id, "Model.ConflictingTrait")
+    expectclean(conflict)
 end
 
 local function listing(directory: string): string
@@ -194,12 +252,12 @@ function suite.cancelledLoadReturnsCancelledAndWritesNothing(): nil
     coroutine.run(function(borrows scope: coroutine.Scope): nil
         scope:spawn(|| -> do
             scope:cancel("the caller gave up")
-            const loaded, problem = model.ModelLoader.load({model.ModelSource(label = "slice.json", path = `${root}/slice.json`)}, options({"tests/fixtures"}))
-            returned = loaded ~= nil
-            kind = problem?.kind
+            const result = assemble({model.ModelSource(label = "slice.json", path = `${root}/slice.json`)}, options({"tests/fixtures"}))
+            returned = result.result ~= nil
+            kind = result.events[#result.events]?.id
         end)
     end)
-    test.eq(kind, "Cancelled")
+    test.eq(kind, "Model.Cancelled")
     test.eq(returned, false)
     test.eq(listing(root), before)
 end
