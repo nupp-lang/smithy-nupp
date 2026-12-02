@@ -138,6 +138,30 @@
             ]
         },
         {
+            "name": "apply-to-prelude-shape",
+            "kind": "UnsupportedFeature",
+            "file": "a.json",
+            "pointer": "/shapes/smithy.api#String",
+            "documents": [
+                {
+                    "label": "a.json",
+                    "text": "{\"smithy\":\"2.0\",\"shapes\":{\"smithy.api#String\":{\"type\":\"apply\",\"traits\":{\"smithy.api#documentation\":\"x\"}}}}"
+                }
+            ]
+        },
+        {
+            "name": "apply-to-missing-prelude-member",
+            "kind": "UnsupportedFeature",
+            "file": "a.json",
+            "pointer": "/shapes/smithy.api#String$nope",
+            "documents": [
+                {
+                    "label": "a.json",
+                    "text": "{\"smithy\":\"2.0\",\"shapes\":{\"smithy.api#String$nope\":{\"type\":\"apply\",\"traits\":{\"smithy.api#documentation\":\"x\"}}}}"
+                }
+            ]
+        },
+        {
             "name": "service-not-found",
             "kind": "ServiceNotFound",
             "file": "",

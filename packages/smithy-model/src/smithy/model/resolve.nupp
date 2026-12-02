@@ -282,6 +282,11 @@ export function run(draft: ShapeDraftSet, _limits: LoadLimits): (ShapeDraftSet?,
         if draft.byId[key] == nil then
             return nil, fail("UnknownTarget", statement.label, statement.pointer, `apply target ${statement.target:tostring()} is not defined`)
         end
+        -- Only prelude drafts are expanded before pass two, and expand never runs
+        -- their applies, so an apply to one is refused rather than dropped.
+        if (draft.byId[key] as ShapeDraft).state == 2 then
+            return nil, fail("UnsupportedFeature", statement.label, statement.pointer, `apply target ${statement.target:tostring()} is a prelude shape`)
+        end
         const bucket = pending[key] ?? {}
         bucket[#bucket + 1] = statement
         pending[key] = bucket
