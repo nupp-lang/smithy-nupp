@@ -1,0 +1,674 @@
+--[[
+ModelAssembler, the entry point: reads declared sources once within limits,
+decodes them through serde.json, interns shapes (pass one), resolves them
+(pass two), computes the service closure, freezes one immutable Model and runs
+the registered validators.
+]]
+module smithy.model.assembler
+
+const {type ShapeId} = require("smithy.model.shapeid")
+const {ShapeId} = require("smithy.model.shapeid")
+const {type ShapeKind, type Shape, type Member, type TraitMap} = require("smithy.model.shape")
+const {Shape, Member, TraitMap} = require("smithy.model.shape")
+const {type ValidationEvent, type ValidatedResult, type Validator} = require("smithy.model.validation")
+const {ValidatedResult} = require("smithy.model.validation")
+const validation = require("smithy.model.validation")
+const {type LoadLimits} = require("smithy.model.limits")
+const {type ModelSource, type LoadOptions} = require("smithy.model.source")
+const {ModelSource} = require("smithy.model.source")
+const {type Model, type ModelProvenance, type InputDigest} = require("smithy.model.model")
+const {Model, ModelProvenance, InputDigest} = require("smithy.model.model")
+const prelude = require("smithy.model.prelude")
+const resolve = require("smithy.model.resolve")
+const {type TraitDraft, type MemberDraft, type ShapeDraft, type ApplyDraft, type MetadataDraft, type ShapeDraftSet} = require("smithy.model.resolve")
+const {TraitDraft, MemberDraft, ShapeDraft, ApplyDraft, MetadataDraft, ShapeDraftSet} = require("smithy.model.resolve")
+const closure = require("smithy.model.closure")
+
+const VERSION = "1.0.0"
+const FORMAT_VERSION = 1
+
+-- Object nesting levels whose key order the pre-scan records: the document,
+-- shapes, one shape, its members, one member, and that member's traits.
+const ORDER_DEPTH = 6
+
+const KINDS: {[string]: ShapeKind} = {
+    blob = "blob", boolean = "boolean", string = "string", timestamp = "timestamp",
+    byte = "byte", short = "short", integer = "integer", long = "long", float = "float",
+    double = "double", bigInteger = "bigInteger", bigDecimal = "bigDecimal",
+    document = "document", enum = "enum", intEnum = "intEnum", list = "list", map = "map",
+    structure = "structure", union = "union", service = "service", resource = "resource",
+    operation = "operation",
+}
+
+const UNINTERPRETED: {[string]: boolean} = {service = true, resource = true, operation = true}
+
+-- Smithy 2.0 JSON AST versions Smithy reads as 2.0.
+const VERSIONS: {[string]: boolean} = {["2"] = true, ["2.0"] = true}
+
+-- The properties Smithy's JSON AST loader accepts on each object, sorted, for
+-- its additional-properties warning.
+const SIMPLE_PROPERTIES = {"mixins", "traits", "type"}
+const PROPERTIES: {[string]: {string}} = {
+    structure = {"members", "mixins", "traits", "type"},
+    union = {"members", "mixins", "traits", "type"},
+    enum = {"members", "mixins", "traits", "type"},
+    intEnum = {"members", "mixins", "traits", "type"},
+    list = {"member", "mixins", "traits", "type"},
+    map = {"key", "mixins", "traits", "type", "value"},
+    service = {"errors", "mixins", "operations", "rename", "resources", "traits", "type", "version"},
+    resource = {"collectionOperations", "create", "delete", "identifiers", "list", "mixins", "operations", "properties", "put", "read", "resources", "traits", "type", "update"},
+    operation = {"errors", "input", "mixins", "output", "traits", "type"},
+    apply = {"traits", "type"},
+}
+const MEMBER_PROPERTIES = {"target", "traits"}
+const DOCUMENT_PROPERTIES = {"metadata", "shapes", "smithy"}
+
+-- The key order of one JSON object and of the objects it holds.
+local record OrderNode
+    keys: {string}
+    children: {[string]: OrderNode}
+end
+
+local record Frame
+    object: boolean
+    node: OrderNode?
+    expectkey: boolean
+    key: string?
+end
+
+local function fail(id: string, shape: ShapeId?, message: string, file: string, pointer: string): ValidationEvent
+    return validation.failure(id, shape, message, file, pointer)
+end
+
+-- Appends Smithy's additional-properties WARNING when an object holds keys
+-- outside allowed, which is sorted.
+local function warnextra(events: {ValidationEvent}, value: any, allowed: {string}, shape: ShapeId?, file: string, pointer: string): nil
+    const known: {[string]: boolean} = {}
+    for _, key in ipairs(allowed) do
+        known[key] = true
+    end
+    const extra: {string} = {}
+    for key, _ in pairs(value as {[any]: any}) do
+        if type(key) == "string" and not known[key as string] then
+            extra[#extra + 1] = key as string
+        end
+    end
+    if #extra == 0 then
+        return
+    end
+    table.sort(extra)
+    events[#events + 1] = validation.event(
+        "WARNING", "Model.AdditionalProperties", shape,
+        `Expected an object with possible properties of \`${table.concat(allowed, "`, `")}\`, but found additional properties: \`${table.concat(extra, "`, `")}\``,
+        file, pointer
+    )
+end
+
+-- Scans the bytes once: bracket depth outside string literals, where a
+-- backslash escapes the next byte, and the key order of shallow objects.
+-- Returns the root order node, or the zero-based offset where maxDepth was passed.
+local function prescan(text: string, maxDepth: integer): (OrderNode, integer?)
+    const root = OrderNode(keys = {}, children = {})
+    const stack: {Frame} = {}
+    local depth = 0
+    local position = 1
+    while true do
+        const at = text:find('[%[%]{}",]', position)
+        if at == nil then
+            break
+        end
+        const byte = text:byte(at)
+        position = at + 1
+        if byte == 123 or byte == 91 then -- { [
+            depth += 1
+            if depth > maxDepth then
+                return root, at - 1
+            end
+            local node: OrderNode? = nil
+            if byte == 123 and depth <= ORDER_DEPTH then
+                const parent = stack[#stack]
+                if parent == nil then
+                    node = root
+                elseif parent.object and parent.node ~= nil and parent.key ~= nil then
+                    const made = OrderNode(keys = {}, children = {})
+                    parent.node.children[parent.key] = made
+                    node = made
+                end
+            end
+            stack[#stack + 1] = Frame(object = byte == 123, node = node, expectkey = byte == 123)
+        elseif byte == 125 or byte == 93 then -- } ]
+            if #stack > 0 then
+                stack[#stack] = nil
+                depth -= 1
+            end
+        elseif byte == 44 then -- ,
+            const top = stack[#stack]
+            if top ~= nil and top.object then
+                top.expectkey = true
+            end
+        else -- a string literal
+            local close = position
+            local escaped = false
+            while true do
+                const stop = text:find('["\\]', close)
+                if stop == nil then
+                    return root, nil
+                end
+                if text:byte(stop) == 92 then
+                    escaped = true
+                    close = stop + 2
+                else
+                    close = stop
+                    break
+                end
+            end
+            const top = stack[#stack]
+            if top ~= nil and top.object and top.expectkey then
+                local key = text:sub(position, close - 1)
+                if escaped then
+                    const decoded = serde.json.decodevalue(`"${key}"`)
+                    if type(decoded) == "string" then
+                        key = decoded as string
+                    end
+                end
+                top.expectkey = false
+                top.key = key
+                if top.node ~= nil then
+                    top.node.keys[#top.node.keys + 1] = key
+                end
+            end
+            position = close + 1
+        end
+    end
+    return root, nil
+end
+
+-- Returns an object's keys in document order, each once.
+local function orderedkeys(object: any, node: OrderNode?): {string}
+    const out: {string} = {}
+    const seen: {[string]: boolean} = {}
+    if node ~= nil then
+        for _, key in ipairs(node.keys) do
+            if not seen[key] and object[key] ~= nil then
+                seen[key] = true
+                out[#out + 1] = key
+            end
+        end
+    end
+    const rest: {string} = {}
+    for key, _ in pairs(object as {[any]: any}) do
+        if type(key) == "string" and not seen[key as string] then
+            rest[#rest + 1] = key as string
+        end
+    end
+    table.sort(rest)
+    for _, key in ipairs(rest) do
+        out[#out + 1] = key
+    end
+    return out
+end
+
+local function child(node: OrderNode?, key: string): OrderNode?
+    if node == nil then
+        return nil
+    end
+    return node.children[key]
+end
+
+local function isobject(value: any): boolean
+    return type(value) == "table" and value ~= serde.json.NULL and not serde.json.isarray(value)
+end
+
+local function isarray(value: any): boolean
+    return type(value) == "table" and value ~= serde.json.NULL and serde.json.isarray(value)
+end
+
+-- Reads a traits object whose keys are absolute trait shape IDs.
+local function readtraits(value: any, node: OrderNode?, owner: ShapeId, file: string, pointer: string): (TraitDraft?, ValidationEvent?)
+    const traits = TraitDraft(order = {}, values = {})
+    if value == nil then
+        return traits, nil
+    end
+    if not isobject(value) then
+        return nil, fail("Model.MalformedJson", owner, `Expected \`traits\` to be an object; found ${validation.jsontype(value)}`, file, pointer)
+    end
+    for _, id in ipairs(orderedkeys(value, node)) do
+        const trait = ShapeId.parse(id)
+        if trait == nil or trait.member ~= nil then
+            return nil, fail("Model.InvalidShapeId", owner, `Invalid shape ID: ${id}`, file, `${pointer}/${resolve.escape(id)}`)
+        end
+        traits.order[#traits.order + 1] = id
+        traits.values[id] = value[id]
+    end
+    return traits, nil
+end
+
+-- Reads one member object.
+local function readmember(owner: ShapeId, name: string, value: any, node: OrderNode?, file: string, pointer: string, events: {ValidationEvent}): (MemberDraft?, ValidationEvent?)
+    const id = owner:withmember(name)
+    if id == nil then
+        return nil, fail("Model.InvalidShapeId", owner, `Invalid shape ID: ${owner:tostring()}$${name}`, file, pointer)
+    end
+    if not isobject(value) then
+        return nil, fail("Model.MalformedJson", id, `Expected member \`${name}\` to be an object; found ${validation.jsontype(value)}`, file, pointer)
+    end
+    if type(value.target) ~= "string" then
+        return nil, fail("Model.MalformedJson", id, `Expected \`target\` to be a string; found ${validation.jsontype(value.target)}`, file, `${pointer}/target`)
+    end
+    warnextra(events, value, MEMBER_PROPERTIES, id, file, pointer)
+    const traits, problem = readtraits(value.traits, child(node, "traits"), id as ShapeId, file, `${pointer}/traits`)
+    if traits == nil then
+        return nil, problem
+    end
+    return MemberDraft(name = name, targetText = value.target as string, traits = traits, label = file, pointer = pointer), nil
+end
+
+-- Reads the members of one shape in declaration order.
+local function readmembers(draft: ShapeDraft, value: any, node: OrderNode?, events: {ValidationEvent}): ValidationEvent?
+    const kind = draft.kind
+    local names: {string} = {}
+    local container: any = value
+    local containerNode: OrderNode? = node
+    local base = draft.pointer
+    if kind == "list" or kind == "map" then
+        names = kind == "list" ? {"member"} : {"key", "value"}
+        const missing: {string} = {}
+        for _, name in ipairs(names) do
+            if value[name] == nil then
+                missing[#missing + 1] = name
+            end
+        end
+        if #missing > 0 then
+            const noun = #missing == 1 ? "member" : "members"
+            return fail("Model.MissingMember", draft.id, `Missing required ${noun} of shape \`${draft.id:tostring()}\`: ${table.concat(missing, ", ")}`, draft.label, base)
+        end
+    elseif kind == "structure" or kind == "union" or kind == "enum" or kind == "intEnum" then
+        container = value.members
+        if container == nil then
+            return nil
+        end
+        if not isobject(container) then
+            return fail("Model.MalformedJson", draft.id, `Expected \`members\` to be an object; found ${validation.jsontype(container)}`, draft.label, `${base}/members`)
+        end
+        containerNode = child(node, "members")
+        names = orderedkeys(container, containerNode)
+        base = `${base}/members`
+    else
+        return nil
+    end
+    for _, name in ipairs(names) do
+        const member, problem = readmember(draft.id, name, container[name], child(containerNode, name), draft.label, `${base}/${resolve.escape(name)}`, events)
+        if member == nil then
+            return problem
+        end
+        draft.members[#draft.members + 1] = member
+    end
+    return nil
+end
+
+-- Reads a shape's mixin references.
+local function readmixins(value: any, owner: ShapeId, file: string, pointer: string): ({ShapeId}?, ValidationEvent?)
+    const mixins: {ShapeId} = {}
+    if value == nil then
+        return mixins, nil
+    end
+    if not isarray(value) then
+        return nil, fail("Model.MalformedJson", owner, `Expected \`mixins\` to be an array; found ${validation.jsontype(value)}`, file, `${pointer}/mixins`)
+    end
+    for index, item in ipairs(value as {any}) do
+        const mixinPointer = `${pointer}/mixins/${index - 1}`
+        if not isobject(item) then
+            return nil, fail("Model.MalformedJson", owner, `Expected object, but found ${validation.jsontype(item)}.`, file, mixinPointer)
+        end
+        if type(item.target) ~= "string" then
+            return nil, fail("Model.MalformedJson", owner, `Expected \`target\` to be a string; found ${validation.jsontype(item.target)}`, file, mixinPointer)
+        end
+        const mixin = ShapeId.parse(item.target as string)
+        if mixin == nil or mixin.member ~= nil then
+            return nil, fail("Model.InvalidShapeId", owner, `Invalid shape ID: ${item.target as string}`, file, mixinPointer)
+        end
+        mixins[#mixins + 1] = mixin
+    end
+    return mixins, nil
+end
+
+-- Returns the kind-specific properties of a shape object as documents.
+local function readproperties(kind: ShapeKind, value: any): {[string]: any}
+    const properties: {[string]: any} = {}
+    for property, item in pairs(value as {[string]: any}) do
+        local structural = property == "type" or property == "traits" or property == "mixins" or property == "members"
+        if kind == "list" and property == "member" then
+            structural = true
+        end
+        if kind == "map" and (property == "key" or property == "value") then
+            structural = true
+        end
+        if not structural then
+            properties[property] = item
+        end
+    end
+    return properties
+end
+
+-- Pass one over one decoded document: version, metadata, and one draft per shape.
+local function intern(set: ShapeDraftSet, file: string, document: any, root: OrderNode, limits: LoadLimits, count: {integer}, events: {ValidationEvent}): ValidationEvent?
+    if not isobject(document) then
+        return fail("Model.MalformedJson", nil, `Expected the document to be an object; found ${validation.jsontype(document)}`, file, "")
+    end
+    if type(document.smithy) ~= "string" then
+        return fail("Model.UnsupportedVersion", nil, `Expected \`smithy\` to be a string; found ${validation.jsontype(document.smithy)}`, file, "/smithy")
+    end
+    if not VERSIONS[document.smithy as string] then
+        return fail("Model.UnsupportedVersion", nil, `Unsupported Smithy version number: ${document.smithy as string}`, file, "/smithy")
+    end
+    warnextra(events, document, DOCUMENT_PROPERTIES, nil, file, "")
+    const metadata = document.metadata
+    if metadata ~= nil then
+        if not isobject(metadata) then
+            return fail("Model.MalformedJson", nil, `Expected \`metadata\` to be an object; found ${validation.jsontype(metadata)}`, file, "/metadata")
+        end
+        if metadata.validators ~= nil and not isarray(metadata.validators) then
+            return fail("Model.MalformedJson", nil, `validators must be an array. Found ${validation.jsontype(metadata.validators)}.`, file, "/metadata/validators")
+        end
+        set.metadata[#set.metadata + 1] = MetadataDraft(label = file, order = orderedkeys(metadata, child(root, "metadata")), values = metadata)
+    end
+    const shapes = document.shapes
+    if shapes == nil then
+        return nil
+    end
+    if not isobject(shapes) then
+        return fail("Model.MalformedJson", nil, `Expected \`shapes\` to be an object; found ${validation.jsontype(shapes)}`, file, "/shapes")
+    end
+    const shapesNode = child(root, "shapes")
+    for _, key in ipairs(orderedkeys(shapes, shapesNode)) do
+        coroutine.checkpoint()
+        const pointer = `/shapes/${resolve.escape(key)}`
+        const id = ShapeId.parse(key)
+        if id == nil then
+            return fail("Model.InvalidShapeId", nil, `Invalid shape ID: ${key}`, file, pointer)
+        end
+        const value = shapes[key]
+        if not isobject(value) then
+            return fail("Model.MalformedJson", id, `Expected shape \`${key}\` to be an object; found ${validation.jsontype(value)}`, file, pointer)
+        end
+        if type(value.type) ~= "string" then
+            return fail("Model.MalformedJson", id, `Expected \`type\` to be a string; found ${validation.jsontype(value.type)}`, file, `${pointer}/type`)
+        end
+        const kind = KINDS[value.type as string]
+        if kind == nil and value.type ~= "apply" then
+            return fail("Model.UnsupportedShapeType", id, "The shape type is not a supported Smithy 2.0 shape type", file, `${pointer}/type`)
+        end
+        if id.member ~= nil and kind ~= nil then
+            return fail("Model.InvalidShapeId", id, `Shapes of type \`${value.type as string}\` cannot contain a member in their shape ID. Found \`${key}\``, file, pointer)
+        end
+        warnextra(events, value, PROPERTIES[value.type as string] ?? SIMPLE_PROPERTIES, id, file, pointer)
+        const node = child(shapesNode, key)
+        const traits, traitProblem = readtraits(value.traits, child(node, "traits"), id, file, `${pointer}/traits`)
+        if traits == nil then
+            return traitProblem
+        end
+        if value.type == "apply" then
+            set.applies[#set.applies + 1] = ApplyDraft(target = id, label = file, pointer = pointer, traits = traits)
+            continue
+        end
+        const shapeKind = kind as ShapeKind
+        const text = id:tostring()
+        const existing = set.byId[text]
+        if existing ~= nil then
+            return fail("Model.DuplicateShape", id, `Conflicting shape definition for \`${text}\` found in ${existing.label} and ${file}`, file, pointer)
+        end
+        count[1] += 1
+        if count[1] > limits.maxShapes then
+            return fail("Model.TooManyShapes", nil, `The model has more than ${limits.maxShapes} shapes`, file, pointer)
+        end
+        const mixins, mixinProblem = readmixins(value.mixins, id, file, pointer)
+        if mixins == nil then
+            return mixinProblem
+        end
+        const draft = ShapeDraft(
+            id = id, kind = shapeKind, label = file, pointer = pointer, members = {}, traits = traits,
+            mixins = mixins, properties = readproperties(shapeKind, value), raw = UNINTERPRETED[shapeKind] ? value : nil
+        )
+        const memberProblem = readmembers(draft, value, node, events)
+        if memberProblem ~= nil then
+            return memberProblem
+        end
+        set.byId[text] = draft
+        set.order[#set.order + 1] = text
+    end
+    return nil
+end
+
+-- Returns whether path sits under one of the declared roots, compared lexically.
+-- shortcut: no symlink resolution, so a link inside a root can point outside it;
+-- canonicalize both sides when sources can come from untrusted directories.
+local function declared(path: string, roots: {string}): boolean
+    for segment in (path .. "/"):gmatch("([^/]*)/") do
+        if segment == ".." then
+            return false
+        end
+    end
+    for _, root in ipairs(roots) do
+        local base = root
+        while #base > 1 and base:sub(-1) == "/" do
+            base = base:sub(1, -2)
+        end
+        if path == base or path:sub(1, #base + 1) == base .. "/" then
+            return true
+        end
+    end
+    return false
+end
+
+-- Reads one source's bytes within maxFileBytes.
+local function read(source: ModelSource, options: LoadOptions): (string?, ValidationEvent?)
+    const limit = options.limits.maxFileBytes
+    const label = source.label
+    const tooLarge = `The source is larger than ${limit} bytes`
+    if (source.path == nil) == (source.text == nil) then
+        return nil, fail("Model.ReadFailed", nil, "A source needs exactly one of path and text", label, "")
+    end
+    if source.text ~= nil then
+        const text = source.text as string
+        if #text > limit then
+            return nil, fail("Model.InputTooLarge", nil, tooLarge, label, "")
+        end
+        return text, nil
+    end
+    const path = source.path as string
+    if not declared(path, options.declaredRoots) then
+        return nil, fail("Model.PathNotDeclared", nil, "The source path is outside the declared roots", label, "")
+    end
+    const file = io.open(path, "rb")
+    if file == nil then
+        return nil, fail("Model.ReadFailed", nil, "The source file cannot be opened", label, "")
+    end
+    const size = file:seek("end")
+    if size ~= nil and size > limit then
+        file:close()
+        return nil, fail("Model.InputTooLarge", nil, tooLarge, label, "")
+    end
+    file:seek("set", 0)
+    const data = file:read(limit + 1) ?? ""
+    file:close()
+    if #data > limit then
+        return nil, fail("Model.InputTooLarge", nil, tooLarge, label, "")
+    end
+    return data, nil
+end
+
+local function checklimits(limits: LoadLimits): ValidationEvent?
+    for _, field in ipairs({"maxFileBytes", "maxDepth", "maxShapes"}) do
+        if ((limits as any)[field] as integer) < 1 then
+            return fail("Model.InvalidLimits", nil, `limits.${field} must be at least 1`, "", "")
+        end
+    end
+    return nil
+end
+
+local function freezetraits(traits: TraitDraft): TraitMap
+    return TraitMap(order = traits.order, values = traits.values)
+end
+
+local function freeze(set: ShapeDraftSet): ({[string]: Shape}, {ShapeId})
+    const shapes: {[string]: Shape} = {}
+    const order: {ShapeId} = {}
+    for _, key in ipairs(set.order) do
+        const draft = set.byId[key] as ShapeDraft
+        const members: {Member} = {}
+        for index, member in ipairs(draft.members) do
+            members[index] = Member(
+                id = draft.id:withmember(member.name) as ShapeId,
+                name = member.name,
+                index = index - 1,
+                container = draft.id,
+                target = member.target as ShapeId,
+                traits = freezetraits(member.traits)
+            )
+        end
+        shapes[key] = Shape(
+            id = draft.id, kind = draft.kind, traits = freezetraits(draft.traits), members = members,
+            mixins = draft.mixins, properties = draft.properties, raw = draft.raw
+        )
+        order[#order + 1] = draft.id
+    end
+    return shapes, order
+end
+
+-- Reads, checks and interns one source.
+local function ingest(set: ShapeDraftSet, source: ModelSource, options: LoadOptions, inputs: {InputDigest}, count: {integer}, events: {ValidationEvent}): ValidationEvent?
+    const limits = options.limits
+    const data, readProblem = read(source, options)
+    if data == nil then
+        return readProblem
+    end
+    inputs[#inputs + 1] = InputDigest(label = source.label, sha256 = bytes.digest("sha256"):computehex(data), bytes = #data)
+    const root, deep = prescan(data, limits.maxDepth)
+    if deep ~= nil then
+        return fail("Model.NestingTooDeep", nil, `Nesting is deeper than ${limits.maxDepth} at byte ${deep}`, source.label, "")
+    end
+    const document, reason = serde.json.decodevalue(data, serde.json.NULL)
+    if reason ~= nil then
+        -- Only the byte offset is kept: the decoder's reason can quote input bytes.
+        const offset = reason:match("at byte (%d+)")
+        return fail("Model.MalformedJson", nil, offset ~= nil ? `Invalid JSON at byte ${offset}` : "Invalid JSON", source.label, "")
+    end
+    return intern(set, source.label, document, root, limits, count, events)
+end
+
+-- Loads every source into a Model, appending WARNING events as it goes.
+-- Returns the Model, or the first ERROR event and no Model.
+-- shortcut: loading stops at the first ERROR, where Smithy's loader keeps going
+-- and reports every error; collect them per shape when callers need them all.
+local function loadall(sources: {ModelSource}, options: LoadOptions, events: {ValidationEvent}): (Model?, ValidationEvent?)
+    const limits = options.limits
+    const limitProblem = checklimits(limits)
+    if limitProblem ~= nil then
+        return nil, limitProblem
+    end
+    const set = ShapeDraftSet(byId = {}, order = {}, applies = {}, metadata = {}, merged = {})
+    for _, shape in ipairs(prelude.shapes()) do
+        const key = shape.id:tostring()
+        set.byId[key] = ShapeDraft(
+            id = shape.id, kind = shape.kind, label = "prelude", pointer = "", members = {},
+            traits = TraitDraft(order = shape.traits.order, values = shape.traits.values),
+            mixins = {}, properties = {}, state = 2
+        )
+        set.order[#set.order + 1] = key
+    end
+    const inputs: {InputDigest} = {}
+    const count: {integer} = {0}
+    for _, source in ipairs(sources) do
+        coroutine.checkpoint()
+        const problem = ingest(set, source, options, inputs, count, events)
+        if problem ~= nil then
+            return nil, problem
+        end
+    end
+    const resolved, resolveProblem = resolve.run(set, limits)
+    if resolved == nil then
+        return nil, resolveProblem
+    end
+    const shapes, order = freeze(resolved)
+    local walk: {ShapeId} = {}
+    if options.service ~= nil then
+        const found, closureProblem = closure.compute(shapes, options.service as ShapeId)
+        if found == nil then
+            return nil, closureProblem
+        end
+        walk = found
+    end
+    return Model(
+        shapes = shapes,
+        order = order,
+        closure = walk,
+        metadata = resolved.merged,
+        provenance = ModelProvenance(inputs = inputs, loaderVersion = VERSION, service = options.service, formatVersion = FORMAT_VERSION)
+    ), nil
+end
+
+--- Assembles declared Smithy 2.0 JSON AST sources into one immutable Model,
+--- after Smithy's ModelAssembler. Add sources and validators, then call
+--- assemble. An assembler holds only what was added to it.
+export record ModelAssembler
+    @readonly options: LoadOptions
+    sources: {ModelSource}
+    validators: {Validator}
+
+    --- Returns an empty assembler with these options.
+    function create(options: LoadOptions): ModelAssembler
+        return ModelAssembler(options = options, sources = {}, validators = {})
+    end
+
+    --- Returns the assembler version recorded in every provenance.
+    function version(): string
+        return VERSION
+    end
+
+    --- Adds one source.
+    function addSource(self, source: ModelSource): ModelAssembler
+        self.sources[#self.sources + 1] = source
+        return self
+    end
+
+    --- Adds a model file, which must sit under a declared root. Its label is the path.
+    function addImport(self, path: string): ModelAssembler
+        return self:addSource(ModelSource(label = path, path = path))
+    end
+
+    --- Adds an in-memory model document under a label.
+    function addUnparsedModel(self, label: string, text: string): ModelAssembler
+        return self:addSource(ModelSource(label = label, text = text))
+    end
+
+    --- Adds a validator that runs on the Model once loading succeeds.
+    function addValidator(self, validator: Validator): ModelAssembler
+        self.validators[#self.validators + 1] = validator
+        return self
+    end
+
+    --- Loads every added source in order and runs the validators. Returns the
+    --- Model, when loading succeeded, with every event. Holds no state between calls.
+    --- @raises any when a validator or the runtime raises an error that is not cancellation.
+    function assemble(self): ValidatedResult
+        const events: {ValidationEvent} = {}
+        const ok, model, problem = pcall(loadall, self.sources, self.options, events)
+        if not ok then
+            if coroutine.iscancelled(model) then
+                events[#events + 1] = fail("Model.Cancelled", nil, "The assembly was cancelled", "", "")
+                return ValidatedResult(result = nil, events = events)
+            end
+            error(model, 0)
+        end
+        if model == nil then
+            events[#events + 1] = problem as ValidationEvent
+            return ValidatedResult(result = nil, events = events)
+        end
+        for _, validator in ipairs(self.validators) do
+            for _, found in ipairs(validator:validate(model as Model)) do
+                events[#events + 1] = found
+            end
+        end
+        return ValidatedResult(result = model as Model, events = events)
+    end
+end

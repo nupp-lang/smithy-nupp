@@ -1,0 +1,47 @@
+--[[
+Shape, member, kind and trait types: the nodes of the interned model graph.
+]]
+module smithy.model.shape
+
+const {type ShapeId} = require("smithy.model.shapeid")
+
+--- The Smithy 2.0 JSON AST shape type names, unchanged.
+export type ShapeKind = "blob" | "boolean" | "string" | "timestamp" | "byte" | "short" | "integer" | "long" | "float" | "double" | "bigInteger" | "bigDecimal" | "document" | "enum" | "intEnum" | "list" | "map" | "structure" | "union" | "service" | "resource" | "operation"
+
+--- Traits by absolute trait ID text, in declaration order, with unparsed
+--- document values. A JSON null value is the serde.json.NULL sentinel.
+export record TraitMap
+    @readonly order: {string}
+    @readonly values: {[string]: any}
+
+    --- Returns the trait's document, or nil when the trait is absent.
+    function get(self, id: string): any?
+        return self.values[id]
+    end
+
+    --- Returns whether the trait is applied.
+    function has(self, id: string): boolean
+        return self.values[id] ~= nil
+    end
+end
+
+--- A member: its absolute ID, zero-based declaration index, container and target.
+export record Member
+    @readonly id: ShapeId
+    @readonly name: string
+    @readonly index: integer
+    @readonly container: ShapeId
+    @readonly target: ShapeId
+    @readonly traits: TraitMap
+end
+
+--- One shape with members in declaration order and traits after mixins and apply.
+export record Shape
+    @readonly id: ShapeId
+    @readonly kind: ShapeKind
+    @readonly traits: TraitMap
+    @readonly members: {Member}
+    @readonly mixins: {ShapeId}
+    @readonly properties: {[string]: any}
+    @readonly raw: any?
+end

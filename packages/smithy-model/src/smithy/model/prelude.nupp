@@ -1,0 +1,54 @@
+--[[
+The Smithy 2.0 prelude simple shapes, smithy.api#Blob through smithy.api#Unit.
+]]
+module smithy.model.prelude
+
+const {type ShapeId} = require("smithy.model.shapeid")
+const {ShapeId} = require("smithy.model.shapeid")
+const {type ShapeKind, type Shape, type TraitMap} = require("smithy.model.shape")
+const {Shape, TraitMap} = require("smithy.model.shape")
+
+local function simple(name: string, kind: ShapeKind, trait: string?, value: any?): Shape
+    const order: {string} = {}
+    const values: {[string]: any} = {}
+    if trait ~= nil then
+        order[1] = trait
+        values[trait] = value
+    end
+    return Shape(
+        id = ShapeId(namespace = "smithy.api", name = name),
+        kind = kind,
+        traits = TraitMap(order = order, values = values),
+        members = {},
+        mixins = {},
+        properties = {}
+    )
+end
+
+--- Returns new prelude shapes in a fixed order on every call.
+export function shapes(): {Shape}
+    const default = "smithy.api#default"
+    return {
+        simple("Blob", "blob"),
+        simple("Boolean", "boolean"),
+        simple("String", "string"),
+        simple("Timestamp", "timestamp"),
+        simple("Byte", "byte"),
+        simple("Short", "short"),
+        simple("Integer", "integer"),
+        simple("Long", "long"),
+        simple("Float", "float"),
+        simple("Double", "double"),
+        simple("BigInteger", "bigInteger"),
+        simple("BigDecimal", "bigDecimal"),
+        simple("Document", "document"),
+        simple("PrimitiveBoolean", "boolean", default, false),
+        simple("PrimitiveByte", "byte", default, 0),
+        simple("PrimitiveShort", "short", default, 0),
+        simple("PrimitiveInteger", "integer", default, 0),
+        simple("PrimitiveLong", "long", default, 0),
+        simple("PrimitiveFloat", "float", default, 0),
+        simple("PrimitiveDouble", "double", default, 0),
+        simple("Unit", "structure", "smithy.api#unitType", serde.json.asobject({})),
+    }
+end

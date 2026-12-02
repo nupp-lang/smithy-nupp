@@ -1,0 +1,66 @@
+blob	smithy.api#Blob	
+boolean	smithy.api#Boolean	
+string	smithy.api#String	
+timestamp	smithy.api#Timestamp	
+byte	smithy.api#Byte	
+short	smithy.api#Short	
+integer	smithy.api#Integer	
+long	smithy.api#Long	
+float	smithy.api#Float	
+double	smithy.api#Double	
+bigInteger	smithy.api#BigInteger	
+bigDecimal	smithy.api#BigDecimal	
+document	smithy.api#Document	
+boolean	smithy.api#PrimitiveBoolean	
+	trait	smithy.api#default	false
+byte	smithy.api#PrimitiveByte	
+	trait	smithy.api#default	0
+short	smithy.api#PrimitiveShort	
+	trait	smithy.api#default	0
+integer	smithy.api#PrimitiveInteger	
+	trait	smithy.api#default	0
+long	smithy.api#PrimitiveLong	
+	trait	smithy.api#default	0
+float	smithy.api#PrimitiveFloat	
+	trait	smithy.api#default	0
+double	smithy.api#PrimitiveDouble	
+	trait	smithy.api#default	0
+structure	smithy.api#Unit	
+	trait	smithy.api#unitType	{}
+structure	example.features#Tree	name,count,children
+	trait	smithy.api#tags	["named"]
+	trait	smithy.api#sensitive	{}
+	trait	smithy.api#documentation	"A recursive tree."
+	member	name	smithy.api#String
+		trait	smithy.api#required	{}
+		trait	smithy.api#documentation	"The node name."
+	member	count	smithy.api#Integer
+		trait	smithy.api#default	null
+		trait	smithy.api#documentation	"The node count."
+	member	children	example.features#TreeList
+list	example.features#TreeList	member
+	member	member	example.features#Tree
+structure	example.features#Named	name
+	trait	smithy.api#mixin	{}
+	trait	smithy.api#tags	["named"]
+	member	name	smithy.api#String
+		trait	smithy.api#required	{}
+structure	example.features#Counted	count
+	trait	smithy.api#mixin	{}
+	trait	smithy.api#sensitive	{}
+	member	count	smithy.api#Integer
+		trait	smithy.api#default	0
+		trait	smithy.api#documentation	"The node count."
+enum	example.features#Color	RED,GREEN
+	member	RED	smithy.api#Unit
+		trait	smithy.api#enumValue	"red"
+	member	GREEN	smithy.api#Unit
+		trait	smithy.api#enumValue	"green"
+intEnum	example.features#Level	LOW,HIGH
+	member	LOW	smithy.api#Unit
+		trait	smithy.api#enumValue	1
+	member	HIGH	smithy.api#Unit
+		trait	smithy.api#enumValue	2
+map	example.features#Index	key,value
+	member	key	smithy.api#String
+	member	value	example.features#Tree

@@ -1,0 +1,27 @@
+{
+    "smithy": "2.0",
+    "shapes": {
+        "example#A": {
+            "type": "structure",
+            "mixins": [
+                {
+                    "target": "example#B"
+                }
+            ],
+            "traits": {
+                "smithy.api#mixin": {}
+            }
+        },
+        "example#B": {
+            "type": "structure",
+            "mixins": [
+                {
+                    "target": "example#A"
+                }
+            ],
+            "traits": {
+                "smithy.api#mixin": {}
+            }
+        }
+    }
+}

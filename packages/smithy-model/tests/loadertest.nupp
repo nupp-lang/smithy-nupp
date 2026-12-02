@@ -1,0 +1,166 @@
+local test = require("assert")
+const model = require("smithy.model")
+local golden: any = require("helpers.golden")
+local suite = {}
+
+const SLICE = "tests/fixtures/valid/slice.json"
+const FEATURES = "tests/fixtures/valid/features.json"
+
+local function options(service: string?): model.LoadOptions
+    local id: model.ShapeId? = nil
+    if service ~= nil then
+        id = model.ShapeId.parse(service)
+    end
+    return model.LoadOptions(service = id, declaredRoots = {"tests/fixtures"}, limits = model.LoadLimits.defaults())
+end
+
+local function load(paths: {string}, service: string?): model.Model
+    const assembler = model.ModelAssembler.create(options(service))
+    for _, path in ipairs(paths) do
+        assembler:addSource(model.ModelSource(label = path:match("[^/]+$") as string, path = path))
+    end
+    const result = assembler:assemble()
+    test.eq(#result.events, 0)
+    return result:unwrap()
+end
+
+local function assembletext(documents: {{string}}, service: string?): model.ValidatedResult
+    const assembler = model.ModelAssembler.create(options(service))
+    for _, document in ipairs(documents) do
+        assembler:addUnparsedModel(document[1], document[2])
+    end
+    return assembler:assemble()
+end
+
+local function matchesgolden(loaded: model.Model, path: string): nil
+    const actual = golden.render(loaded) as string
+    const expected = golden.read(path) as string
+    if actual ~= expected then
+        error(`${path} differs, ${golden.firstdifference(actual, expected)}\n${actual}`)
+    end
+end
+
+const PRELUDE: {string} = {
+    "Blob", "Boolean", "String", "Timestamp", "Byte", "Short", "Integer", "Long", "Float", "Double",
+    "BigInteger", "BigDecimal", "Document", "PrimitiveBoolean", "PrimitiveByte", "PrimitiveShort",
+    "PrimitiveInteger", "PrimitiveLong", "PrimitiveFloat", "PrimitiveDouble", "Unit",
+}
+
+function suite.loadsSliceAndPreludeToGoldenListing(): nil
+    const loaded = load({SLICE})
+    matchesgolden(loaded, "tests/golden/slice.shapes.txt")
+    const seen: {[string]: integer} = {}
+    for _, id in ipairs(loaded.order) do
+        seen[id:tostring()] = (seen[id:tostring()] ?? 0) + 1
+    end
+    for index, name in ipairs(PRELUDE) do
+        test.eq(seen[`smithy.api#${name}`], 1)
+        test.eq(loaded.order[index]:tostring(), `smithy.api#${name}`)
+    end
+    test.eq(loaded:shape(model.ShapeId(namespace = "example.slice", name = "Missing")), nil)
+end
+
+function suite.resolvesRecursionMixinsApplyAndEnums(): nil
+    const loaded = load({FEATURES})
+    matchesgolden(loaded, "tests/golden/features.shapes.txt")
+    const tree = loaded:shape(model.ShapeId(namespace = "example.features", name = "Tree")) as model.Shape
+    test.eq(tree.members[1].name, "name")
+    test.eq(tree.members[2].name, "count")
+    test.eq(tree.members[3].name, "children")
+    test.eq(tree.members[3].index, 2)
+    test.eq(tree.traits.order[1], "smithy.api#tags")
+    test.eq(tree.traits.order[#tree.traits.order], "smithy.api#documentation")
+    test.eq(tree.members[1].traits:get("smithy.api#documentation"), "The node name.")
+    test.eq(tree.members[2].traits:has("smithy.api#default"), true)
+    test.eq(tree.members[2].traits:get("smithy.api#default"), serde.json.NULL)
+    test.eq(tree.members[2].traits:get("smithy.api#absent"), nil)
+    -- An apply to a mixin member reaches the member that uses the mixin.
+    test.eq(tree.members[2].traits:get("smithy.api#documentation"), "The node count.")
+
+    -- Applies to a mixin and its member from another source reach the shape that uses it.
+    const shapes = `{"smithy":"2.0","shapes":{"a#M":{"type":"structure","members":{"m":{"target":"smithy.api#String"}},"traits":{"smithy.api#mixin":{}}},"a#S":{"type":"structure","mixins":[{"target":"a#M"}]}}}`
+    const applies = `{"smithy":"2.0","shapes":{"a#M$m":{"type":"apply","traits":{"smithy.api#documentation":"x"}},"a#M":{"type":"apply","traits":{"smithy.api#internal":{}}}}}`
+    const split = assembletext({{"shapes.json", shapes}, {"applies.json", applies}}):unwrap()
+    const s = split:shape(model.ShapeId(namespace = "a", name = "S")) as model.Shape
+    test.eq(s.members[1].traits:get("smithy.api#documentation"), "x")
+    test.eq(s.traits:has("smithy.api#internal"), true)
+    test.eq(s.traits:has("smithy.api#mixin"), false)
+    test.eq(loaded.metadata.owner, "sdk")
+end
+
+function suite.recordsProvenance(): nil
+    const loaded = load({SLICE, FEATURES}, "example.slice#Slice")
+    const provenance = loaded.provenance
+    test.eq(#provenance.inputs, 2)
+    for index, path in ipairs({SLICE, FEATURES}) do
+        const text = golden.read(path) as string
+        const input = provenance.inputs[index]
+        test.eq(input.label, path:match("[^/]+$"))
+        test.eq(input.sha256, bytes.digest("sha256"):computehex(text))
+        test.eq(input.bytes, #text)
+        test.eq(#input.sha256, 64)
+    end
+    test.eq(provenance.loaderVersion, "1.0.0")
+    test.eq(model.ModelAssembler.version(), "1.0.0")
+    test.eq((provenance.service as model.ShapeId):tostring(), "example.slice#Slice")
+    test.eq(provenance.formatVersion, 1)
+end
+
+function suite.returnsServiceClosureInBreadthFirstOrder(): nil
+    const loaded = load({SLICE}, "example.slice#Slice")
+    const names: {string} = {}
+    for index, id in ipairs(loaded.closure) do
+        names[index] = id:tostring()
+    end
+    test.eq(table.concat(names, " "), table.concat({
+        "example.slice#Slice", "example.slice#GetItem", "example.slice#GetItemInput",
+        "example.slice#GetItemOutput", "example.slice#ItemNotFound", "smithy.api#String",
+        "smithy.api#Integer", "example.slice#Item",
+    }, " "))
+
+    for _, service in ipairs({"example.slice#Absent", "example.slice#Item"}) do
+        const result = model.ModelAssembler.create(options(service)):addImport(SLICE):assemble()
+        test.eq(result.result, nil)
+        test.eq(result.events[1].id, "Model.ServiceNotFound")
+        test.eq((result.events[1].shapeId as model.ShapeId):tostring(), service)
+    end
+end
+
+-- A validator that reports one DANGER event naming each service.
+local record ServiceValidator
+    function validate(self, checked: model.Model): {model.ValidationEvent}
+        const out: {model.ValidationEvent} = {}
+        for _, shape in ipairs(checked:iterate()) do
+            if shape.kind == "service" then
+                out[#out + 1] = model.ValidationEvent(
+                    id = "Custom.Service", severity = "DANGER", shapeId = shape.id, message = "service found",
+                    sourceLocation = model.SourceLocation(filename = "", pointer = "")
+                )
+            end
+        end
+        return out
+    end
+end
+
+function suite.runsValidatorsAndKeepsWarnings(): nil
+    const result = model.ModelAssembler.create(options()):addImport(SLICE):addValidator(ServiceValidator()):assemble()
+    test.eq(result.result ~= nil, true)
+    test.eq(#result.events, 1)
+    test.eq(result.events[1].id, "Custom.Service")
+    test.eq((result.events[1].shapeId as model.ShapeId):tostring(), "example.slice#Slice")
+    test.eq(result:isBroken(), true)
+    const ok, raised = pcall(|| -> result:unwrap())
+    test.eq(ok, false)
+    test.eq((raised as string):find("service found", 1, true) ~= nil, true)
+
+    -- Additional properties warn as Smithy's loader does and still load.
+    const warned = assembletext({{"w.json", `{"smithy":"2","extra":1,"shapes":{"a#S":{"type":"string","foo":true}}}`}})
+    test.eq(warned:isBroken(), false)
+    const warnings = warned:eventsOf("WARNING")
+    test.eq(#warnings, 2)
+    test.eq(warnings[1]:containsId("Model"), true)
+    test.eq((warnings[2].shapeId as model.ShapeId):tostring(), "a#S")
+    test.eq(warned:unwrap():shape(model.ShapeId(namespace = "a", name = "S")) ~= nil, true)
+end
+
+return suite

@@ -1,0 +1,107 @@
+--[[
+Validation events, the validated result of an assembly, and the Validator
+contract, named after Smithy's ValidationEvent, ValidatedResult and Validator.
+]]
+module smithy.model.validation
+
+const {type ShapeId} = require("smithy.model.shapeid")
+const {type Model} = require("smithy.model.model")
+
+--- Smithy's event severities, least to most severe.
+export type Severity = "SUPPRESSED" | "NOTE" | "WARNING" | "DANGER" | "ERROR"
+
+--- Where an event points: the source label and an RFC 6901 pointer into it.
+export record SourceLocation
+    @readonly filename: string
+    @readonly pointer: string
+end
+
+--- One finding about a model. id is hierarchical, so "Model.MixinCycle"
+--- contains "Model". message never holds a trait value.
+export record ValidationEvent
+    @readonly id: string
+    @readonly severity: Severity
+    @readonly shapeId: ShapeId?
+    @readonly message: string
+    @readonly sourceLocation: SourceLocation
+
+    --- Returns whether the event's id is id or a dotted child of it.
+    function containsId(self, id: string): boolean
+        if self.id == id then
+            return true
+        end
+        return #self.id > #id and self.id:sub(1, #id) == id and self.id:sub(#id + 1, #id + 1) == "."
+    end
+end
+
+--- The Model, when loading succeeded, and every event the assembly produced.
+export record ValidatedResult
+    @readonly result: Model?
+    @readonly events: {ValidationEvent}
+
+    --- Returns whether there is no Model or any event is an ERROR or DANGER.
+    function isBroken(self): boolean
+        if self.result == nil then
+            return true
+        end
+        for _, event in ipairs(self.events) do
+            if event.severity == "ERROR" or event.severity == "DANGER" then
+                return true
+            end
+        end
+        return false
+    end
+
+    --- Returns the events of one severity, in order.
+    function eventsOf(self, severity: Severity): {ValidationEvent}
+        const out: {ValidationEvent} = {}
+        for _, event in ipairs(self.events) do
+            if event.severity == severity then
+                out[#out + 1] = event
+            end
+        end
+        return out
+    end
+
+    --- Returns the Model.
+    --- @raises string when there is no Model or an event is an ERROR or DANGER, naming the first such event.
+    function unwrap(self): Model
+        if not self:isBroken() then
+            return self.result as Model
+        end
+        for _, event in ipairs(self.events) do
+            if event.severity == "ERROR" or event.severity == "DANGER" then
+                error(`[${event.severity}] ${event.message} | ${event.id}`, 2)
+            end
+        end
+        error("the assembly produced no Model", 2)
+    end
+end
+
+--- Checks an assembled Model and returns its events. The assembler runs each
+--- registered validator after loading succeeds.
+export interface Validator
+    validate: function(self: Validator, model: Model): {ValidationEvent}
+end
+
+--- Returns one event.
+export function event(severity: Severity, id: string, shapeId: ShapeId?, message: string, filename: string, pointer: string): ValidationEvent
+    return ValidationEvent(id = id, severity = severity, shapeId = shapeId, message = message, sourceLocation = SourceLocation(filename = filename, pointer = pointer))
+end
+
+--- Returns one ERROR event.
+export function failure(id: string, shapeId: ShapeId?, message: string, filename: string, pointer: string): ValidationEvent
+    return event("ERROR", id, shapeId, message, filename, pointer)
+end
+
+--- Returns the JSON type name of a decoded value: object, array, string,
+--- number, boolean or null.
+export function jsontype(value: any): string
+    if value == nil or value == serde.json.NULL then
+        return "null"
+    end
+    if type(value) == "table" then
+        return serde.json.isarray(value) ? "array" : "object"
+    end
+    return type(value)
+end

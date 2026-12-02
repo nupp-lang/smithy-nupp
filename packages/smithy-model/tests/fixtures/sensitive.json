@@ -1,0 +1,22 @@
+{
+    "smithy": "2.0",
+    "shapes": {
+        "example.secret#Token": {
+            "type": "string",
+            "traits": {
+                "smithy.api#sensitive": {}
+            }
+        },
+        "example.secret#Bad": {
+            "type": "structure",
+            "members": {
+                "m": {
+                    "target": "example.secret#Missing",
+                    "traits": {
+                        "smithy.api#documentation": "canary-value-7f3a"
+                    }
+                }
+            }
+        }
+    }
+}

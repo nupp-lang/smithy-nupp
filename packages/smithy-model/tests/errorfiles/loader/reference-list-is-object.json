@@ -1,0 +1,12 @@
+{
+    "smithy": "2.0",
+    "shapes": {
+        "example#S": {
+            "type": "service",
+            "version": "1",
+            "operations": {
+                "target": "example#Nope"
+            }
+        }
+    }
+}

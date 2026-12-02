@@ -1,0 +1,22 @@
+{
+    "smithy": "2.0",
+    "shapes": {
+        "example#A": {
+            "type": "structure",
+            "members": {
+                "m": {
+                    "target": "smithy.api#String",
+                    "traits": {
+                        "smithy.api#documentation": "first"
+                    }
+                }
+            }
+        },
+        "example#A$m": {
+            "type": "apply",
+            "traits": {
+                "smithy.api#documentation": "second"
+            }
+        }
+    }
+}

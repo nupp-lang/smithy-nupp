@@ -1,0 +1,38 @@
+{
+    "smithy": "2.0",
+    "shapes": {
+        "example#M1": {
+            "type": "structure",
+            "members": {
+                "m": {
+                    "target": "smithy.api#String"
+                }
+            },
+            "traits": {
+                "smithy.api#mixin": {}
+            }
+        },
+        "example#M2": {
+            "type": "structure",
+            "members": {
+                "m": {
+                    "target": "smithy.api#Integer"
+                }
+            },
+            "traits": {
+                "smithy.api#mixin": {}
+            }
+        },
+        "example#A": {
+            "type": "structure",
+            "mixins": [
+                {
+                    "target": "example#M1"
+                },
+                {
+                    "target": "example#M2"
+                }
+            ]
+        }
+    }
+}

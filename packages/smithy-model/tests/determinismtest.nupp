@@ -1,0 +1,93 @@
+local test = require("assert")
+const model = require("smithy.model")
+local golden: any = require("helpers.golden")
+local suite = {}
+
+const PATHS: {string} = {"tests/fixtures/valid/slice.json", "tests/fixtures/valid/features.json"}
+
+local function options(): model.LoadOptions
+    return model.LoadOptions(
+        service = model.ShapeId.parse("example.slice#Slice"),
+        declaredRoots = {"tests/fixtures"},
+        limits = model.LoadLimits.defaults()
+    )
+end
+
+local function sources(): {model.ModelSource}
+    const out: {model.ModelSource} = {}
+    for index, path in ipairs(PATHS) do
+        out[index] = model.ModelSource(label = path:match("[^/]+$") as string, path = path)
+    end
+    return out
+end
+
+local function load(): model.Model
+    const assembler = model.ModelAssembler.create(options())
+    for _, source in ipairs(sources()) do
+        assembler:addSource(source)
+    end
+    return assembler:assemble():unwrap()
+end
+
+local function ids(list: {model.ShapeId}): string
+    const out: {string} = {}
+    for index, id in ipairs(list) do
+        out[index] = id:tostring()
+    end
+    return table.concat(out, "\n")
+end
+
+-- The whole observable model: listing, order, closure, metadata and provenance.
+local function fingerprint(loaded: model.Model): string
+    const parts: {string} = {golden.render(loaded) as string, ids(loaded.order), ids(loaded.closure), golden.document(loaded.metadata) as string}
+    for _, input in ipairs(loaded.provenance.inputs) do
+        parts[#parts + 1] = `${input.label} ${input.sha256} ${input.bytes}`
+    end
+    parts[#parts + 1] = `${loaded.provenance.loaderVersion} ${loaded.provenance.formatVersion}`
+    return table.concat(parts, "\n--\n")
+end
+
+function suite.sameInputsLoadEqualModels(): nil
+    const first = load()
+    const second = load()
+    test.eq(fingerprint(first), fingerprint(second))
+    test.deepeq(first.provenance, second.provenance)
+    test.eq(ids(first.order), ids(second.order))
+
+    -- Iteration follows AST declaration order for shapes and members.
+    const tree = first:shape(model.ShapeId(namespace = "example.features", name = "Tree")) as model.Shape
+    test.eq(tree.members[3].name, "children")
+    const input = first:shape(model.ShapeId(namespace = "example.slice", name = "GetItemInput")) as model.Shape
+    test.eq(`${input.members[1].name},${input.members[2].name},${input.members[3].name}`, "id,version,requestId")
+    const listed: {string} = {}
+    for _, shape in ipairs(first:iterate()) do
+        if shape.id.namespace == "example.slice" then
+            listed[#listed + 1] = shape.id.name
+        end
+    end
+    test.eq(table.concat(listed, ","), "Slice,GetItem,GetItemInput,GetItemOutput,Item,ItemNotFound")
+
+    -- Equal but distinct instances.
+    test.eq(first.shapes["example.slice#Item"] ~= second.shapes["example.slice#Item"], true)
+end
+
+function suite.parallelLoadsShareNoState(): nil
+    const expected = fingerprint(load())
+    const bodies: {function(): string} = {}
+    for index = 1, 8 do
+        bodies[index] = || -> fingerprint(load())
+    end
+    bodies[9] = function(): string
+        const result = model.ModelAssembler.create(options()):addImport("tests/fixtures/sensitive.json"):assemble()
+        return result.events[1]?.id ?? "none"
+    end
+    const values, errors = coroutine.gather(bodies)
+    test.eq(next(errors), nil)
+    for index = 1, 8 do
+        test.eq(values[index], expected)
+    end
+    test.eq(values[9], "Model.UnknownTarget")
+    test.eq(fingerprint(load()), expected)
+end
+
+return suite

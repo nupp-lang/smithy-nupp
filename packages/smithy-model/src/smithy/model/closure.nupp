@@ -1,0 +1,81 @@
+--[[
+Service closure: the breadth-first set of shapes reachable from one service.
+]]
+module smithy.model.closure
+
+const {type ShapeId} = require("smithy.model.shapeid")
+const {type Shape, type ShapeKind} = require("smithy.model.shape")
+const {type ValidationEvent} = require("smithy.model.validation")
+const validation = require("smithy.model.validation")
+
+const SINGLE: {[string]: boolean} = {
+    input = true, output = true, create = true, put = true, read = true, update = true, delete = true, list = true,
+}
+
+const FIELDS: {[string]: {string}} = {
+    service = {"operations", "resources", "errors"},
+    resource = {"create", "put", "read", "update", "delete", "list", "operations", "collectionOperations", "resources"},
+    operation = {"input", "output", "errors"},
+}
+
+const NONE: {string} = {}
+
+--- Returns the properties of a shape kind that name other shapes, in walk order.
+export function referencefields(kind: ShapeKind): {string}
+    return FIELDS[kind] ?? NONE
+end
+
+--- Returns whether a reference property holds one {target} object rather than a list.
+export function issingle(field: string): boolean
+    return SINGLE[field] == true
+end
+
+-- Appends the target texts a reference property holds, in order.
+local function targets(field: string, value: any, out: {string}): nil
+    if type(value) ~= "table" then
+        return
+    end
+    if issingle(field) then
+        if type(value.target) == "string" then
+            out[#out + 1] = value.target as string
+        end
+        return
+    end
+    for _, item in ipairs(value as {any}) do
+        if type(item) == "table" and type(item.target) == "string" then
+            out[#out + 1] = item.target as string
+        end
+    end
+end
+
+--- Walks operations, resources, errors, inputs, outputs and member targets
+--- breadth-first from the service, marking an ID visited when it is queued.
+export function compute(shapes: {[string]: Shape}, service: ShapeId): ({ShapeId}?, ValidationEvent?)
+    const start = shapes[service:tostring()]
+    if start == nil or start.kind ~= "service" then
+        return nil, validation.failure("Model.ServiceNotFound", service, `${service:tostring()} is not a service shape in the model`, "", "")
+    end
+    const queue: {ShapeId} = {start.id}
+    const visited: {[string]: boolean} = {[start.id:tostring()] = true}
+    local head: integer = 1
+    while head <= #queue do
+        const id = queue[head]
+        head += 1
+        const shape = shapes[id:tostring()] as Shape
+        const next: {string} = {}
+        for _, field in ipairs(referencefields(shape.kind)) do
+            targets(field, shape.properties[field], next)
+        end
+        for _, member in ipairs(shape.members) do
+            next[#next + 1] = member.target:tostring()
+        end
+        for _, text in ipairs(next) do
+            const found = shapes[text]
+            if found ~= nil and not visited[text] then
+                visited[text] = true
+                queue[#queue + 1] = found.id
+            end
+        end
+    end
+    return queue, nil
+end

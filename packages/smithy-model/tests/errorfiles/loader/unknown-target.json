@@ -1,0 +1,13 @@
+{
+    "smithy": "2.0",
+    "shapes": {
+        "example#A": {
+            "type": "structure",
+            "members": {
+                "m": {
+                    "target": "example#Missing"
+                }
+            }
+        }
+    }
+}

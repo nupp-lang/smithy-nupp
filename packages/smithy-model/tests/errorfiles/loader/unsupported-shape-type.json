@@ -1,0 +1,11 @@
+{
+    "smithy": "2.0",
+    "shapes": {
+        "example#A": {
+            "type": "set",
+            "member": {
+                "target": "smithy.api#String"
+            }
+        }
+    }
+}

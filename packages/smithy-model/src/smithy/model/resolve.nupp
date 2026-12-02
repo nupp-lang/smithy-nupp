@@ -1,0 +1,351 @@
+--[[
+Pass two of the loader: member targets, mixin expansion, apply statements and
+metadata, over the drafts that pass one interned.
+]]
+module smithy.model.resolve
+
+const {type ShapeId} = require("smithy.model.shapeid")
+const {ShapeId} = require("smithy.model.shapeid")
+const {type ShapeKind} = require("smithy.model.shape")
+const {type ValidationEvent} = require("smithy.model.validation")
+const validation = require("smithy.model.validation")
+const {type LoadLimits} = require("smithy.model.limits")
+const closure = require("smithy.model.closure")
+
+const MIXIN_TRAIT = "smithy.api#mixin"
+
+--- Mutable traits of a draft, in declaration order.
+export record TraitDraft
+    order: {string}
+    values: {[string]: any}
+end
+
+--- A member as pass one read it; target is set by Resolver.run.
+export record MemberDraft
+    name: string
+    targetText: string
+    target: ShapeId?
+    traits: TraitDraft
+    label: string
+    pointer: string
+end
+
+--- A shape as pass one read it. state is 0 before mixin expansion, 1 while it
+--- runs and 2 after.
+export record ShapeDraft
+    id: ShapeId
+    kind: ShapeKind
+    label: string
+    pointer: string
+    members: {MemberDraft}
+    traits: TraitDraft
+    mixins: {ShapeId}
+    properties: {[string]: any}
+    raw: any?
+    state: integer = 0
+end
+
+--- An apply statement: traits added to a shape or member once its mixins expand.
+export record ApplyDraft
+    target: ShapeId
+    label: string
+    pointer: string
+    traits: TraitDraft
+end
+
+--- One source's metadata object.
+export record MetadataDraft
+    label: string
+    order: {string}
+    values: {[string]: any}
+end
+
+--- Every draft of one load call, in declaration order.
+export record ShapeDraftSet
+    byId: {[string]: ShapeDraft}
+    order: {string}
+    applies: {ApplyDraft}
+    metadata: {MetadataDraft}
+    merged: {[string]: any}
+end
+
+--- Escapes one RFC 6901 reference token.
+export function escape(token: string): string
+    return (token:gsub("~", "~0"):gsub("/", "~1"))
+end
+
+--- Returns whether two decoded JSON documents are equal.
+export function samedocument(a: any, b: any): boolean
+    if a == b then
+        return true
+    end
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return false
+    end
+    if a == serde.json.NULL or b == serde.json.NULL then
+        return false
+    end
+    if serde.json.isarray(a) ~= serde.json.isarray(b) then
+        return false
+    end
+    for key, value in pairs(a as {[any]: any}) do
+        if not samedocument(value, b[key]) then
+            return false
+        end
+    end
+    for key, _ in pairs(b as {[any]: any}) do
+        if a[key] == nil then
+            return false
+        end
+    end
+    return true
+end
+
+local function fail(id: string, shape: ShapeId?, message: string, file: string, pointer: string): ValidationEvent
+    return validation.failure(id, shape, message, file, pointer)
+end
+
+-- Returns a trait ID as Smithy messages name it: the bare name in smithy.api.
+local function traitname(id: string): string
+    const name = id:match("^smithy%.api#(.+)$")
+    return name ?? id
+end
+
+local function copytraits(traits: TraitDraft): TraitDraft
+    return TraitDraft(order = table.clone(traits.order), values = table.clone(traits.values))
+end
+
+-- Sets one trait, keeping the first declaration position.
+local function settrait(traits: TraitDraft, id: string, value: any): nil
+    if traits.values[id] == nil then
+        traits.order[#traits.order + 1] = id
+    end
+    traits.values[id] = value
+end
+
+-- Resolves one target text against the drafts.
+local function lookup(set: ShapeDraftSet, text: string, owner: ShapeId, file: string, pointer: string): (ShapeId?, ValidationEvent?)
+    const id = ShapeId.parse(text)
+    if id == nil then
+        return nil, fail("Model.InvalidShapeId", owner, `Invalid shape ID: ${text}`, file, pointer)
+    end
+    if id.member ~= nil or set.byId[id:tostring()] == nil then
+        return nil, fail("Model.UnknownTarget", owner, `${owner:tostring()} targets an unresolved shape \`${id:tostring()}\``, file, pointer)
+    end
+    return id, nil
+end
+
+-- Checks the references of service, resource and operation properties.
+local function checkreferences(set: ShapeDraftSet, draft: ShapeDraft): ValidationEvent?
+    for _, field in ipairs(closure.referencefields(draft.kind)) do
+        const value = draft.properties[field]
+        const base = `${draft.pointer}/${field}`
+        if value ~= nil then
+            const single = closure.issingle(field)
+            const found = validation.jsontype(value)
+            if single and found ~= "object" then
+                return fail("Model.MalformedJson", draft.id, `Expected \`${field}\` to be an object; found ${found}`, draft.label, base)
+            end
+            if not single and found ~= "array" then
+                return fail("Model.MalformedJson", draft.id, `Expected \`${field}\` to be an array; found ${found}`, draft.label, base)
+            end
+            const items: {any} = single ? {value} : value as {any}
+            for index, item in ipairs(items) do
+                const pointer = closure.issingle(field) ? base : `${base}/${index - 1}`
+                const itemType = validation.jsontype(item)
+                if itemType ~= "object" then
+                    return fail("Model.MalformedJson", draft.id, `Expected object, but found ${itemType}.`, draft.label, pointer)
+                end
+                if type(item.target) ~= "string" then
+                    return fail("Model.MalformedJson", draft.id, `Expected \`target\` to be a string; found ${validation.jsontype(item.target)}`, draft.label, pointer)
+                end
+                const _, problem = lookup(set, item.target as string, draft.id, draft.label, `${pointer}/target`)
+                if problem ~= nil then
+                    return problem
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function unknownapply(statement: ApplyDraft): ValidationEvent
+    const first = statement.traits.order[1] ?? ""
+    return fail("Model.UnknownTarget", nil, `Trait \`${traitname(first)}\` applied to unknown shape \`${statement.target:tostring()}\``, statement.label, statement.pointer)
+end
+
+-- Applies one apply statement's traits to its shape or member. Two array
+-- values are concatenated, as Smithy merges list traits; other different
+-- values conflict.
+local function apply(set: ShapeDraftSet, statement: ApplyDraft): ValidationEvent?
+    const target = statement.target
+    const shape = set.byId[`${target.namespace}#${target.name}`]
+    if shape == nil then
+        return unknownapply(statement)
+    end
+    local traits = shape.traits
+    if target.member ~= nil then
+        local found: MemberDraft? = nil
+        for _, member in ipairs(shape.members) do
+            if member.name == target.member then
+                found = member
+                break
+            end
+        end
+        if found == nil then
+            return unknownapply(statement)
+        end
+        traits = found.traits
+    end
+    for _, id in ipairs(statement.traits.order) do
+        local value = statement.traits.values[id]
+        const existing = traits.values[id]
+        if existing ~= nil and not samedocument(existing, value) then
+            if validation.jsontype(existing) == "array" and validation.jsontype(value) == "array" then
+                const merged = table.clone(existing as {any})
+                for _, item in ipairs(value as {any}) do
+                    merged[#merged + 1] = item
+                end
+                value = serde.json.asarray(merged)
+            else
+                return fail("Model.ConflictingTrait", target, `Conflicting \`${id}\` trait found on shape \`${target:tostring()}\`.`, statement.label, `${statement.pointer}/traits/${escape(id)}`)
+            end
+        end
+        settrait(traits, id, value)
+    end
+    return nil
+end
+
+-- Expands one draft's mixins depth first, mixin members and traits first, then
+-- runs the apply statements that target the draft, so shapes that use it as a
+-- mixin inherit the applied traits.
+local function expand(set: ShapeDraftSet, draft: ShapeDraft, chain: {string}, pending: {[string]: {ApplyDraft}}): ValidationEvent?
+    if draft.state == 2 then
+        return nil
+    end
+    draft.state = 1
+    chain[#chain + 1] = draft.id:tostring()
+    const members: {MemberDraft} = {}
+    const byName: {[string]: MemberDraft} = {}
+    const traits = TraitDraft(order = {}, values = {})
+    for index, mixinId in ipairs(draft.mixins) do
+        const pointer = `${draft.pointer}/mixins/${index - 1}`
+        const mixin = set.byId[mixinId:tostring()]
+        if mixin == nil then
+            return fail("Model.UnknownMixin", draft.id, `Cannot apply mixin to ${draft.id:tostring()}: ${mixinId:tostring()} not found`, draft.label, pointer)
+        end
+        if mixin.traits.values[MIXIN_TRAIT] == nil then
+            return fail("Target", draft.id, `Attempted to use ${mixinId:tostring()} as a mixin, but it is not marked with the mixin trait`, draft.label, pointer)
+        end
+        if mixin.state == 1 then
+            -- chain ends with this draft; the message names the others.
+            return fail("Model.MixinCycle", draft.id, `Unable to resolve mixins; cycles detected between this shape and [${table.concat(chain, ", ", 1, #chain - 1)}]`, draft.label, pointer)
+        end
+        const problem = expand(set, mixin, chain, pending)
+        if problem ~= nil then
+            return problem
+        end
+        for _, id in ipairs(mixin.traits.order) do
+            if id ~= MIXIN_TRAIT then
+                settrait(traits, id, mixin.traits.values[id])
+            end
+        end
+        for _, member in ipairs(mixin.members) do
+            const existing = byName[member.name]
+            if existing == nil then
+                const copy = MemberDraft(name = member.name, targetText = member.targetText, target = member.target, traits = copytraits(member.traits), label = member.label, pointer = member.pointer)
+                members[#members + 1] = copy
+                byName[member.name] = copy
+            elseif existing.targetText ~= member.targetText then
+                return fail("Model.UnsupportedFeature", draft.id, `Mixins of ${draft.id:tostring()} disagree on the target of member ${member.name}`, draft.label, pointer)
+            end
+        end
+    end
+    for _, member in ipairs(draft.members) do
+        const existing = byName[member.name]
+        if existing == nil then
+            members[#members + 1] = member
+            byName[member.name] = member
+        elseif existing.targetText ~= member.targetText then
+            return fail("Model.UnsupportedFeature", draft.id:withmember(member.name), `Member ${member.name} of ${draft.id:tostring()} redefines a mixin member's target`, member.label, `${member.pointer}/target`)
+        else
+            for _, id in ipairs(member.traits.order) do
+                settrait(existing.traits, id, member.traits.values[id])
+            end
+        end
+    end
+    for _, id in ipairs(draft.traits.order) do
+        settrait(traits, id, draft.traits.values[id])
+    end
+    draft.members = members
+    draft.traits = traits
+    for _, statement in ipairs(pending[draft.id:tostring()] ?? {}) do
+        const problem = apply(set, statement)
+        if problem ~= nil then
+            return problem
+        end
+    end
+    draft.state = 2
+    chain[#chain] = nil
+    return nil
+end
+
+--- Resolves every member target, expands mixins in dependency order, applies
+--- apply statements and merges metadata. Returns the same set, resolved, or the
+--- first failure in declaration order and no set.
+export function run(draft: ShapeDraftSet, _limits: LoadLimits): (ShapeDraftSet?, ValidationEvent?)
+    for _, key in ipairs(draft.order) do
+        coroutine.checkpoint()
+        const shape = draft.byId[key] as ShapeDraft
+        for _, member in ipairs(shape.members) do
+            const target, problem = lookup(draft, member.targetText, shape.id:withmember(member.name) as ShapeId, member.label, `${member.pointer}/target`)
+            if problem ~= nil then
+                return nil, problem
+            end
+            member.target = target
+        end
+        const problem = checkreferences(draft, shape)
+        if problem ~= nil then
+            return nil, problem
+        end
+    end
+    const pending: {[string]: {ApplyDraft}} = {}
+    for _, statement in ipairs(draft.applies) do
+        const key = `${statement.target.namespace}#${statement.target.name}`
+        if draft.byId[key] == nil then
+            return nil, unknownapply(statement)
+        end
+        -- Only prelude drafts are expanded before pass two, and expand never runs
+        -- their applies, so an apply to one is refused rather than dropped.
+        if (draft.byId[key] as ShapeDraft).state == 2 then
+            return nil, fail("Model.UnsupportedFeature", statement.target, `Cannot apply \`${statement.traits.order[1] ?? ""}\` to an immutable prelude shape defined in \`smithy.api\`.`, statement.label, statement.pointer)
+        end
+        const bucket = pending[key] ?? {}
+        bucket[#bucket + 1] = statement
+        pending[key] = bucket
+    end
+    for _, key in ipairs(draft.order) do
+        const problem = expand(draft, draft.byId[key] as ShapeDraft, {}, pending)
+        if problem ~= nil then
+            return nil, problem
+        end
+    end
+    for _, source in ipairs(draft.metadata) do
+        for _, key in ipairs(source.order) do
+            local value = source.values[key]
+            const existing = draft.merged[key]
+            if existing ~= nil and validation.jsontype(existing) == "array" and validation.jsontype(value) == "array" then
+                -- Smithy concatenates array metadata across sources.
+                const merged = table.clone(existing as {any})
+                for _, item in ipairs(value as {any}) do
+                    merged[#merged + 1] = item
+                end
+                value = serde.json.asarray(merged)
+            elseif existing ~= nil and not samedocument(existing, value) then
+                return nil, fail("Model.ConflictingMetadata", nil, `Metadata conflict for key \`${key}\``, source.label, `/metadata/${escape(key)}`)
+            end
+            draft.merged[key] = value
+        end
+    end
+    return draft, nil
+end

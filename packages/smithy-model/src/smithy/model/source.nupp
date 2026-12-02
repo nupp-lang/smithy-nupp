@@ -1,0 +1,21 @@
+--[[
+Declared inputs and options of one load call.
+]]
+module smithy.model.source
+
+const {type ShapeId} = require("smithy.model.shapeid")
+const {type LoadLimits} = require("smithy.model.limits")
+
+--- One AST input: a label for reports, and exactly one of a file path or text.
+export record ModelSource
+    @readonly label: string
+    @readonly path: string?
+    @readonly text: string?
+end
+
+--- The service to select, the directories path sources must sit under, and limits.
+export record LoadOptions
+    @readonly service: ShapeId?
+    @readonly declaredRoots: {string}
+    @readonly limits: LoadLimits
+end

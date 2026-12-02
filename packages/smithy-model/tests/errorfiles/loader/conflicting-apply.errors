@@ -1,0 +1,1 @@
+[ERROR] example#A$m: Conflicting `smithy.api#documentation` trait found on shape `example#A$m`. | Model.ConflictingTrait
