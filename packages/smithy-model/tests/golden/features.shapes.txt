@@ -36,6 +36,7 @@ structure	example.features#Tree	name,count,children
 		trait	smithy.api#documentation	"The node name."
 	member	count	smithy.api#Integer
 		trait	smithy.api#default	null
+		trait	smithy.api#documentation	"The node count."
 	member	children	example.features#TreeList
 list	example.features#TreeList	member
 	member	member	example.features#Tree
@@ -49,6 +50,7 @@ structure	example.features#Counted	count
 	trait	smithy.api#sensitive	{}
 	member	count	smithy.api#Integer
 		trait	smithy.api#default	0
+		trait	smithy.api#documentation	"The node count."
 enum	example.features#Color	RED,GREEN
 	member	RED	smithy.api#Unit
 		trait	smithy.api#enumValue	"red"

@@ -68,6 +68,20 @@ function suite.resolvesRecursionMixinsApplyAndEnums(): nil
     test.eq(tree.members[2].traits:has("smithy.api#default"), true)
     test.eq(tree.members[2].traits:get("smithy.api#default"), serde.json.NULL)
     test.eq(tree.members[2].traits:get("smithy.api#absent"), nil)
+    -- An apply to a mixin member reaches the member that uses the mixin.
+    test.eq(tree.members[2].traits:get("smithy.api#documentation"), "The node count.")
+
+    -- Applies to a mixin and its member from another source reach the shape that uses it.
+    const shapes = `{"smithy":"2.0","shapes":{"a#M":{"type":"structure","members":{"m":{"target":"smithy.api#String"}},"traits":{"smithy.api#mixin":{}}},"a#S":{"type":"structure","mixins":[{"target":"a#M"}]}}}`
+    const applies = `{"smithy":"2.0","shapes":{"a#M$m":{"type":"apply","traits":{"smithy.api#documentation":"x"}},"a#M":{"type":"apply","traits":{"smithy.api#internal":{}}}}}`
+    const split, problem = model.ModelLoader.load({model.ModelSource(label = "shapes.json", text = shapes), model.ModelSource(label = "applies.json", text = applies)}, options())
+    if split == nil then
+        error(`split load failed: ${problem?.kind} ${problem?.pointer} ${problem?.detail}`)
+    end
+    const s = (split as model.Model):shape(model.ShapeId(namespace = "a", name = "S")) as model.Shape
+    test.eq(s.members[1].traits:get("smithy.api#documentation"), "x")
+    test.eq(s.traits:has("smithy.api#internal"), true)
+    test.eq(s.traits:has("smithy.api#mixin"), false)
     test.eq(loaded.metadata.owner, "sdk")
 end
 

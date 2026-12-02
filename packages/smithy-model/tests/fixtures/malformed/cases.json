@@ -14,6 +14,30 @@
             ]
         },
         {
+            "name": "reference-list-is-object",
+            "kind": "MalformedJson",
+            "file": "a.json",
+            "pointer": "/shapes/example#S/operations",
+            "documents": [
+                {
+                    "label": "a.json",
+                    "text": "{\"smithy\":\"2.0\",\"shapes\":{\"example#S\":{\"type\":\"service\",\"version\":\"1\",\"operations\":{\"target\":\"example#Nope\"}}}}"
+                }
+            ]
+        },
+        {
+            "name": "reference-single-is-array",
+            "kind": "MalformedJson",
+            "file": "a.json",
+            "pointer": "/shapes/example#O/input",
+            "documents": [
+                {
+                    "label": "a.json",
+                    "text": "{\"smithy\":\"2.0\",\"shapes\":{\"example#O\":{\"type\":\"operation\",\"input\":[{\"target\":\"smithy.api#Unit\"}]}}}"
+                }
+            ]
+        },
+        {
             "name": "unsupported-version",
             "kind": "UnsupportedVersion",
             "file": "a.json",

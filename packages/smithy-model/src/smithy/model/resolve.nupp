@@ -45,7 +45,7 @@ export record ShapeDraft
     state: integer = 0
 end
 
---- An apply statement: traits added to a shape or member after expansion.
+--- An apply statement: traits added to a shape or member once its mixins expand.
 export record ApplyDraft
     target: ShapeId
     label: string
@@ -135,10 +135,11 @@ local function checkreferences(set: ShapeDraftSet, draft: ShapeDraft): LoadError
         const value = draft.properties[field]
         const base = `${draft.pointer}/${field}`
         if value ~= nil then
-            if type(value) ~= "table" then
-                return fail("MalformedJson", draft.label, base, `${field} is not a JSON container`)
+            const single = closure.issingle(field)
+            if type(value) ~= "table" or value == serde.json.NULL or serde.json.isarray(value) == single then
+                return fail("MalformedJson", draft.label, base, single ? `${field} is not a JSON object` : `${field} is not a JSON array`)
             end
-            const items: {any} = closure.issingle(field) ? {value} : value as {any}
+            const items: {any} = single ? {value} : value as {any}
             for index, item in ipairs(items) do
                 const pointer = closure.issingle(field) ? base : `${base}/${index - 1}`
                 if type(item) ~= "table" or type(item.target) ~= "string" then
@@ -154,8 +155,42 @@ local function checkreferences(set: ShapeDraftSet, draft: ShapeDraft): LoadError
     return nil
 end
 
--- Expands one draft's mixins depth first, mixin members and traits first.
-local function expand(set: ShapeDraftSet, draft: ShapeDraft, chain: {string}): LoadError?
+-- Applies one apply statement's traits to its shape or member.
+local function apply(set: ShapeDraftSet, statement: ApplyDraft): LoadError?
+    const target = statement.target
+    const shape = set.byId[`${target.namespace}#${target.name}`]
+    if shape == nil then
+        return fail("UnknownTarget", statement.label, statement.pointer, `apply target ${target:tostring()} is not defined`)
+    end
+    local traits = shape.traits
+    if target.member ~= nil then
+        local found: MemberDraft? = nil
+        for _, member in ipairs(shape.members) do
+            if member.name == target.member then
+                found = member
+                break
+            end
+        end
+        if found == nil then
+            return fail("UnknownTarget", statement.label, statement.pointer, `apply target ${target:tostring()} is not defined`)
+        end
+        traits = found.traits
+    end
+    for _, id in ipairs(statement.traits.order) do
+        const value = statement.traits.values[id]
+        const existing = traits.values[id]
+        if existing ~= nil and not samedocument(existing, value) then
+            return fail("UnsupportedFeature", statement.label, `${statement.pointer}/traits/${escape(id)}`, `apply would replace trait ${id} with a different value`)
+        end
+        settrait(traits, id, value)
+    end
+    return nil
+end
+
+-- Expands one draft's mixins depth first, mixin members and traits first, then
+-- runs the apply statements that target the draft, so shapes that use it as a
+-- mixin inherit the applied traits.
+local function expand(set: ShapeDraftSet, draft: ShapeDraft, chain: {string}, pending: {[string]: {ApplyDraft}}): LoadError?
     if draft.state == 2 then
         return nil
     end
@@ -173,7 +208,7 @@ local function expand(set: ShapeDraftSet, draft: ShapeDraft, chain: {string}): L
         if mixin.state == 1 then
             return fail("MixinCycle", draft.label, pointer, `mixin cycle: ${table.concat(chain, " -> ")} -> ${mixinId:tostring()}`)
         end
-        const problem = expand(set, mixin, chain)
+        const problem = expand(set, mixin, chain, pending)
         if problem ~= nil then
             return problem
         end
@@ -211,40 +246,14 @@ local function expand(set: ShapeDraftSet, draft: ShapeDraft, chain: {string}): L
     end
     draft.members = members
     draft.traits = traits
+    for _, statement in ipairs(pending[draft.id:tostring()] ?? {}) do
+        const problem = apply(set, statement)
+        if problem ~= nil then
+            return problem
+        end
+    end
     draft.state = 2
     chain[#chain] = nil
-    return nil
-end
-
--- Applies one apply statement's traits to its shape or member.
-local function apply(set: ShapeDraftSet, statement: ApplyDraft): LoadError?
-    const target = statement.target
-    const shape = set.byId[`${target.namespace}#${target.name}`]
-    if shape == nil then
-        return fail("UnknownTarget", statement.label, statement.pointer, `apply target ${target:tostring()} is not defined`)
-    end
-    local traits = shape.traits
-    if target.member ~= nil then
-        local found: MemberDraft? = nil
-        for _, member in ipairs(shape.members) do
-            if member.name == target.member then
-                found = member
-                break
-            end
-        end
-        if found == nil then
-            return fail("UnknownTarget", statement.label, statement.pointer, `apply target ${target:tostring()} is not defined`)
-        end
-        traits = found.traits
-    end
-    for _, id in ipairs(statement.traits.order) do
-        const value = statement.traits.values[id]
-        const existing = traits.values[id]
-        if existing ~= nil and not samedocument(existing, value) then
-            return fail("UnsupportedFeature", statement.label, `${statement.pointer}/traits/${escape(id)}`, `apply would replace trait ${id} with a different value`)
-        end
-        settrait(traits, id, value)
-    end
     return nil
 end
 
@@ -267,14 +276,18 @@ export function run(draft: ShapeDraftSet, _limits: LoadLimits): (ShapeDraftSet?,
             return nil, problem
         end
     end
-    for _, key in ipairs(draft.order) do
-        const problem = expand(draft, draft.byId[key] as ShapeDraft, {})
-        if problem ~= nil then
-            return nil, problem
-        end
-    end
+    const pending: {[string]: {ApplyDraft}} = {}
     for _, statement in ipairs(draft.applies) do
-        const problem = apply(draft, statement)
+        const key = `${statement.target.namespace}#${statement.target.name}`
+        if draft.byId[key] == nil then
+            return nil, fail("UnknownTarget", statement.label, statement.pointer, `apply target ${statement.target:tostring()} is not defined`)
+        end
+        const bucket = pending[key] ?? {}
+        bucket[#bucket + 1] = statement
+        pending[key] = bucket
+    end
+    for _, key in ipairs(draft.order) do
+        const problem = expand(draft, draft.byId[key] as ShapeDraft, {}, pending)
         if problem ~= nil then
             return nil, problem
         end

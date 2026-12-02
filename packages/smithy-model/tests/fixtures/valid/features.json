@@ -72,6 +72,12 @@
                 "smithy.api#documentation": "The node name."
             }
         },
+        "example.features#Counted$count": {
+            "type": "apply",
+            "traits": {
+                "smithy.api#documentation": "The node count."
+            }
+        },
         "example.features#Color": {
             "type": "enum",
             "members": {
