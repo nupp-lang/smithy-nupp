@@ -34,4 +34,24 @@ case " $SUBCOMMANDS " in
 esac
 
 cd "$ROOT/packages/$pkg"
+
+if [ "$sub" = test ]; then
+    has_jobs=no
+    for arg in "$@"; do
+        case "$arg" in
+            --jobs|--jobs=*) has_jobs=yes ;;
+        esac
+    done
+    if [ "$has_jobs" = no ]; then
+        jobs=${NUPP_TEST_JOBS:-2}
+        case "$jobs" in
+            ''|*[!0-9]*|0)
+                echo "pkg.sh: NUPP_TEST_JOBS must be a positive integer" >&2
+                exit 2
+                ;;
+        esac
+        set -- "--jobs=$jobs" "$@"
+    fi
+fi
+
 exec ../../bin/nupp "$sub" "$@"
