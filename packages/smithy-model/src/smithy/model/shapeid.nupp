@@ -1,0 +1,112 @@
+--[[
+Absolute Smithy shape identifiers: namespace#Name and namespace#Name$member.
+]]
+module smithy.model.shapeid
+
+const MAX_ID_BYTES = 1024
+const MAX_ERROR_TEXT = 64
+
+--- Why ShapeId.parse refused a text, from a closed set.
+export type ShapeIdReason = "too-long" | "relative" | "empty-segment" | "leading-digit" | "invalid-character"
+
+--- A refused shape identifier, with at most 64 bytes of the rejected text and the
+--- zero-based byte offset of the first invalid byte.
+export record ShapeIdError
+    @readonly text: string
+    @readonly offset: integer
+    @readonly reason: ShapeIdReason
+end
+
+local function refuse(text: string, offset: integer, reason: ShapeIdReason): ShapeIdError
+    return ShapeIdError(text = text:sub(1, MAX_ERROR_TEXT), offset = offset, reason = reason)
+end
+
+local function isletter(byte: integer): boolean
+    return (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122) or byte == 95
+end
+
+local function isdigit(byte: integer): boolean
+    return byte >= 48 and byte <= 57
+end
+
+-- Validates text[first..last] (1-based, inclusive) as one identifier segment and
+-- returns the error for its first invalid byte, or nil.
+local function segment(text: string, first: integer, last: integer): ShapeIdError?
+    if last < first then
+        return refuse(text, first - 1, "empty-segment")
+    end
+    const lead = text:byte(first)
+    if isdigit(lead) then
+        return refuse(text, first - 1, "leading-digit")
+    end
+    if not isletter(lead) then
+        return refuse(text, first - 1, "invalid-character")
+    end
+    for index = first + 1, last do
+        const byte = text:byte(index)
+        if not isletter(byte) and not isdigit(byte) then
+            return refuse(text, index - 1, "invalid-character")
+        end
+    end
+    return nil
+end
+
+--- An absolute shape identifier. Two identifiers are the same shape exactly when
+--- namespace, name and member are equal, which is when their tostring texts are equal.
+export record ShapeId
+    @readonly namespace: string
+    @readonly name: string
+    @readonly member: string?
+
+    --- Returns the canonical text, the key of Model.shapes and of golden listings.
+    function tostring(self): string
+        if self.member ~= nil then
+            return `${self.namespace}#${self.name}$${self.member}`
+        end
+        return `${self.namespace}#${self.name}`
+    end
+
+    --- Returns the identifier of a member of this shape.
+    function withmember(self, member: string): (ShapeId?, ShapeIdError?)
+        return ShapeId.parse(`${self.namespace}#${self.name}$${member}`)
+    end
+
+    --- Parses an absolute identifier, or returns why it is not one.
+    function parse(text: string): (ShapeId?, ShapeIdError?)
+        if #text > MAX_ID_BYTES then
+            return nil, refuse(text, MAX_ID_BYTES, "too-long")
+        end
+        const hash = text:find("#", 1, true)
+        if hash == nil then
+            return nil, refuse(text, 0, "relative")
+        end
+        local start: integer = 1
+        while true do
+            const dot = text:find(".", start, true)
+            const last = (dot ~= nil and dot < hash) ? dot - 1 : hash - 1
+            const problem = segment(text, start, last)
+            if problem ~= nil then
+                return nil, problem
+            end
+            if last == hash - 1 then
+                break
+            end
+            start = last + 2
+        end
+        const dollar = text:find("$", hash + 1, true)
+        const nameLast = dollar ~= nil ? dollar - 1 : #text
+        const nameProblem = segment(text, hash + 1, nameLast)
+        if nameProblem ~= nil then
+            return nil, nameProblem
+        end
+        local member: string? = nil
+        if dollar ~= nil then
+            const memberProblem = segment(text, dollar + 1, #text)
+            if memberProblem ~= nil then
+                return nil, memberProblem
+            end
+            member = text:sub(dollar + 1)
+        end
+        return ShapeId(namespace = text:sub(1, hash - 1), name = text:sub(hash + 1, nameLast), member = member), nil
+    end
+end

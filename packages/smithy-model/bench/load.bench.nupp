@@ -1,0 +1,52 @@
+-- Load time and allocation per shape for the slice model and the prelude,
+-- beside a bare serde.json decode of the same bytes, whose ratio is the budget
+-- later commits compare against.
+const model = require("smithy.model")
+local bench = debug.bench
+local type Invocation = debug.bench.Invocation
+
+const SLICE = "tests/fixtures/valid/slice.json"
+
+-- The slice model has 6 shapes and the prelude 21.
+const SHAPES = 27
+
+local function fixture(_: Invocation): any
+    const file = io.open(SLICE, "rb")
+    if file == nil then
+        error(`cannot read ${SLICE}`)
+    end
+    const text = file:read("*a")
+    file:close()
+    return text
+end
+
+local function loadSliceModel(_: any, _: Invocation): any
+    const loaded, problem = model.ModelLoader.load(
+        {model.ModelSource(label = "slice.json", path = SLICE)},
+        model.LoadOptions(declaredRoots = {"tests/fixtures"}, limits = model.LoadLimits.defaults())
+    )
+    if loaded == nil then
+        error(`load failed: ${problem?.kind}`)
+    end
+    return loaded
+end
+
+local function decodeSlice(text: any, _: Invocation): any
+    const decoded = serde.json.decodevalue(text as string, serde.json.NULL)
+    return decoded
+end
+
+bench.suite(
+    {
+        name = "loader",
+        baseline = "decode",
+        variants = {
+            {name = "decode", setup = fixture, run = decodeSlice},
+            {name = "loadSliceModel", setup = fixture, run = loadSliceModel},
+        },
+        cases = {{name = "slice"}},
+        operations = SHAPES,
+        batch = 8,
+    } as bench.SuiteOptions
+)
+bench.report()

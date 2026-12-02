@@ -1,0 +1,47 @@
+--[[
+The immutable Model, its provenance, and the input digest type.
+]]
+module smithy.model.model
+
+const {type ShapeId} = require("smithy.model.shapeid")
+const {type Shape} = require("smithy.model.shape")
+
+--- A source label with the lowercase hexadecimal SHA-256 of its exact bytes.
+export record InputDigest
+    @readonly label: string
+    @readonly sha256: string
+    @readonly bytes: integer
+end
+
+--- What a Model was built from: input digests in declared order, the loader
+--- version, the selected service, and format version 1.
+export record ModelProvenance
+    @readonly inputs: {InputDigest}
+    @readonly loaderVersion: string
+    @readonly service: ShapeId?
+    @readonly formatVersion: integer
+end
+
+--- Every loaded shape by canonical ID text, the declaration order of all shape
+--- IDs (prelude first), the service closure, merged metadata, and provenance.
+export record Model
+    @readonly shapes: {[string]: Shape}
+    @readonly order: {ShapeId}
+    @readonly closure: {ShapeId}
+    @readonly metadata: {[string]: any}
+    @readonly provenance: ModelProvenance
+
+    --- Returns the shape with this ID, or nil.
+    function shape(self, id: ShapeId): Shape?
+        return self.shapes[id:tostring()]
+    end
+
+    --- Returns every shape in declaration order.
+    function iterate(self): {Shape}
+        local out: {Shape} = {}
+        for index, id in ipairs(self.order) do
+            out[index] = self.shapes[id:tostring()] as Shape
+        end
+        return out
+    end
+end

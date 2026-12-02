@@ -1,0 +1,38 @@
+--[[
+smithy.model: shape identifiers, the interned shape graph, and the bounded
+Smithy 2.0 JSON AST loader. Packages import this module, never a file below it.
+]]
+module smithy.model
+
+local shapeid = require("smithy.model.shapeid")
+local shape = require("smithy.model.shape")
+local errors = require("smithy.model.errors")
+local limits = require("smithy.model.limits")
+local source = require("smithy.model.source")
+local model = require("smithy.model.model")
+
+export type ShapeId = shapeid.ShapeId
+export const ShapeId = shapeid.ShapeId
+export type ShapeKind = shape.ShapeKind
+export type Member = shape.Member
+export const Member = shape.Member
+export type Shape = shape.Shape
+export const Shape = shape.Shape
+export type TraitMap = shape.TraitMap
+export const TraitMap = shape.TraitMap
+export type Model = model.Model
+export const Model = model.Model
+export type ModelProvenance = model.ModelProvenance
+export const ModelProvenance = model.ModelProvenance
+export type InputDigest = model.InputDigest
+export const InputDigest = model.InputDigest
+export type ModelSource = source.ModelSource
+export const ModelSource = source.ModelSource
+export type LoadOptions = source.LoadOptions
+export const LoadOptions = source.LoadOptions
+export type LoadLimits = limits.LoadLimits
+export const LoadLimits = limits.LoadLimits
+export type LoadError = errors.LoadError
+export const LoadError = errors.LoadError
+export type LoadErrorKind = errors.LoadErrorKind
+export const ModelLoader = require("smithy.model.loader")

@@ -1,0 +1,16 @@
+--[[
+The named failure of a model load.
+]]
+module smithy.model.errors
+
+--- Every way a load can fail. The loader returns exactly one kind per failure.
+export type LoadErrorKind = "ReadFailed" | "InputTooLarge" | "NestingTooDeep" | "TooManyShapes" | "MalformedJson" | "UnsupportedVersion" | "InvalidShapeId" | "DuplicateShape" | "UnknownTarget" | "UnknownMixin" | "MixinCycle" | "UnsupportedShapeType" | "UnsupportedFeature" | "ServiceNotFound" | "PathNotDeclared" | "Cancelled"
+
+--- A failed load: the kind, the declared source label, an RFC 6901 pointer into
+--- that source, and a detail that never holds a trait value.
+export record LoadError
+    @readonly kind: LoadErrorKind
+    @readonly file: string
+    @readonly pointer: string
+    @readonly detail: string
+end

@@ -1,0 +1,106 @@
+{
+    "smithy": "2.0",
+    "shapes": {
+        "example.slice#Slice": {
+            "type": "service",
+            "version": "2026-11-29",
+            "operations": [
+                {
+                    "target": "example.slice#GetItem"
+                }
+            ],
+            "traits": {
+                "aws.protocols#restJson1": {}
+            }
+        },
+        "example.slice#GetItem": {
+            "type": "operation",
+            "input": {
+                "target": "example.slice#GetItemInput"
+            },
+            "output": {
+                "target": "example.slice#GetItemOutput"
+            },
+            "errors": [
+                {
+                    "target": "example.slice#ItemNotFound"
+                }
+            ],
+            "traits": {
+                "smithy.api#readonly": {},
+                "smithy.api#http": {
+                    "method": "GET",
+                    "uri": "/items/{id}",
+                    "code": 200
+                }
+            }
+        },
+        "example.slice#GetItemInput": {
+            "type": "structure",
+            "members": {
+                "id": {
+                    "target": "smithy.api#String",
+                    "traits": {
+                        "smithy.api#httpLabel": {},
+                        "smithy.api#required": {}
+                    }
+                },
+                "version": {
+                    "target": "smithy.api#Integer",
+                    "traits": {
+                        "smithy.api#httpQuery": "version"
+                    }
+                },
+                "requestId": {
+                    "target": "smithy.api#String",
+                    "traits": {
+                        "smithy.api#httpHeader": "X-Request-Id"
+                    }
+                }
+            },
+            "traits": {
+                "smithy.api#input": {}
+            }
+        },
+        "example.slice#GetItemOutput": {
+            "type": "structure",
+            "members": {
+                "item": {
+                    "target": "example.slice#Item"
+                }
+            },
+            "traits": {
+                "smithy.api#output": {}
+            }
+        },
+        "example.slice#Item": {
+            "type": "structure",
+            "members": {
+                "id": {
+                    "target": "smithy.api#String",
+                    "traits": {
+                        "smithy.api#required": {}
+                    }
+                },
+                "name": {
+                    "target": "smithy.api#String"
+                },
+                "count": {
+                    "target": "smithy.api#Integer"
+                }
+            }
+        },
+        "example.slice#ItemNotFound": {
+            "type": "structure",
+            "members": {
+                "message": {
+                    "target": "smithy.api#String"
+                }
+            },
+            "traits": {
+                "smithy.api#error": "client",
+                "smithy.api#httpError": 404
+            }
+        }
+    }
+}

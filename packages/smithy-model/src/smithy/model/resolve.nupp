@@ -1,0 +1,293 @@
+--[[
+Pass two of the loader: member targets, mixin expansion, apply statements and
+metadata, over the drafts that pass one interned.
+]]
+module smithy.model.resolve
+
+const {type ShapeId} = require("smithy.model.shapeid")
+const {ShapeId} = require("smithy.model.shapeid")
+const {type ShapeKind} = require("smithy.model.shape")
+const {type LoadError} = require("smithy.model.errors")
+const {LoadError} = require("smithy.model.errors")
+const {type LoadLimits} = require("smithy.model.limits")
+const closure = require("smithy.model.closure")
+
+const MIXIN_TRAIT = "smithy.api#mixin"
+
+--- Mutable traits of a draft, in declaration order.
+export record TraitDraft
+    order: {string}
+    values: {[string]: any}
+end
+
+--- A member as pass one read it; target is set by Resolver.run.
+export record MemberDraft
+    name: string
+    targetText: string
+    target: ShapeId?
+    traits: TraitDraft
+    label: string
+    pointer: string
+end
+
+--- A shape as pass one read it. state is 0 before mixin expansion, 1 while it
+--- runs and 2 after.
+export record ShapeDraft
+    id: ShapeId
+    kind: ShapeKind
+    label: string
+    pointer: string
+    members: {MemberDraft}
+    traits: TraitDraft
+    mixins: {ShapeId}
+    properties: {[string]: any}
+    raw: any?
+    state: integer = 0
+end
+
+--- An apply statement: traits added to a shape or member after expansion.
+export record ApplyDraft
+    target: ShapeId
+    label: string
+    pointer: string
+    traits: TraitDraft
+end
+
+--- One source's metadata object.
+export record MetadataDraft
+    label: string
+    order: {string}
+    values: {[string]: any}
+end
+
+--- Every draft of one load call, in declaration order.
+export record ShapeDraftSet
+    byId: {[string]: ShapeDraft}
+    order: {string}
+    applies: {ApplyDraft}
+    metadata: {MetadataDraft}
+    merged: {[string]: any}
+end
+
+--- Escapes one RFC 6901 reference token.
+export function escape(token: string): string
+    return (token:gsub("~", "~0"):gsub("/", "~1"))
+end
+
+--- Returns whether two decoded JSON documents are equal.
+export function samedocument(a: any, b: any): boolean
+    if a == b then
+        return true
+    end
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return false
+    end
+    if a == serde.json.NULL or b == serde.json.NULL then
+        return false
+    end
+    if serde.json.isarray(a) ~= serde.json.isarray(b) then
+        return false
+    end
+    for key, value in pairs(a as {[any]: any}) do
+        if not samedocument(value, b[key]) then
+            return false
+        end
+    end
+    for key, _ in pairs(b as {[any]: any}) do
+        if a[key] == nil then
+            return false
+        end
+    end
+    return true
+end
+
+local function fail(kind: "UnknownTarget" | "UnknownMixin" | "MixinCycle" | "UnsupportedFeature" | "InvalidShapeId" | "MalformedJson", file: string, pointer: string, detail: string): LoadError
+    return LoadError(kind = kind, file = file, pointer = pointer, detail = detail)
+end
+
+local function copytraits(traits: TraitDraft): TraitDraft
+    return TraitDraft(order = table.clone(traits.order), values = table.clone(traits.values))
+end
+
+-- Sets one trait, keeping the first declaration position.
+local function settrait(traits: TraitDraft, id: string, value: any): nil
+    if traits.values[id] == nil then
+        traits.order[#traits.order + 1] = id
+    end
+    traits.values[id] = value
+end
+
+-- Resolves one target text against the drafts.
+local function lookup(set: ShapeDraftSet, text: string, file: string, pointer: string): (ShapeId?, LoadError?)
+    const id, problem = ShapeId.parse(text)
+    if id == nil then
+        return nil, fail("InvalidShapeId", file, pointer, `target is not a shape ID (${problem?.reason ?? "invalid"})`)
+    end
+    if id.member ~= nil or set.byId[id:tostring()] == nil then
+        return nil, fail("UnknownTarget", file, pointer, `target ${id:tostring()} is not defined`)
+    end
+    return id, nil
+end
+
+-- Checks the references of service, resource and operation properties.
+local function checkreferences(set: ShapeDraftSet, draft: ShapeDraft): LoadError?
+    for _, field in ipairs(closure.referencefields(draft.kind)) do
+        const value = draft.properties[field]
+        const base = `${draft.pointer}/${field}`
+        if value ~= nil then
+            if type(value) ~= "table" then
+                return fail("MalformedJson", draft.label, base, `${field} is not a JSON container`)
+            end
+            const items: {any} = closure.issingle(field) ? {value} : value as {any}
+            for index, item in ipairs(items) do
+                const pointer = closure.issingle(field) ? base : `${base}/${index - 1}`
+                if type(item) ~= "table" or type(item.target) ~= "string" then
+                    return fail("MalformedJson", draft.label, pointer, "a shape reference needs a target string")
+                end
+                const _, problem = lookup(set, item.target as string, draft.label, `${pointer}/target`)
+                if problem ~= nil then
+                    return problem
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Expands one draft's mixins depth first, mixin members and traits first.
+local function expand(set: ShapeDraftSet, draft: ShapeDraft, chain: {string}): LoadError?
+    if draft.state == 2 then
+        return nil
+    end
+    draft.state = 1
+    chain[#chain + 1] = draft.id:tostring()
+    const members: {MemberDraft} = {}
+    const byName: {[string]: MemberDraft} = {}
+    const traits = TraitDraft(order = {}, values = {})
+    for index, mixinId in ipairs(draft.mixins) do
+        const pointer = `${draft.pointer}/mixins/${index - 1}`
+        const mixin = set.byId[mixinId:tostring()]
+        if mixin == nil or mixin.traits.values[MIXIN_TRAIT] == nil then
+            return fail("UnknownMixin", draft.label, pointer, `mixin ${mixinId:tostring()} is not a defined mixin shape`)
+        end
+        if mixin.state == 1 then
+            return fail("MixinCycle", draft.label, pointer, `mixin cycle: ${table.concat(chain, " -> ")} -> ${mixinId:tostring()}`)
+        end
+        const problem = expand(set, mixin, chain)
+        if problem ~= nil then
+            return problem
+        end
+        for _, id in ipairs(mixin.traits.order) do
+            if id ~= MIXIN_TRAIT then
+                settrait(traits, id, mixin.traits.values[id])
+            end
+        end
+        for _, member in ipairs(mixin.members) do
+            const existing = byName[member.name]
+            if existing == nil then
+                const copy = MemberDraft(name = member.name, targetText = member.targetText, target = member.target, traits = copytraits(member.traits), label = member.label, pointer = member.pointer)
+                members[#members + 1] = copy
+                byName[member.name] = copy
+            elseif existing.targetText ~= member.targetText then
+                return fail("UnsupportedFeature", draft.label, pointer, `mixins disagree on the target of member ${member.name}`)
+            end
+        end
+    end
+    for _, member in ipairs(draft.members) do
+        const existing = byName[member.name]
+        if existing == nil then
+            members[#members + 1] = member
+            byName[member.name] = member
+        elseif existing.targetText ~= member.targetText then
+            return fail("UnsupportedFeature", member.label, `${member.pointer}/target`, `member ${member.name} redefines a mixin member's target`)
+        else
+            for _, id in ipairs(member.traits.order) do
+                settrait(existing.traits, id, member.traits.values[id])
+            end
+        end
+    end
+    for _, id in ipairs(draft.traits.order) do
+        settrait(traits, id, draft.traits.values[id])
+    end
+    draft.members = members
+    draft.traits = traits
+    draft.state = 2
+    chain[#chain] = nil
+    return nil
+end
+
+-- Applies one apply statement's traits to its shape or member.
+local function apply(set: ShapeDraftSet, statement: ApplyDraft): LoadError?
+    const target = statement.target
+    const shape = set.byId[`${target.namespace}#${target.name}`]
+    if shape == nil then
+        return fail("UnknownTarget", statement.label, statement.pointer, `apply target ${target:tostring()} is not defined`)
+    end
+    local traits = shape.traits
+    if target.member ~= nil then
+        local found: MemberDraft? = nil
+        for _, member in ipairs(shape.members) do
+            if member.name == target.member then
+                found = member
+                break
+            end
+        end
+        if found == nil then
+            return fail("UnknownTarget", statement.label, statement.pointer, `apply target ${target:tostring()} is not defined`)
+        end
+        traits = found.traits
+    end
+    for _, id in ipairs(statement.traits.order) do
+        const value = statement.traits.values[id]
+        const existing = traits.values[id]
+        if existing ~= nil and not samedocument(existing, value) then
+            return fail("UnsupportedFeature", statement.label, `${statement.pointer}/traits/${escape(id)}`, `apply would replace trait ${id} with a different value`)
+        end
+        settrait(traits, id, value)
+    end
+    return nil
+end
+
+--- Resolves every member target, expands mixins in dependency order, applies
+--- apply statements and merges metadata. Returns the same set, resolved, or the
+--- first failure in declaration order and no set.
+export function run(draft: ShapeDraftSet, _limits: LoadLimits): (ShapeDraftSet?, LoadError?)
+    for _, key in ipairs(draft.order) do
+        coroutine.checkpoint()
+        const shape = draft.byId[key] as ShapeDraft
+        for _, member in ipairs(shape.members) do
+            const target, problem = lookup(draft, member.targetText, member.label, `${member.pointer}/target`)
+            if problem ~= nil then
+                return nil, problem
+            end
+            member.target = target
+        end
+        const problem = checkreferences(draft, shape)
+        if problem ~= nil then
+            return nil, problem
+        end
+    end
+    for _, key in ipairs(draft.order) do
+        const problem = expand(draft, draft.byId[key] as ShapeDraft, {})
+        if problem ~= nil then
+            return nil, problem
+        end
+    end
+    for _, statement in ipairs(draft.applies) do
+        const problem = apply(draft, statement)
+        if problem ~= nil then
+            return nil, problem
+        end
+    end
+    for _, source in ipairs(draft.metadata) do
+        for _, key in ipairs(source.order) do
+            const value = source.values[key]
+            const existing = draft.merged[key]
+            if existing ~= nil and not samedocument(existing, value) then
+                return nil, fail("UnsupportedFeature", source.label, `/metadata/${escape(key)}`, `metadata key ${key} conflicts with an earlier source`)
+            end
+            draft.merged[key] = value
+        end
+    end
+    return draft, nil
+end

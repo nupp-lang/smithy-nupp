@@ -1,0 +1,16 @@
+--[[
+Resource limits applied to untrusted AST input.
+]]
+module smithy.model.limits
+
+--- Bounds on one load: bytes per source, bracket nesting depth, and shape count.
+export record LoadLimits
+    @readonly maxFileBytes: integer
+    @readonly maxDepth: integer
+    @readonly maxShapes: integer
+
+    --- Returns 4 MiB per source, depth 64 and 100000 shapes.
+    function defaults(): LoadLimits
+        return LoadLimits(maxFileBytes = 4194304, maxDepth = 64, maxShapes = 100000)
+    end
+end

@@ -1,0 +1,68 @@
+local test = require("assert")
+const model = require("smithy.model")
+local suite = {}
+
+function suite.parsesNamespaceNameAndMember(): nil
+    const id, problem = model.ShapeId.parse("smithy.api#String")
+    test.eq(problem, nil)
+    test.eq(id?.namespace, "smithy.api")
+    test.eq(id?.name, "String")
+    test.eq(id?.member, nil)
+    test.eq((id as model.ShapeId):tostring(), "smithy.api#String")
+
+    const member, memberProblem = model.ShapeId.parse("example.slice#Item$id")
+    test.eq(memberProblem, nil)
+    test.eq(member?.namespace, "example.slice")
+    test.eq(member?.name, "Item")
+    test.eq(member?.member, "id")
+    test.eq((member as model.ShapeId):tostring(), "example.slice#Item$id")
+
+    const built, builtProblem = (id as model.ShapeId):withmember("value")
+    test.eq(builtProblem, nil)
+    test.eq((built as model.ShapeId):tostring(), "smithy.api#String$value")
+end
+
+function suite.rejectsMalformedIds(): nil
+    const cases: {{text: string, reason: string, offset: integer}} = {
+        {text = "example..slice#A", reason = "empty-segment", offset = 8},
+        {text = "#A", reason = "empty-segment", offset = 0},
+        {text = "example#", reason = "empty-segment", offset = 8},
+        {text = "example#A$", reason = "empty-segment", offset = 10},
+        {text = "example.9lives#A", reason = "leading-digit", offset = 8},
+        {text = "example#1A", reason = "leading-digit", offset = 8},
+        {text = "String", reason = "relative", offset = 0},
+        {text = "example#A-B", reason = "invalid-character", offset = 9},
+        {text = "example#A.B", reason = "invalid-character", offset = 9},
+    }
+    const reasons: {[string]: boolean} = {}
+    for _, case in ipairs(cases) do
+        const id, problem = model.ShapeId.parse(case.text)
+        test.eq(id, nil)
+        test.eq(problem?.reason, case.reason)
+        test.eq(problem?.offset, case.offset)
+        test.eq(problem?.text, case.text)
+        reasons[case.reason] = true
+    end
+
+    const long = "example#" .. string.rep("a", 1100)
+    const id, problem = model.ShapeId.parse(long)
+    test.eq(id, nil)
+    test.eq(problem?.reason, "too-long")
+    test.eq(problem?.offset, 1024)
+    test.eq(problem?.text, long:sub(1, 64))
+    test.eq(#(problem?.text ?? ""), 64)
+    reasons["too-long"] = true
+
+    const truncated = "x" .. string.rep("b", 100)
+    local _, relative = model.ShapeId.parse(truncated)
+    test.eq(relative?.reason, "relative")
+    test.eq(#(relative?.text ?? ""), 64)
+
+    local distinct = 0
+    for _ in pairs(reasons) do
+        distinct += 1
+    end
+    test.eq(distinct, 5)
+end
+
+return suite

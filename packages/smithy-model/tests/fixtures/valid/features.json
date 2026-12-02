@@ -1,0 +1,119 @@
+{
+    "smithy": "2.0",
+    "metadata": {
+        "owner": "sdk",
+        "suppressions": []
+    },
+    "shapes": {
+        "example.features#Tree": {
+            "type": "structure",
+            "mixins": [
+                {
+                    "target": "example.features#Named"
+                },
+                {
+                    "target": "example.features#Counted"
+                }
+            ],
+            "members": {
+                "children": {
+                    "target": "example.features#TreeList"
+                },
+                "count": {
+                    "target": "smithy.api#Integer",
+                    "traits": {
+                        "smithy.api#default": null
+                    }
+                }
+            },
+            "traits": {
+                "smithy.api#documentation": "A recursive tree."
+            }
+        },
+        "example.features#TreeList": {
+            "type": "list",
+            "member": {
+                "target": "example.features#Tree"
+            }
+        },
+        "example.features#Named": {
+            "type": "structure",
+            "members": {
+                "name": {
+                    "target": "smithy.api#String",
+                    "traits": {
+                        "smithy.api#required": {}
+                    }
+                }
+            },
+            "traits": {
+                "smithy.api#mixin": {},
+                "smithy.api#tags": ["named"]
+            }
+        },
+        "example.features#Counted": {
+            "type": "structure",
+            "members": {
+                "count": {
+                    "target": "smithy.api#Integer",
+                    "traits": {
+                        "smithy.api#default": 0
+                    }
+                }
+            },
+            "traits": {
+                "smithy.api#mixin": {},
+                "smithy.api#sensitive": {}
+            }
+        },
+        "example.features#Tree$name": {
+            "type": "apply",
+            "traits": {
+                "smithy.api#documentation": "The node name."
+            }
+        },
+        "example.features#Color": {
+            "type": "enum",
+            "members": {
+                "RED": {
+                    "target": "smithy.api#Unit",
+                    "traits": {
+                        "smithy.api#enumValue": "red"
+                    }
+                },
+                "GREEN": {
+                    "target": "smithy.api#Unit",
+                    "traits": {
+                        "smithy.api#enumValue": "green"
+                    }
+                }
+            }
+        },
+        "example.features#Level": {
+            "type": "intEnum",
+            "members": {
+                "LOW": {
+                    "target": "smithy.api#Unit",
+                    "traits": {
+                        "smithy.api#enumValue": 1
+                    }
+                },
+                "HIGH": {
+                    "target": "smithy.api#Unit",
+                    "traits": {
+                        "smithy.api#enumValue": 2
+                    }
+                }
+            }
+        },
+        "example.features#Index": {
+            "type": "map",
+            "key": {
+                "target": "smithy.api#String"
+            },
+            "value": {
+                "target": "example.features#Tree"
+            }
+        }
+    }
+}
