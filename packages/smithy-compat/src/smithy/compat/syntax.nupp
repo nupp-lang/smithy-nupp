@@ -1,0 +1,86 @@
+--[[
+Reads a source file's syntax tree through the compiler's ast command, so the
+guard never imports the package it inspects. Not part of the public surface.
+]]
+module smithy.compat.syntax
+
+--- One node or token of the tree that nupp ast prints.
+export type Node = {[string]: any}
+
+local function quote(text: string): string
+    return "'" .. text:gsub("'", "'\\''") .. "'"
+end
+
+--- Returns the root node of a file's syntax tree, or why it could not be read.
+export function parse(path: string): (Node?, string?)
+    const home = os.getenv("NUPP_HOME")
+    if home == nil or home == "" then
+        return nil, "NUPP_HOME is not set"
+    end
+    const child = io.popen(`${quote(home .. "/bin/nupp")} ast ${quote(path)} 2>/dev/null`, "r")
+    if child == nil then
+        return nil, "nupp ast could not start"
+    end
+    const output = child:read("*a") ?? ""
+    child:close()
+    const document, reason = serde.json.decodevalue(output, serde.json.NULL)
+    if reason ~= nil or type(document) ~= "table" then
+        return nil, "nupp ast printed no syntax tree"
+    end
+    const fields = document as Node
+    if fields.ok ~= true or type(fields.root) ~= "table" then
+        return nil, "the file does not parse"
+    end
+    return fields.root as Node, nil
+end
+
+--- The node's children, empty for a token.
+export function children(node: Node): {Node}
+    if node.tag ~= "node" then
+        return {}
+    end
+    return node.children as {Node}
+end
+
+local function collect(node: Node, out: {string}): nil
+    if node.tag == "token" then
+        const token = node.text as string
+        if token ~= "" then
+            if #out > 0 and #(node.trivia as {any}) > 0 then
+                out[#out + 1] = " "
+            end
+            out[#out + 1] = token
+        end
+        return nil
+    end
+    for _, child in ipairs(children(node)) do
+        collect(child, out)
+    end
+    return nil
+end
+
+--- The node's token text, with one space wherever the source had trivia.
+export function text(node: Node): string
+    const out: {string} = {}
+    collect(node, out)
+    return table.concat(out)
+end
+
+--- The text of the given children, joined the way text joins tokens.
+export function span(nodes: {Node}): string
+    const out: {string} = {}
+    for _, node in ipairs(nodes) do
+        collect(node, out)
+    end
+    return table.concat(out)
+end
+
+--- The module root a packages/ directory owns: smithy-endpoint-compiler owns
+--- smithy.endpointcompiler. Nil for a directory outside the smithy- naming.
+export function modulename(directory: string): string?
+    const rest = directory:match("^smithy%-(.+)$")
+    if rest == nil then
+        return nil
+    end
+    return "smithy." .. (rest as string):gsub("%-", "")
+end

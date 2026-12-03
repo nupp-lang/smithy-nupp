@@ -1,0 +1,33 @@
+local test = require("assert")
+const compat = require("smithy.compat")
+local suite = {}
+
+function suite.flagsForbiddenEdgesAndInternalImports(): nil
+    const root = "tests/fixtures/boundaries/forbidden"
+    const violations = compat.ImportBoundaryCheck.check(root, compat.ImportBoundaryCheck.defaults())
+    test.eq(#violations, 2)
+    test.eq(violations[1].package, "smithy.client")
+    test.eq(violations[1].file, "packages/smithy-client/src/smithy/client/cache.nupp")
+    test.eq(violations[1].imported, "smithy.model.internal.cache")
+    test.eq(violations[1].reason, "internal-import")
+    test.eq(violations[2].package, "smithy.client")
+    test.eq(violations[2].file, "packages/smithy-client/src/smithy/client/init.nupp")
+    test.eq(violations[2].imported, "smithy.aws")
+    test.contains(violations[2].reason, "generic packages never import")
+end
+
+function suite.acceptsTheDefaultRulesOverTheRepository(): nil
+    const violations = compat.ImportBoundaryCheck.check("../..", compat.ImportBoundaryCheck.defaults())
+    for _, violation in ipairs(violations) do
+        print(violation.file, violation.imported, violation.reason)
+    end
+    test.eq(#violations, 0)
+
+    const computed = compat.ImportBoundaryCheck.check("tests/fixtures/boundaries/computed", compat.ImportBoundaryCheck.defaults())
+    test.eq(#computed, 1)
+    test.eq(computed[1].file, "packages/smithy-http/src/smithy/http/init.nupp")
+    test.eq(computed[1].imported, `"smithy." .. "aws"`)
+    test.eq(computed[1].reason, "computed-require")
+end
+
+return suite

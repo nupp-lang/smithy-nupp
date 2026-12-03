@@ -1,0 +1,130 @@
+--[[
+Command entry, run from packages/smithy-compat:
+
+    nupp run src/smithy/compat/main.nupp <pin|surface|boundaries> [--root <repository root>] [--update]
+
+pin is the guard bin/nupp runs before every guarded subcommand; surface and
+boundaries are the checks check-all.sh runs. Exits 64 for an unusable pin file,
+environment or command line, 65 for a pin mismatch, and 1 for a surface or
+boundary failure.
+]]
+local pin = require("smithy.compat.pin")
+local surface = require("smithy.compat.surface")
+local boundaries = require("smithy.compat.boundaries")
+local syntax = require("smithy.compat.syntax")
+
+local function fail(code: integer, line: string): never
+    io.stderr:write("smithy.compat: ", line, "\n")
+    os.exit(code)
+end
+
+local function readfile(path: string): string?
+    const file = io.open(path, "rb")
+    if file == nil then
+        return nil
+    end
+    const data = file:read("*a")
+    file:close()
+    return data
+end
+
+local function runpin(root: string): integer
+    const path = os.getenv("NUPP_PIN_FILE") ?? `${root}/nupp.pin.json`
+    const expected, problem = pin.load(path)
+    if expected == nil then
+        fail(64, `pin file ${path} is unusable (${problem?.reason ?? "unknown"})`)
+    end
+    const mismatch, unusable = pin.check(expected as string)
+    if unusable ~= nil then
+        fail(64, `${unusable.path} is unusable (${unusable.reason})`)
+    end
+    if mismatch ~= nil then
+        fail(65, mismatch:line())
+    end
+    return 0
+end
+
+local function runsurface(root: string, update: boolean): integer
+    const names: {string} = {}
+    for name in os.list(root .. "/packages") do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local failed = false
+    for _, directory in ipairs(names) do
+        const module = syntax.modulename(directory)
+        const srcRoot = `${root}/packages/${directory}/src`
+        const init = module ~= nil ? `${srcRoot}/${(module as string):gsub("%.", "/")}/init.nupp` : nil
+        if init ~= nil and readfile(init as string) ~= nil then
+            const exports, problem = surface.scan(srcRoot, init as string)
+            if exports == nil then
+                fail(1, `cannot read the surface of ${directory}: ${problem ?? "unknown"}`)
+            end
+            const current = surface.capture(module as string, exports as {surface.SnapshotExport})
+            const path = `${root}/packages/${directory}/surface.json`
+            if update then
+                const file = io.open(path, "wb")
+                if file == nil then
+                    fail(1, `cannot write ${path}`)
+                end
+                file:write(surface.encode(current))
+                file:close()
+            else
+                const text = readfile(path)
+                if text == nil then
+                    io.stderr:write(`smithy.compat: ${directory} has no committed surface.json; run surface --update\n`)
+                    failed = true
+                else
+                    const previous, reason = surface.decode(text as string)
+                    if previous == nil then
+                        io.stderr:write(`smithy.compat: ${path}: ${reason ?? "unreadable"}\n`)
+                        failed = true
+                    else
+                        for _, change in ipairs(surface.compare(previous, current)) do
+                            io.stderr:write(`smithy.compat: ${directory} ${change.kind} ${change.name}: ${change.before ?? "-"} -> ${change.after ?? "-"}\n`)
+                            failed = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return failed ? 1 : 0
+end
+
+local function runboundaries(root: string): integer
+    const violations = boundaries.check(root, boundaries.defaults())
+    for _, violation in ipairs(violations) do
+        io.stderr:write(`smithy.compat: ${violation.file} imports ${violation.imported} (${violation.reason})\n`)
+    end
+    return #violations > 0 ? 1 : 0
+end
+
+local function main(args: {string}): integer
+    const command = args[1]
+    local root = "../.."
+    local update = false
+    local index: integer = 2
+    while index <= #args do
+        const arg = args[index]
+        if arg == "--root" and args[index + 1] ~= nil then
+            root = args[index + 1]
+            index += 2
+        elseif arg == "--update" and command == "surface" then
+            update = true
+            index += 1
+        else
+            fail(64, `unknown argument ${arg}`)
+        end
+    end
+    if command == "pin" then
+        return runpin(root)
+    elseif command == "surface" then
+        return runsurface(root, update)
+    elseif command == "boundaries" then
+        return runboundaries(root)
+    end
+    fail(64, "usage: main.nupp <pin|surface|boundaries> [--root <repository root>] [--update]")
+end
+
+os.exit(main(io.cli.args))

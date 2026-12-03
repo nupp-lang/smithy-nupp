@@ -1,0 +1,3 @@
+module smithy.http
+
+local provider = require("smithy." .. "aws")

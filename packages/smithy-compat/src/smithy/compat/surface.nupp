@@ -1,0 +1,324 @@
+--[[
+Public surface snapshot: a package's exports as a sorted list of names and
+signatures, and the comparison of two snapshots.
+]]
+module smithy.compat.surface
+
+const formats = require("smithy.compat.formats")
+const syntax = require("smithy.compat.syntax")
+const {type Node} = require("smithy.compat.syntax")
+
+const FORMAT_VERSION = 1
+
+--- One exported name and its signature text.
+export record SnapshotExport
+    @readonly name: string
+    @readonly signature: string
+end
+
+--- A package's exports sorted by name then signature, so equal surfaces
+--- serialize to equal bytes.
+export record Snapshot
+    @readonly formatVersion: integer
+    @readonly package: string
+    @readonly exports: {SnapshotExport}
+end
+
+--- One export difference: before is nil for added and after is nil for removed.
+export record SurfaceChange
+    @readonly kind: "added" | "removed" | "changed"
+    @readonly name: string
+    @readonly before: string?
+    @readonly after: string?
+end
+
+local function before(a: SnapshotExport, b: SnapshotExport): boolean
+    if a.name ~= b.name then
+        return a.name < b.name
+    end
+    return a.signature < b.signature
+end
+
+--- Sorts the exports by name and signature; no entry is removed, so a duplicate
+--- name with two signatures stays as two entries.
+export function capture(package: string, exports: {SnapshotExport}): Snapshot
+    const sorted: {SnapshotExport} = {}
+    for index, item in ipairs(exports) do
+        sorted[index] = item
+    end
+    table.sort(sorted, before)
+    return Snapshot(formatVersion = FORMAT_VERSION, package = package, exports = sorted)
+end
+
+--- Merges the two sorted lists in one pass and returns every added, removed or
+--- changed export in name order; empty when the snapshots are equal.
+export function compare(previous: Snapshot, current: Snapshot): {SurfaceChange}
+    const changes: {SurfaceChange} = {}
+    const old = previous.exports
+    const new = current.exports
+    local i: integer = 1
+    local j: integer = 1
+    while i <= #old or j <= #new do
+        const a = old[i]
+        const b = new[j]
+        if a ~= nil and b ~= nil and a.name == b.name then
+            if a.signature ~= b.signature then
+                changes[#changes + 1] = SurfaceChange(kind = "changed", name = a.name, before = a.signature, after = b.signature)
+            end
+            i += 1
+            j += 1
+        elseif b == nil or (a ~= nil and a.name < b.name) then
+            const gone = a as SnapshotExport
+            changes[#changes + 1] = SurfaceChange(kind = "removed", name = gone.name, before = gone.signature, after = nil)
+            i += 1
+        else
+            changes[#changes + 1] = SurfaceChange(kind = "added", name = b.name, before = nil, after = b.signature)
+            j += 1
+        end
+    end
+    return changes
+end
+
+--- Serializes a snapshot as JSON with a fixed key order and a trailing newline.
+export function encode(snapshot: Snapshot): string
+    const lines: {string} = {
+        "{",
+        `  "formatVersion": ${snapshot.formatVersion},`,
+        `  "package": ${serde.json.encodevalue(snapshot.package)},`,
+    }
+    if #snapshot.exports == 0 then
+        lines[#lines + 1] = `  "exports": []`
+    else
+        lines[#lines + 1] = `  "exports": [`
+        for index, item in ipairs(snapshot.exports) do
+            const comma = index < #snapshot.exports ? "," : ""
+            lines[#lines + 1] = `    { "name": ${serde.json.encodevalue(item.name)}, "signature": ${serde.json.encodevalue(item.signature)} }${comma}`
+        end
+        lines[#lines + 1] = "  ]"
+    end
+    lines[#lines + 1] = "}"
+    return table.concat(lines, "\n") .. "\n"
+end
+
+--- Reads a snapshot from JSON text, refusing an unsupported formatVersion.
+export function decode(text: string): (Snapshot?, string?)
+    const document, reason = serde.json.decodevalue(text, serde.json.NULL)
+    if reason ~= nil or type(document) ~= "table" then
+        return nil, "malformed surface snapshot"
+    end
+    const unsupported = formats.verify("surface.json", document, {FORMAT_VERSION})
+    if unsupported ~= nil then
+        return nil, `unsupported surface formatVersion ${tostring(unsupported.found)}`
+    end
+    const fields = document as {[string]: any}
+    if type(fields.package) ~= "string" or type(fields.exports) ~= "table" then
+        return nil, "malformed surface snapshot"
+    end
+    const exports: {SnapshotExport} = {}
+    for _, item in ipairs(fields.exports as {any}) do
+        const entry = item as {[string]: any}
+        if type(item) ~= "table" or type(entry.name) ~= "string" or type(entry.signature) ~= "string" then
+            return nil, "malformed surface snapshot"
+        end
+        exports[#exports + 1] = SnapshotExport(name = entry.name as string, signature = entry.signature as string)
+    end
+    return capture(fields.package as string, exports), nil
+end
+
+-- Reading exports from syntax trees.
+
+local function token(node: Node?, index: integer): string?
+    if node == nil then
+        return nil
+    end
+    const child = syntax.children(node)[index]
+    if child ~= nil and child.tag == "token" then
+        return child.text as string
+    end
+    return nil
+end
+
+local function modulefile(root: string, name: string): string?
+    const base = root .. "/" .. name:gsub("%.", "/")
+    for _, path in ipairs({base .. ".nupp", base .. "/init.nupp"}) do
+        const file = io.open(path, "rb")
+        if file ~= nil then
+            file:close()
+            return path
+        end
+    end
+    return nil
+end
+
+-- The module a call node requires, when its argument is one string constant.
+local function required(call: Node?): string?
+    if call == nil or call.kind ~= "call" then
+        return nil
+    end
+    const parts = syntax.children(call)
+    if #parts ~= 2 or parts[1].kind ~= "name" or syntax.text(parts[1]) ~= "require" then
+        return nil
+    end
+    const args = syntax.children(parts[2])
+    if #args ~= 3 or args[2].kind ~= "string" then
+        return nil
+    end
+    const literal = syntax.text(args[2])
+    return literal:sub(2, -2)
+end
+
+local function funcheader(body: Node): string
+    const head: {Node} = {}
+    for _, child in ipairs(syntax.children(body)) do
+        if child.kind == "block" then
+            break
+        end
+        head[#head + 1] = child
+    end
+    return syntax.span(head)
+end
+
+local function record(decl: Node): string
+    const members: {string} = {}
+    local pending = ""
+    const parts = syntax.children(decl)
+    for index = 3, #parts do
+        const part = parts[index]
+        if part.kind == "annotationApply" then
+            pending = pending .. syntax.text(part) .. " "
+        elseif part.kind == "fieldDecl" then
+            members[#members + 1] = pending .. syntax.text(part)
+            pending = ""
+        elseif part.kind == "inlineMethod" then
+            const method = syntax.children(part)
+            members[#members + 1] = pending .. "function " .. syntax.text(method[2]) .. funcheader(method[3])
+            pending = ""
+        end
+    end
+    if #members == 0 then
+        return "record {}"
+    end
+    return "record { " .. table.concat(members, "; ") .. " }"
+end
+
+local type Module = {
+    locals: {[string]: string},
+    decls: {[string]: Node},
+    exported: {Node},
+}
+
+local function readmodule(path: string): (Module?, string?)
+    const root, problem = syntax.parse(path)
+    if root == nil then
+        return nil, `${path}: ${problem ?? "unreadable"}`
+    end
+    const result: Module = {locals = {}, decls = {}, exported = {}}
+    const block = syntax.children(root)[1]
+    for _, stmt in ipairs(syntax.children(block)) do
+        local decl = stmt
+        if stmt.kind == "exportStmt" then
+            decl = syntax.children(stmt)[2]
+            result.exported[#result.exported + 1] = decl
+        end
+        const name = decl.kind == "funcStmt" ? syntax.text(syntax.children(decl)[2]) : token(decl, 2)
+        if decl.kind == "localStmt" then
+            const parts = syntax.children(decl)
+            const module = #parts == 4 and parts[3].text == "=" ? required(parts[4]) : nil
+            if name ~= nil and module ~= nil then
+                result.locals[name] = module
+            end
+        elseif name ~= nil then
+            result.decls[name] = decl
+        end
+    end
+    return result, nil
+end
+
+local function after(decl: Node, index: integer): string
+    const parts = syntax.children(decl)
+    const rest: {Node} = {}
+    for position = index, #parts do
+        rest[#rest + 1] = parts[position]
+    end
+    return syntax.span(rest)
+end
+
+-- The signature of a declaration, with a record rendered member by member.
+local function signature(decl: Node): string
+    if decl.kind == "funcStmt" then
+        return "function" .. funcheader(syntax.children(decl)[3])
+    elseif decl.kind == "recordDecl" then
+        return record(decl)
+    elseif decl.kind == "typeAlias" then
+        return "type = " .. after(decl, 4)
+    elseif decl.kind == "localStmt" then
+        return "const = " .. after(decl, 4)
+    end
+    return syntax.text(decl)
+end
+
+-- Resolves `local.Name` through a local module require to that module's declaration.
+local function resolve(srcRoot: string, current: Module, reference: string, cache: {[string]: Module}): Node?
+    const prefix, name = reference:match("^([%w_]+)%.([%w_]+)$")
+    if prefix == nil then
+        return nil
+    end
+    const module = current.locals[prefix as string]
+    if module == nil then
+        return nil
+    end
+    const path = modulefile(srcRoot, module)
+    if path == nil then
+        return nil
+    end
+    local target = cache[path]
+    if target == nil then
+        const loaded = readmodule(path)
+        if loaded == nil then
+            return nil
+        end
+        cache[path] = loaded
+        target = loaded
+    end
+    return (target as Module).decls[name as string]
+end
+
+--- Reads the exports of a package's init.nupp through nupp ast. A type alias of
+--- a sibling module's declaration takes that declaration's signature, and a
+--- constant bound to a sibling module lists that module's exported functions.
+export function scan(srcRoot: string, initPath: string): ({SnapshotExport}?, string?)
+    const top, problem = readmodule(initPath)
+    if top == nil then
+        return nil, problem
+    end
+    const cache: {[string]: Module} = {}
+    const exports: {SnapshotExport} = {}
+    for _, decl in ipairs(top.exported) do
+        const name = decl.kind == "funcStmt" ? syntax.text(syntax.children(decl)[2]) : token(decl, 2) ?? syntax.text(decl)
+        local text = signature(decl)
+        if decl.kind == "typeAlias" then
+            const target = resolve(srcRoot, top, after(decl, 4), cache)
+            if target ~= nil then
+                text = target.kind == "typeAlias" ? signature(target) : "type = " .. signature(target)
+            end
+        elseif decl.kind == "localStmt" then
+            const reference = after(decl, 4)
+            const module = top.locals[reference]
+            const path = module ~= nil ? modulefile(srcRoot, module as string) : nil
+            if path ~= nil then
+                const target = readmodule(path as string)
+                if target == nil then
+                    return nil, `${path}: unreadable`
+                end
+                text = "module " .. module as string
+                for _, inner in ipairs(target.exported) do
+                    if inner.kind == "funcStmt" then
+                        exports[#exports + 1] = SnapshotExport(name = `${name}.${syntax.text(syntax.children(inner)[2])}`, signature = signature(inner))
+                    end
+                end
+            end
+        end
+        exports[#exports + 1] = SnapshotExport(name = name, signature = text)
+    end
+    return exports, nil
+end

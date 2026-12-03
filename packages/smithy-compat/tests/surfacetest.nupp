@@ -1,0 +1,53 @@
+local test = require("assert")
+const compat = require("smithy.compat")
+local suite = {}
+
+local function item(name: string, signature: string): compat.SnapshotExport
+    return compat.SnapshotExport(name = name, signature = signature)
+end
+
+function suite.reportsAddedRemovedAndChangedExports(): nil
+    const previous = compat.SurfaceSnapshot.capture("example", {
+        item("b", "function(): nil"),
+        item("a", "function(x: string): nil"),
+        item("c", "const = 1"),
+    })
+    const current = compat.SurfaceSnapshot.capture("example", {
+        item("d", "function(): string"),
+        item("a", "function(x: integer): nil"),
+        item("c", "const = 1"),
+    })
+    const changes = compat.SurfaceSnapshot.compare(previous, current)
+    test.eq(#changes, 3)
+    test.eq(changes[1].kind, "changed")
+    test.eq(changes[1].name, "a")
+    test.eq(changes[1].before, "function(x: string): nil")
+    test.eq(changes[1].after, "function(x: integer): nil")
+    test.eq(changes[2].kind, "removed")
+    test.eq(changes[2].name, "b")
+    test.eq(changes[2].before, "function(): nil")
+    test.eq(changes[2].after, nil)
+    test.eq(changes[3].kind, "added")
+    test.eq(changes[3].name, "d")
+    test.eq(changes[3].before, nil)
+    test.eq(changes[3].after, "function(): string")
+end
+
+function suite.equalSurfacesSerializeToEqualBytes(): nil
+    const one = compat.SurfaceSnapshot.capture("example", {item("b", "type = x"), item("a", "const = y"), item("a", "type = z")})
+    const two = compat.SurfaceSnapshot.capture("example", {item("a", "type = z"), item("b", "type = x"), item("a", "const = y")})
+    const bytes = compat.SurfaceSnapshot.encode(one)
+    test.eq(bytes, compat.SurfaceSnapshot.encode(two))
+    test.eq(#compat.SurfaceSnapshot.compare(one, two), 0)
+
+    const decoded, problem = compat.SurfaceSnapshot.decode(bytes)
+    test.eq(problem, nil)
+    if decoded == nil then
+        error("expected a decoded snapshot")
+    end
+    test.eq(compat.SurfaceSnapshot.encode(decoded), bytes)
+    const _, refused = compat.SurfaceSnapshot.decode(`{"formatVersion": 2, "package": "example", "exports": []}`)
+    test.notnil(refused)
+end
+
+return suite

@@ -1,0 +1,83 @@
+local test = require("assert")
+const compat = require("smithy.compat")
+local suite = {}
+
+const STUB = "0123456789abcdef0123456789abcdef01234567"
+
+local function quote(text: string): string
+    return "'" .. text:gsub("'", "'\\''") .. "'"
+end
+
+function suite.acceptsTheExactPinnedCommit(): nil
+    const identity = compat.CompilerIdentity.fromValue(STUB)
+    test.notnil(identity)
+    const mismatch, problem = compat.CompilerPin.check(STUB, identity)
+    test.eq(mismatch, nil)
+    test.eq(problem, nil)
+
+    const commit, loadProblem = compat.CompilerPin.load("tests/fixtures/pin/valid.json")
+    test.eq(loadProblem, nil)
+    test.eq(commit, STUB)
+end
+
+function suite.reportsBothCommitsOnMismatch(): nil
+    const other = STUB:sub(1, 39) .. "8"
+    const identity = compat.CompilerIdentity(commit = other)
+    const mismatch, problem = compat.CompilerPin.check(STUB, identity)
+    test.eq(problem, nil)
+    test.eq(mismatch?.expected, STUB)
+    test.eq(mismatch?.actual, other)
+    if mismatch == nil then
+        error("expected a mismatch")
+    end
+    test.eq(mismatch:line(), `pinned compiler ${STUB} but found ${other}`)
+
+    const prefix = compat.CompilerPin.check(STUB:sub(1, 12), compat.CompilerIdentity(commit = STUB))
+    test.notnil(prefix)
+    const upper = compat.CompilerPin.check(STUB:upper(), compat.CompilerIdentity(commit = STUB))
+    test.notnil(upper)
+
+    -- The real guard, as bin/nupp runs it, against a commit nupp.pin.json does not pin.
+    const home = os.getenv("NUPP_HOME") as string
+    const command = `NUPP_COMPILER_COMMIT=${STUB} NUPP_PIN_FILE=../../nupp.pin.json ${quote(home .. "/bin/nupp")} run src/smithy/compat/main.nupp pin 2>&1`
+    const child = io.popen(command, "r")
+    if child == nil then
+        error("cannot start the pin guard")
+    end
+    const output = child:read("*a") ?? ""
+    const ok, how, code = child:close()
+    test.eq(ok, nil)
+    test.eq(how, "exit")
+    test.eq(code, 65)
+    const pinned = compat.CompilerPin.load("../../nupp.pin.json") as string
+    test.contains(output, pinned)
+    test.contains(output, STUB)
+    const stripped, lines = output:gsub("\n", "\n")
+    test.eq(stripped, output)
+    test.eq(lines, 1)
+end
+
+function suite.refusesUnusablePinInputs(): nil
+    const cases: {{path: string, reason: string}} = {
+        {path = "tests/fixtures/pin/absent.json", reason = "missing"},
+        {path = "tests/fixtures/pin/malformed.json", reason = "malformed"},
+        {path = "tests/fixtures/pin/badcommit.json", reason = "bad-commit"},
+        {path = "tests/fixtures/pin/version2.json", reason = "bad-version"},
+    }
+    for _, case in ipairs(cases) do
+        const commit, problem = compat.CompilerPin.load(case.path)
+        test.eq(commit, nil)
+        test.eq(problem?.path, case.path)
+        test.eq(problem?.reason, case.reason)
+    end
+
+    const unset, unsetProblem = compat.CompilerIdentity.fromValue(nil)
+    test.eq(unset, nil)
+    test.eq(unsetProblem?.path, "NUPP_COMPILER_COMMIT")
+    test.eq(unsetProblem?.reason, "missing")
+    const short, shortProblem = compat.CompilerIdentity.fromValue("abc123")
+    test.eq(short, nil)
+    test.eq(shortProblem?.reason, "bad-commit")
+end
+
+return suite
