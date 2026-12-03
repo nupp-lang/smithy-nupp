@@ -38,6 +38,9 @@ jobs:
           test "$(git -C .nupp-home rev-parse HEAD)" = \
             "$(sed -n 's/.*"compilerCommit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' nupp.pin.json)"
 
+      - name: Install the pinned compiler's native prerequisites
+        uses: ./.nupp-home/.github/actions/c-assembler
+
       - name: Check every implemented package
         env:
           NUPP_HOME: ${{ github.workspace }}/.nupp-home
