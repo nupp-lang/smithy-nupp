@@ -163,4 +163,93 @@ function suite.runsValidatorsAndKeepsWarnings(): nil
     test.eq(warned:unwrap():shape(model.ShapeId(namespace = "a", name = "S")) ~= nil, true)
 end
 
+
+const SERVICE_MODELS = "../../services/slice/model"
+const MIXINS = "tests/fixtures/recursive-mixin.json"
+
+local function loadwith(roots: {string}, paths: {string}, service: string?): model.Model
+    local id: model.ShapeId? = nil
+    if service ~= nil then
+        id = model.ShapeId.parse(service)
+    end
+    const assembler = model.ModelAssembler.create(model.LoadOptions(service = id, declaredRoots = roots, limits = model.LoadLimits.defaults()))
+    for _, path in ipairs(paths) do
+        if path:sub(1, 3) == "../" then
+            -- Declared roots refuse "..", so files outside the package load as text.
+            assembler:addUnparsedModel(path:match("[^/]+$") as string, golden.read(path) as string)
+        else
+            assembler:addImport(path)
+        end
+    end
+    const result = assembler:assemble()
+    test.eq(#result.events, 0)
+    return result:unwrap()
+end
+
+local function servicemodels(): {string}
+    const found = os.glob(`${SERVICE_MODELS}/*.json`) ?? {}
+    const paths: {string} = {}
+    for _, path in ipairs(found) do
+        paths[#paths + 1] = tostring(path)
+    end
+    table.sort(paths)
+    return paths
+end
+
+function suite.loadsSliceAndPrelude(): nil
+    const paths = servicemodels()
+    test.eq(#paths > 0, true)
+    for _, path in ipairs(paths) do
+        const loaded = loadwith({SERVICE_MODELS}, {path})
+        test.eq(loaded.order[1]:tostring(), "smithy.api#Blob")
+        test.notnil(loaded:shape(model.ShapeId(namespace = "smithy.api", name = "Unit")))
+    end
+    -- The canonical slice and its test fixture are the same bytes.
+    test.eq(golden.read(`${SERVICE_MODELS}/slice.json`), golden.read(SLICE))
+    const slice = loadwith({SERVICE_MODELS}, {`${SERVICE_MODELS}/slice.json`}, "example.slice#Slice")
+    const service = slice:shape(model.ShapeId(namespace = "example.slice", name = "Slice")) as model.Shape
+    test.eq(service.traits:has("aws.protocols#restJson1"), true)
+    test.eq(service.traits:get("aws.auth#sigv4").name, "slice")
+    const input = slice:shape(model.ShapeId(namespace = "example.slice", name = "GetItemInput")) as model.Shape
+    test.eq(input.members[1].traits:has("smithy.api#httpLabel"), true)
+    test.eq(input.members[2].traits:has("smithy.api#httpQuery"), true)
+    test.eq(input.members[3].traits:has("smithy.api#httpHeader"), true)
+end
+
+function suite.loadsRecursionMixinsApplyEnums(): nil
+    const loaded = loadwith({"tests/fixtures"}, {MIXINS})
+    const node = loaded:shape(model.ShapeId(namespace = "example.fixture", name = "Node")) as model.Shape
+    const names: {string} = {}
+    for index, member in ipairs(node.members) do
+        names[index] = member.name
+    end
+    test.eq(table.concat(names, ","), "name,parent,children,color,rank")
+    test.eq(node.members[2].target:tostring(), "example.fixture#Node")
+    test.eq(node.members[4].traits:get("smithy.api#documentation"), "The node color.")
+    const color = loaded:shape(model.ShapeId(namespace = "example.fixture", name = "Color")) as model.Shape
+    test.eq(color.kind, "enum")
+    test.eq(color.members[1].name, "RED")
+    test.eq(color.members[2].traits:get("smithy.api#enumValue"), "green")
+    const rank = loaded:shape(model.ShapeId(namespace = "example.fixture", name = "Rank")) as model.Shape
+    test.eq(rank.kind, "intEnum")
+    test.eq(rank.members[2].traits:get("smithy.api#enumValue"), 2)
+    test.eq(loaded.metadata.fixture, "recursive-mixin")
+end
+
+function suite.loadIsDeterministic(): nil
+    for _, path in ipairs(servicemodels()) do
+        const first = loadwith({SERVICE_MODELS}, {path})
+        const second = loadwith({SERVICE_MODELS}, {path})
+        test.eq(golden.render(first), golden.render(second))
+        test.eq(first.provenance.inputs[1].sha256, second.provenance.inputs[1].sha256)
+    end
+    const first = loadwith({"tests/fixtures"}, {MIXINS}, "example.fixture#Forest")
+    const second = loadwith({"tests/fixtures"}, {MIXINS}, "example.fixture#Forest")
+    test.eq(golden.render(first), golden.render(second))
+    test.eq(#first.closure, #second.closure)
+    for index, id in ipairs(first.closure) do
+        test.eq(id:tostring(), second.closure[index]:tostring())
+    end
+end
+
 return suite

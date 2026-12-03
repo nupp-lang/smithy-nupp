@@ -1,0 +1,75 @@
+local test = require("assert")
+const model = require("smithy.model")
+const closure = require("smithy.model.closure")
+local suite = {}
+
+const MIXINS = "tests/fixtures/recursive-mixin.json"
+
+local function assemble(service: string?, documents: {{string}}, paths: {string}): model.ValidatedResult
+    local id: model.ShapeId? = nil
+    if service ~= nil then
+        id = model.ShapeId.parse(service)
+    end
+    const assembler = model.ModelAssembler.create(model.LoadOptions(service = id, declaredRoots = {"tests/fixtures"}, limits = model.LoadLimits.defaults()))
+    for _, path in ipairs(paths) do
+        assembler:addImport(path)
+    end
+    for _, document in ipairs(documents) do
+        assembler:addUnparsedModel(document[1], document[2])
+    end
+    return assembler:assemble()
+end
+
+function suite.closureTerminatesOnRecursion(): nil
+    const loaded = assemble("example.fixture#Forest", {}, {MIXINS}):unwrap()
+    const names: {string} = {}
+    const seen: {[string]: integer} = {}
+    for index, id in ipairs(loaded.closure) do
+        names[index] = id:tostring()
+        seen[names[index]] = (seen[names[index]] ?? 0) + 1
+    end
+    for name, count in pairs(seen) do
+        test.eq(count, 1, name)
+    end
+    test.eq(names[1], "example.fixture#Forest")
+    -- Node reaches itself through its mixin member and through Nodes.
+    test.eq(seen["example.fixture#Node"], 1)
+    test.eq(seen["example.fixture#Nodes"], 1)
+    test.eq(seen["example.fixture#Invalid"], 1)
+    test.eq(seen["example.fixture#Named"], nil)
+
+    -- A mixin cycle stops in resolution instead of looping.
+    const cycle = `{"smithy":"2.0","shapes":{"a#A":{"type":"structure","mixins":[{"target":"a#B"}],"traits":{"smithy.api#mixin":{}}},"a#B":{"type":"structure","mixins":[{"target":"a#A"}],"traits":{"smithy.api#mixin":{}}}}}`
+    const result = assemble(nil, {{"cycle.json", cycle}}, {})
+    test.eq(result.result, nil)
+    test.eq(result:eventsOf("ERROR")[1].id, "Model.MixinCycle")
+end
+
+function suite.ambiguousAndMissingService(): nil
+    const one = assemble(nil, {}, {MIXINS}):unwrap()
+    const selected, problem = closure.select(one.shapes, one.order)
+    test.eq(problem, nil)
+    test.eq((selected as model.ShapeId):tostring(), "example.fixture#Forest")
+
+    const second = `{"smithy":"2.0","shapes":{"example.fixture#Grove":{"type":"service","version":"1"}}}`
+    const two = assemble(nil, {{"grove.json", second}}, {MIXINS}):unwrap()
+    const none, ambiguous = closure.select(two.shapes, two.order)
+    test.eq(none, nil)
+    test.eq(ambiguous?.id, "Model.AmbiguousService")
+    test.contains(ambiguous?.message ?? "", "example.fixture#Forest")
+    test.contains(ambiguous?.message ?? "", "example.fixture#Grove")
+
+    const empty = assemble(nil, {{"empty.json", `{"smithy":"2.0","shapes":{"a#B":{"type":"string"}}}`}}, {}):unwrap()
+    const absent, missing = closure.select(empty.shapes, empty.order)
+    test.eq(absent, nil)
+    test.eq(missing?.id, "Model.ServiceNotFound")
+
+    for _, service in ipairs({"example.fixture#Absent", "example.fixture#Node"}) do
+        const result = assemble(service, {}, {MIXINS})
+        test.eq(result.result, nil)
+        test.eq(result.events[1].id, "Model.ServiceNotFound")
+        test.eq((result.events[1].shapeId as model.ShapeId):tostring(), service)
+    end
+end
+
+return suite

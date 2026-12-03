@@ -79,3 +79,27 @@ export function compute(shapes: {[string]: Shape}, service: ShapeId): ({ShapeId}
     end
     return queue, nil
 end
+
+--- Returns the one service shape among shapes in model order, or the ERROR
+--- event that names why none can be selected: Model.ServiceNotFound when the
+--- model has no service and Model.AmbiguousService, naming each, when it has several.
+export function select(shapes: {[string]: Shape}, order: {ShapeId}): (ShapeId?, ValidationEvent?)
+    const found: {ShapeId} = {}
+    for _, id in ipairs(order) do
+        const shape = shapes[id:tostring()]
+        if shape ~= nil and shape.kind == "service" then
+            found[#found + 1] = id
+        end
+    end
+    if #found == 0 then
+        return nil, validation.failure("Model.ServiceNotFound", nil, "The model has no service shape", "", "")
+    end
+    if #found > 1 then
+        const names: {string} = {}
+        for index, id in ipairs(found) do
+            names[index] = id:tostring()
+        end
+        return nil, validation.failure("Model.AmbiguousService", nil, `The model has ${#found} services; select one of ${table.concat(names, ", ")}`, "", "")
+    end
+    return found[1], nil
+end

@@ -262,4 +262,61 @@ function suite.cancelledLoadReturnsCancelledAndWritesNothing(): nil
     test.eq(listing(root), before)
 end
 
+
+-- AstReader is the first step of every load, so its refusals are checked directly.
+const {AstReader} = require("smithy.model.ast")
+
+function suite.rejectsMalformedInputs(): nil
+    const loadOptions = options({})
+    for _, case in ipairs({
+        {body = `{"smithy":"2.0","shapes":{`, id = "Model.MalformedJson"},
+        {body = `{"smithy":"2.0","shapes":{}} trailing`, id = "Model.MalformedJson"},
+        {body = `[1, 2`, id = "Model.MalformedJson"},
+    }) do
+        const document, problem = AstReader.read(text("bad.json", case.body), loadOptions)
+        test.eq(document, nil)
+        test.eq(problem?.id, case.id)
+        test.eq(problem?.sourceLocation?.filename, "bad.json")
+    end
+    const document, problem = AstReader.read(text("ok.json", `{"smithy":"2.0","shapes":{"a#B":{"type":"string"}}}`), loadOptions)
+    test.eq(problem, nil)
+    if document == nil then
+        error("expected a document")
+    end
+    test.eq(document.digest.label, "ok.json")
+    test.eq(document.order.keys[1], "smithy")
+    test.eq(document.order.keys[2], "shapes")
+    test.eq(refused({text("version.json", `{"smithy":"1.0","shapes":{}}`)}, loadOptions).id, "Model.UnsupportedVersion")
+    test.eq(refused({text("target.json", `{"smithy":"2.0","shapes":{"a#B":{"type":"list","member":{"target":"a#Missing"}}}}`)}, loadOptions).id, "Model.UnknownTarget")
+end
+
+function suite.boundsOversizedAndDeepInputs(): nil
+    const small = model.LoadLimits(maxFileBytes = 64, maxDepth = 4, maxShapes = 10)
+    const loadOptions = options({"tests/fixtures"}, nil, small)
+    const big, bigProblem = AstReader.read(text("big.json", string.rep(" ", 65)), loadOptions)
+    test.eq(big, nil)
+    test.eq(bigProblem?.id, "Model.InputTooLarge")
+    const file, fileProblem = AstReader.read(model.ModelSource(label = "slice.json", path = "tests/fixtures/valid/slice.json"), loadOptions)
+    test.eq(file, nil)
+    test.eq(fileProblem?.id, "Model.InputTooLarge")
+    const deep, deepProblem = AstReader.read(text("deep.json", `{"a":[[[[1]]]]}`), loadOptions)
+    test.eq(deep, nil)
+    test.eq(deepProblem?.id, "Model.NestingTooDeep")
+    const fine, fineProblem = AstReader.read(text("fine.json", `{"a":[[1]]}`), loadOptions)
+    test.eq(fineProblem, nil)
+    test.notnil(fine)
+end
+
+function suite.omitsSensitiveValuesFromErrors(): nil
+    -- The fixture's sensitive member, with a canary value and a missing target.
+    const body = `{"smithy":"2.0","shapes":{"example.fixture#TreeRequest":{"type":"structure","members":{"token":{"target":"example.fixture#Missing","traits":{"smithy.api#sensitive":{},"smithy.api#default":"${CANARY}"}}}}}}`
+    const problem = refused({text("sensitive.json", body)}, options({}))
+    test.eq(problem.id, "Model.UnknownTarget")
+    test.eq((problem.shapeId as model.ShapeId):tostring(), "example.fixture#TreeRequest$token")
+    expectclean(problem)
+    const cut = refused({text("cut.json", body:sub(1, -5))}, options({}))
+    test.eq(cut.id, "Model.MalformedJson")
+    expectclean(cut)
+end
+
 return suite

@@ -1,0 +1,203 @@
+--[[
+AstReader: reads one declared Smithy JSON AST source within its limits into a
+decoded document, the key order of its shallow objects, and the digest of its
+exact bytes. The loader interns what it returns.
+]]
+module smithy.model.ast
+
+const {type ModelSource, type LoadOptions} = require("smithy.model.source")
+const {type InputDigest} = require("smithy.model.model")
+const {InputDigest} = require("smithy.model.model")
+const {type ValidationEvent} = require("smithy.model.validation")
+const validation = require("smithy.model.validation")
+
+-- Object nesting levels whose key order the pre-scan records: the document,
+-- shapes, one shape, its members, one member, and that member's traits.
+const ORDER_DEPTH = 6
+
+-- The key order of one JSON object and of the objects it holds.
+export record OrderNode
+    keys: {string}
+    children: {[string]: OrderNode}
+end
+
+local record Frame
+    object: boolean
+    node: OrderNode?
+    expectkey: boolean
+    key: string?
+end
+
+--- One read source: the decoded document, the key order of its shallow
+--- objects, and the digest of its exact bytes for provenance.
+export record AstDocument
+    @readonly document: any
+    @readonly order: OrderNode
+    @readonly digest: InputDigest
+end
+
+local function fail(id: string, message: string, file: string): ValidationEvent
+    return validation.failure(id, nil, message, file, "")
+end
+
+-- Scans the bytes once: bracket depth outside string literals, where a
+-- backslash escapes the next byte, and the key order of shallow objects.
+-- Returns the root order node, or the zero-based offset where maxDepth was passed.
+local function prescan(text: string, maxDepth: integer): (OrderNode, integer?)
+    const root = OrderNode(keys = {}, children = {})
+    const stack: {Frame} = {}
+    local depth = 0
+    local position = 1
+    while true do
+        const at = text:find('[%[%]{}",]', position)
+        if at == nil then
+            break
+        end
+        const byte = text:byte(at)
+        position = at + 1
+        if byte == 123 or byte == 91 then -- { [
+            depth += 1
+            if depth > maxDepth then
+                return root, at - 1
+            end
+            local node: OrderNode? = nil
+            if byte == 123 and depth <= ORDER_DEPTH then
+                const parent = stack[#stack]
+                if parent == nil then
+                    node = root
+                elseif parent.object and parent.node ~= nil and parent.key ~= nil then
+                    const made = OrderNode(keys = {}, children = {})
+                    parent.node.children[parent.key] = made
+                    node = made
+                end
+            end
+            stack[#stack + 1] = Frame(object = byte == 123, node = node, expectkey = byte == 123)
+        elseif byte == 125 or byte == 93 then -- } ]
+            if #stack > 0 then
+                stack[#stack] = nil
+                depth -= 1
+            end
+        elseif byte == 44 then -- ,
+            const top = stack[#stack]
+            if top ~= nil and top.object then
+                top.expectkey = true
+            end
+        else -- a string literal
+            local close = position
+            local escaped = false
+            while true do
+                const stop = text:find('["\\]', close)
+                if stop == nil then
+                    return root, nil
+                end
+                if text:byte(stop) == 92 then
+                    escaped = true
+                    close = stop + 2
+                else
+                    close = stop
+                    break
+                end
+            end
+            const top = stack[#stack]
+            if top ~= nil and top.object and top.expectkey then
+                local key = text:sub(position, close - 1)
+                if escaped then
+                    const decoded = serde.json.decodevalue(`"${key}"`)
+                    if type(decoded) == "string" then
+                        key = decoded as string
+                    end
+                end
+                top.expectkey = false
+                top.key = key
+                if top.node ~= nil then
+                    top.node.keys[#top.node.keys + 1] = key
+                end
+            end
+            position = close + 1
+        end
+    end
+    return root, nil
+end
+
+-- Returns whether path sits under one of the declared roots, compared lexically.
+-- shortcut: no symlink resolution, so a link inside a root can point outside it;
+-- canonicalize both sides when sources can come from untrusted directories.
+local function declared(path: string, roots: {string}): boolean
+    for segment in (path .. "/"):gmatch("([^/]*)/") do
+        if segment == ".." then
+            return false
+        end
+    end
+    for _, root in ipairs(roots) do
+        local base = root
+        while #base > 1 and base:sub(-1) == "/" do
+            base = base:sub(1, -2)
+        end
+        if path == base or path:sub(1, #base + 1) == base .. "/" then
+            return true
+        end
+    end
+    return false
+end
+
+-- Reads one source's bytes within maxFileBytes.
+local function readbytes(source: ModelSource, options: LoadOptions): (string?, ValidationEvent?)
+    const limit = options.limits.maxFileBytes
+    const label = source.label
+    const tooLarge = `The source is larger than ${limit} bytes`
+    if (source.path == nil) == (source.text == nil) then
+        return nil, fail("Model.ReadFailed", "A source needs exactly one of path and text", label)
+    end
+    if source.text ~= nil then
+        const text = source.text as string
+        if #text > limit then
+            return nil, fail("Model.InputTooLarge", tooLarge, label)
+        end
+        return text, nil
+    end
+    const path = source.path as string
+    if not declared(path, options.declaredRoots) then
+        return nil, fail("Model.PathNotDeclared", "The source path is outside the declared roots", label)
+    end
+    const file = io.open(path, "rb")
+    if file == nil then
+        return nil, fail("Model.ReadFailed", "The source file cannot be opened", label)
+    end
+    const size = file:seek("end")
+    if size ~= nil and size > limit then
+        file:close()
+        return nil, fail("Model.InputTooLarge", tooLarge, label)
+    end
+    file:seek("set", 0)
+    const data = file:read(limit + 1) ?? ""
+    file:close()
+    if #data > limit then
+        return nil, fail("Model.InputTooLarge", tooLarge, label)
+    end
+    return data, nil
+end
+
+--- Reads Smithy JSON AST sources. Holds no state.
+export record AstReader
+    --- Reads one source within maxFileBytes and maxDepth and decodes it, or
+    --- returns the ERROR event that refused it.
+    function read(source: ModelSource, options: LoadOptions): (AstDocument?, ValidationEvent?)
+        const data, readProblem = readbytes(source, options)
+        if data == nil then
+            return nil, readProblem
+        end
+        const limits = options.limits
+        const digest = InputDigest(label = source.label, sha256 = bytes.digest("sha256"):computehex(data), bytes = #data)
+        const root, deep = prescan(data, limits.maxDepth)
+        if deep ~= nil then
+            return nil, fail("Model.NestingTooDeep", `Nesting is deeper than ${limits.maxDepth} at byte ${deep}`, source.label)
+        end
+        const document, reason = serde.json.decodevalue(data, serde.json.NULL)
+        if reason ~= nil then
+            -- Only the byte offset is kept: the decoder's reason can quote input bytes.
+            const offset = reason:match("at byte (%d+)")
+            return nil, fail("Model.MalformedJson", offset ~= nil ? `Invalid JSON at byte ${offset}` : "Invalid JSON", source.label)
+        end
+        return AstDocument(document = document, order = root, digest = digest), nil
+    end
+end
