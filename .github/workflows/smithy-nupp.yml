@@ -1,0 +1,44 @@
+name: Smithy Nupp CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Smithy Nupp
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out smithy-nupp
+        uses: actions/checkout@v4
+
+      - name: Run repository shell tests
+        run: |
+          sh scripts/test-wrapper.sh
+          sh scripts/test-bootstrap.sh
+          sh scripts/test-pkg.sh
+
+      - name: Check out the pinned Nupp compiler
+        uses: actions/checkout@v4
+        with:
+          repository: nupp-lang/nupp
+          ref: 343b2c5fe2f2deae80253d1e559c3a8e2a4f9e1f
+          path: .nupp-home
+
+      - name: Verify the compiler pin
+        run: |
+          test "$(git -C .nupp-home rev-parse HEAD)" = \
+            "$(sed -n 's/.*"compilerCommit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' nupp.pin.json)"
+
+      - name: Check every implemented package
+        env:
+          NUPP_HOME: ${{ github.workspace }}/.nupp-home
+        run: sh scripts/check-all.sh

@@ -1,0 +1,47 @@
+{
+  "specsPath": "specs",
+  "specsBranch": "main",
+  "approvers": [
+    "stobrien89"
+  ],
+  "repositories": {
+    "tracker": {
+      "repository": "nupp-lang/smithy-nupp",
+      "base": "main",
+      "checks": [
+        "Smithy Nupp"
+      ],
+      "reviews": 1,
+      "reviewers": [
+        "albanmgicquel",
+        "mtdowling"
+      ],
+      "landing": "human",
+      "method": "squash"
+    },
+    "smithy-nupp": {
+      "repository": "nupp-lang/smithy-nupp",
+      "base": "main",
+      "checks": [
+        "Smithy Nupp"
+      ],
+      "reviews": 0,
+      "reviewRoles": {
+        "language-conventions": [
+          "mtdowling"
+        ],
+        "correctness-performance": [
+          "albanmgicquel"
+        ]
+      },
+      "landing": "human",
+      "method": "squash"
+    }
+  },
+  "publicationTask": "smithy-nupp-continuation-release",
+  "progress": "pull",
+  "maxClaims": 2,
+  "sweepMinutes": 5,
+  "reminderMinutes": 1440,
+  "unattended": false
+}
