@@ -65,4 +65,21 @@ function suite.rejectsMalformedIds(): nil
     test.eq(distinct, 5)
 end
 
+
+function suite.parsesAbsoluteIds(): nil
+    for _, text in ipairs({"a#B", "smithy.api#Unit", "example.fixture#Node$children", "a_b.c1#D_2$e3"}) do
+        const id, problem = model.ShapeId.parse(text)
+        test.eq(problem, nil)
+        test.eq((id as model.ShapeId):tostring(), text)
+    end
+end
+
+function suite.rejectsInvalidIds(): nil
+    for _, text in ipairs({"", "#", "a#", "a.#B", ".a#B", "a#B$", "a#B$c$d", "a#B c", "Node"}) do
+        const id, problem = model.ShapeId.parse(text)
+        test.eq(id, nil, text)
+        test.notnil(problem, text)
+    end
+end
+
 return suite

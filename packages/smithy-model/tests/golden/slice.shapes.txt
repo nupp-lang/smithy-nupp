@@ -29,6 +29,7 @@ structure	smithy.api#Unit
 	trait	smithy.api#unitType	{}
 service	example.slice#Slice	
 	trait	aws.protocols#restJson1	{}
+	trait	aws.auth#sigv4	{"name":"slice"}
 operation	example.slice#GetItem	
 	trait	smithy.api#readonly	{}
 	trait	smithy.api#http	{"code":200,"method":"GET","uri":"/items/{id}"}

@@ -1,0 +1,144 @@
+{
+    "smithy": "2.0",
+    "metadata": {
+        "fixture": "recursive-mixin"
+    },
+    "shapes": {
+        "example.fixture#Forest": {
+            "type": "service",
+            "version": "2026-12-03",
+            "operations": [
+                {
+                    "target": "example.fixture#GetTree"
+                },
+                {
+                    "target": "example.fixture#PutTree"
+                }
+            ]
+        },
+        "example.fixture#GetTree": {
+            "type": "operation",
+            "input": {
+                "target": "example.fixture#TreeRequest"
+            },
+            "output": {
+                "target": "example.fixture#Node"
+            }
+        },
+        "example.fixture#PutTree": {
+            "type": "operation",
+            "input": {
+                "target": "example.fixture#Node"
+            },
+            "output": {
+                "target": "smithy.api#Unit"
+            },
+            "errors": [
+                {
+                    "target": "example.fixture#Invalid"
+                }
+            ]
+        },
+        "example.fixture#TreeRequest": {
+            "type": "structure",
+            "members": {
+                "token": {
+                    "target": "smithy.api#String",
+                    "traits": {
+                        "smithy.api#sensitive": {}
+                    }
+                }
+            }
+        },
+        "example.fixture#Named": {
+            "type": "structure",
+            "members": {
+                "name": {
+                    "target": "smithy.api#String"
+                },
+                "parent": {
+                    "target": "example.fixture#Node"
+                }
+            },
+            "traits": {
+                "smithy.api#mixin": {}
+            }
+        },
+        "example.fixture#Node": {
+            "type": "structure",
+            "mixins": [
+                {
+                    "target": "example.fixture#Named"
+                }
+            ],
+            "members": {
+                "children": {
+                    "target": "example.fixture#Nodes"
+                },
+                "color": {
+                    "target": "example.fixture#Color"
+                },
+                "rank": {
+                    "target": "example.fixture#Rank"
+                }
+            }
+        },
+        "example.fixture#Nodes": {
+            "type": "list",
+            "member": {
+                "target": "example.fixture#Node"
+            }
+        },
+        "example.fixture#Color": {
+            "type": "enum",
+            "members": {
+                "RED": {
+                    "target": "smithy.api#Unit",
+                    "traits": {
+                        "smithy.api#enumValue": "red"
+                    }
+                },
+                "GREEN": {
+                    "target": "smithy.api#Unit",
+                    "traits": {
+                        "smithy.api#enumValue": "green"
+                    }
+                }
+            }
+        },
+        "example.fixture#Rank": {
+            "type": "intEnum",
+            "members": {
+                "LOW": {
+                    "target": "smithy.api#Unit",
+                    "traits": {
+                        "smithy.api#enumValue": 1
+                    }
+                },
+                "HIGH": {
+                    "target": "smithy.api#Unit",
+                    "traits": {
+                        "smithy.api#enumValue": 2
+                    }
+                }
+            }
+        },
+        "example.fixture#Invalid": {
+            "type": "structure",
+            "members": {
+                "message": {
+                    "target": "smithy.api#String"
+                }
+            },
+            "traits": {
+                "smithy.api#error": "client"
+            }
+        },
+        "example.fixture#Node$color": {
+            "type": "apply",
+            "traits": {
+                "smithy.api#documentation": "The node color."
+            }
+        }
+    }
+}

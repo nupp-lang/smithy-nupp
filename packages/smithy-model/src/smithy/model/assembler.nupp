@@ -1,6 +1,6 @@
 --[[
-ModelAssembler, the entry point: reads declared sources once within limits,
-decodes them through serde.json, interns shapes (pass one), resolves them
+ModelAssembler, the entry point: reads each declared source once through
+AstReader, interns shapes (pass one), resolves them
 (pass two), computes the service closure, freezes one immutable Model and runs
 the registered validators.
 ]]
@@ -17,19 +17,16 @@ const {type LoadLimits} = require("smithy.model.limits")
 const {type ModelSource, type LoadOptions} = require("smithy.model.source")
 const {ModelSource} = require("smithy.model.source")
 const {type Model, type ModelProvenance, type InputDigest} = require("smithy.model.model")
-const {Model, ModelProvenance, InputDigest} = require("smithy.model.model")
+const {Model, ModelProvenance} = require("smithy.model.model")
 const prelude = require("smithy.model.prelude")
 const resolve = require("smithy.model.resolve")
 const {type TraitDraft, type MemberDraft, type ShapeDraft, type ApplyDraft, type MetadataDraft, type ShapeDraftSet} = require("smithy.model.resolve")
 const {TraitDraft, MemberDraft, ShapeDraft, ApplyDraft, MetadataDraft, ShapeDraftSet} = require("smithy.model.resolve")
 const closure = require("smithy.model.closure")
+const {type OrderNode, AstReader} = require("smithy.model.ast")
 
 const VERSION = "1.0.0"
 const FORMAT_VERSION = 1
-
--- Object nesting levels whose key order the pre-scan records: the document,
--- shapes, one shape, its members, one member, and that member's traits.
-const ORDER_DEPTH = 6
 
 const KINDS: {[string]: ShapeKind} = {
     blob = "blob", boolean = "boolean", string = "string", timestamp = "timestamp",
@@ -63,19 +60,6 @@ const PROPERTIES: {[string]: {string}} = {
 const MEMBER_PROPERTIES = {"target", "traits"}
 const DOCUMENT_PROPERTIES = {"metadata", "shapes", "smithy"}
 
--- The key order of one JSON object and of the objects it holds.
-local record OrderNode
-    keys: {string}
-    children: {[string]: OrderNode}
-end
-
-local record Frame
-    object: boolean
-    node: OrderNode?
-    expectkey: boolean
-    key: string?
-end
-
 local function fail(id: string, shape: ShapeId?, message: string, file: string, pointer: string): ValidationEvent
     return validation.failure(id, shape, message, file, pointer)
 end
@@ -102,85 +86,6 @@ local function warnextra(events: {ValidationEvent}, value: any, allowed: {string
         `Expected an object with possible properties of \`${table.concat(allowed, "`, `")}\`, but found additional properties: \`${table.concat(extra, "`, `")}\``,
         file, pointer
     )
-end
-
--- Scans the bytes once: bracket depth outside string literals, where a
--- backslash escapes the next byte, and the key order of shallow objects.
--- Returns the root order node, or the zero-based offset where maxDepth was passed.
-local function prescan(text: string, maxDepth: integer): (OrderNode, integer?)
-    const root = OrderNode(keys = {}, children = {})
-    const stack: {Frame} = {}
-    local depth = 0
-    local position = 1
-    while true do
-        const at = text:find('[%[%]{}",]', position)
-        if at == nil then
-            break
-        end
-        const byte = text:byte(at)
-        position = at + 1
-        if byte == 123 or byte == 91 then -- { [
-            depth += 1
-            if depth > maxDepth then
-                return root, at - 1
-            end
-            local node: OrderNode? = nil
-            if byte == 123 and depth <= ORDER_DEPTH then
-                const parent = stack[#stack]
-                if parent == nil then
-                    node = root
-                elseif parent.object and parent.node ~= nil and parent.key ~= nil then
-                    const made = OrderNode(keys = {}, children = {})
-                    parent.node.children[parent.key] = made
-                    node = made
-                end
-            end
-            stack[#stack + 1] = Frame(object = byte == 123, node = node, expectkey = byte == 123)
-        elseif byte == 125 or byte == 93 then -- } ]
-            if #stack > 0 then
-                stack[#stack] = nil
-                depth -= 1
-            end
-        elseif byte == 44 then -- ,
-            const top = stack[#stack]
-            if top ~= nil and top.object then
-                top.expectkey = true
-            end
-        else -- a string literal
-            local close = position
-            local escaped = false
-            while true do
-                const stop = text:find('["\\]', close)
-                if stop == nil then
-                    return root, nil
-                end
-                if text:byte(stop) == 92 then
-                    escaped = true
-                    close = stop + 2
-                else
-                    close = stop
-                    break
-                end
-            end
-            const top = stack[#stack]
-            if top ~= nil and top.object and top.expectkey then
-                local key = text:sub(position, close - 1)
-                if escaped then
-                    const decoded = serde.json.decodevalue(`"${key}"`)
-                    if type(decoded) == "string" then
-                        key = decoded as string
-                    end
-                end
-                top.expectkey = false
-                top.key = key
-                if top.node ~= nil then
-                    top.node.keys[#top.node.keys + 1] = key
-                end
-            end
-            position = close + 1
-        end
-    end
-    return root, nil
 end
 
 -- Returns an object's keys in document order, each once.
@@ -439,64 +344,6 @@ local function intern(set: ShapeDraftSet, file: string, document: any, root: Ord
     return nil
 end
 
--- Returns whether path sits under one of the declared roots, compared lexically.
--- shortcut: no symlink resolution, so a link inside a root can point outside it;
--- canonicalize both sides when sources can come from untrusted directories.
-local function declared(path: string, roots: {string}): boolean
-    for segment in (path .. "/"):gmatch("([^/]*)/") do
-        if segment == ".." then
-            return false
-        end
-    end
-    for _, root in ipairs(roots) do
-        local base = root
-        while #base > 1 and base:sub(-1) == "/" do
-            base = base:sub(1, -2)
-        end
-        if path == base or path:sub(1, #base + 1) == base .. "/" then
-            return true
-        end
-    end
-    return false
-end
-
--- Reads one source's bytes within maxFileBytes.
-local function read(source: ModelSource, options: LoadOptions): (string?, ValidationEvent?)
-    const limit = options.limits.maxFileBytes
-    const label = source.label
-    const tooLarge = `The source is larger than ${limit} bytes`
-    if (source.path == nil) == (source.text == nil) then
-        return nil, fail("Model.ReadFailed", nil, "A source needs exactly one of path and text", label, "")
-    end
-    if source.text ~= nil then
-        const text = source.text as string
-        if #text > limit then
-            return nil, fail("Model.InputTooLarge", nil, tooLarge, label, "")
-        end
-        return text, nil
-    end
-    const path = source.path as string
-    if not declared(path, options.declaredRoots) then
-        return nil, fail("Model.PathNotDeclared", nil, "The source path is outside the declared roots", label, "")
-    end
-    const file = io.open(path, "rb")
-    if file == nil then
-        return nil, fail("Model.ReadFailed", nil, "The source file cannot be opened", label, "")
-    end
-    const size = file:seek("end")
-    if size ~= nil and size > limit then
-        file:close()
-        return nil, fail("Model.InputTooLarge", nil, tooLarge, label, "")
-    end
-    file:seek("set", 0)
-    const data = file:read(limit + 1) ?? ""
-    file:close()
-    if #data > limit then
-        return nil, fail("Model.InputTooLarge", nil, tooLarge, label, "")
-    end
-    return data, nil
-end
-
 local function checklimits(limits: LoadLimits): ValidationEvent?
     for _, field in ipairs({"maxFileBytes", "maxDepth", "maxShapes"}) do
         if ((limits as any)[field] as integer) < 1 then
@@ -537,23 +384,12 @@ end
 
 -- Reads, checks and interns one source.
 local function ingest(set: ShapeDraftSet, source: ModelSource, options: LoadOptions, inputs: {InputDigest}, count: {integer}, events: {ValidationEvent}): ValidationEvent?
-    const limits = options.limits
-    const data, readProblem = read(source, options)
-    if data == nil then
-        return readProblem
+    const ast, problem = AstReader.read(source, options)
+    if ast == nil then
+        return problem
     end
-    inputs[#inputs + 1] = InputDigest(label = source.label, sha256 = bytes.digest("sha256"):computehex(data), bytes = #data)
-    const root, deep = prescan(data, limits.maxDepth)
-    if deep ~= nil then
-        return fail("Model.NestingTooDeep", nil, `Nesting is deeper than ${limits.maxDepth} at byte ${deep}`, source.label, "")
-    end
-    const document, reason = serde.json.decodevalue(data, serde.json.NULL)
-    if reason ~= nil then
-        -- Only the byte offset is kept: the decoder's reason can quote input bytes.
-        const offset = reason:match("at byte (%d+)")
-        return fail("Model.MalformedJson", nil, offset ~= nil ? `Invalid JSON at byte ${offset}` : "Invalid JSON", source.label, "")
-    end
-    return intern(set, source.label, document, root, limits, count, events)
+    inputs[#inputs + 1] = ast.digest
+    return intern(set, source.label, ast.document, ast.order, options.limits, count, events)
 end
 
 -- Loads every source into a Model, appending WARNING events as it goes.
