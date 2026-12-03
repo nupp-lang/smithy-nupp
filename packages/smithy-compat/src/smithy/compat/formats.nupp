@@ -1,0 +1,34 @@
+--[[
+Versioned-format check: every document the SDK writes carries an integer
+formatVersion, and every reader verifies it through verify.
+]]
+module smithy.compat.formats
+
+--- The format, the version found (nil when absent or not a whole number), and
+--- the versions the reader supports.
+export record FormatVersionError
+    @readonly format: string
+    @readonly found: integer?
+    @readonly supported: {integer}
+end
+
+--- Returns nil when document.formatVersion is one of the supported versions,
+--- and a FormatVersionError otherwise. Never raises.
+export function verify(format: string, document: any, supported: {integer}): FormatVersionError?
+    local value: any = nil
+    if type(document) == "table" then
+        value = (document as {[string]: any}).formatVersion
+    end
+    local found: integer? = nil
+    if type(value) == "number" and value >= 0 and value == math.floor(value) then
+        found = value as integer
+    end
+    if found ~= nil then
+        for _, version in ipairs(supported) do
+            if version == found then
+                return nil
+            end
+        end
+    end
+    return FormatVersionError(format = format, found = found, supported = supported)
+end

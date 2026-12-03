@@ -1,0 +1,28 @@
+local test = require("assert")
+const compat = require("smithy.compat")
+local suite = {}
+
+function suite.acceptsSupportedVersion(): nil
+    test.eq(compat.FormatVersionCheck.verify("doc", {formatVersion = 1}, {1}), nil)
+    test.eq(compat.FormatVersionCheck.verify("doc", {formatVersion = 3}, {1, 2, 3}), nil)
+end
+
+function suite.refusesUnknownAbsentAndMalformedVersions(): nil
+    const cases: {{document: any, found: integer?}} = {
+        {document = {formatVersion = 2}, found = 2},
+        {document = {}, found = nil},
+        {document = {formatVersion = "1"}, found = nil},
+        {document = {formatVersion = -1}, found = nil},
+        {document = {formatVersion = 1.5}, found = nil},
+    }
+    for _, case in ipairs(cases) do
+        const problem = compat.FormatVersionCheck.verify("doc", case.document, {1})
+        test.notnil(problem)
+        test.eq(problem?.format, "doc")
+        test.eq(problem?.found, case.found)
+        test.deepeq(problem?.supported, {1})
+    end
+    test.notnil(compat.FormatVersionCheck.verify("doc", "not a table", {1}))
+end
+
+return suite

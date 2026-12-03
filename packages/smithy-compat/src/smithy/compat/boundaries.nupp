@@ -1,0 +1,190 @@
+--[[
+Import-boundary check. All packages share the smithy module root, so the
+language's internal boundary cannot separate them: this scan of each package's
+require calls is the only enforcement of dependency direction.
+]]
+module smithy.compat.boundaries
+
+const syntax = require("smithy.compat.syntax")
+const {type Node} = require("smithy.compat.syntax")
+
+--- A package and the module prefixes it must not import, with the reason.
+export record BoundaryRule
+    @readonly package: string
+    @readonly forbidden: {string}
+    @readonly reason: string
+end
+
+--- One forbidden import: the importing package and file (relative to the
+--- repository root), the imported module or computed argument, and the reason.
+export record BoundaryViolation
+    @readonly package: string
+    @readonly file: string
+    @readonly imported: string
+    @readonly reason: string
+end
+
+const GENERIC = {
+    "smithy.schema", "smithy.http", "smithy.codec", "smithy.binding", "smithy.endpoints",
+    "smithy.client", "smithy.dynamic", "smithy.endpointcompiler",
+}
+const ALL = {
+    "smithy.model", "smithy.compat", "smithy.schema", "smithy.http", "smithy.codec", "smithy.binding",
+    "smithy.endpoints", "smithy.client", "smithy.dynamic", "smithy.transport", "smithy.aws",
+    "smithy.endpointcompiler", "smithy.codegen", "smithy.conformance",
+}
+
+--- The architecture's forbidden edges.
+export function defaults(): {BoundaryRule}
+    const rules: {BoundaryRule} = {
+        BoundaryRule(package = "smithy.model", forbidden = {"smithy"}, reason = "smithy.model imports no other smithy package"),
+        BoundaryRule(package = "smithy.compat", forbidden = {"smithy"}, reason = "smithy.compat runs in build tooling and imports no runtime package"),
+    }
+    for _, name in ipairs(GENERIC) do
+        rules[#rules + 1] = BoundaryRule(
+            package = name, forbidden = {"smithy.aws", "smithy.transport", "smithy.codegen", "example"},
+            reason = "generic packages never import the AWS provider, the transport adapter, the generator, or generated services"
+        )
+    end
+    for _, name in ipairs(ALL) do
+        rules[#rules + 1] = BoundaryRule(package = name, forbidden = {"smithy.conformance"}, reason = "no package imports the conformance harness")
+    end
+    return rules
+end
+
+local function within(name: string, prefix: string): boolean
+    return name == prefix or name:sub(1, #prefix + 1) == prefix .. "."
+end
+
+local function owner(name: string, packages: {string}): string?
+    local best: string? = nil
+    for _, candidate in ipairs(packages) do
+        if within(name, candidate) and (best == nil or #candidate > #(best as string)) then
+            best = candidate
+        end
+    end
+    return best
+end
+
+local type Import = {imported: string, computed: boolean}
+
+local function imports(node: Node, out: {Import}): nil
+    if node.kind == "call" then
+        const parts = syntax.children(node)
+        if #parts == 2 and parts[1].kind == "name" and syntax.text(parts[1]) == "require" then
+            const args = syntax.children(parts[2])
+            if #args == 3 and args[2].kind == "string" then
+                out[#out + 1] = {imported = syntax.text(args[2]):sub(2, -2), computed = false}
+            elseif #args == 1 and args[1].kind == "string" then
+                out[#out + 1] = {imported = syntax.text(args[1]):sub(2, -2), computed = false}
+            else
+                const inner: {Node} = {}
+                for index = 2, #args - 1 do
+                    inner[#inner + 1] = args[index]
+                end
+                out[#out + 1] = {imported = syntax.span(inner), computed = true}
+            end
+        end
+    end
+    for _, child in ipairs(syntax.children(node)) do
+        imports(child, out)
+    end
+    return nil
+end
+
+local function sorted(items: {string}): {string}
+    table.sort(items)
+    return items
+end
+
+local function order(a: BoundaryViolation, b: BoundaryViolation): boolean
+    if a.package ~= b.package then
+        return a.package < b.package
+    end
+    if a.file ~= b.file then
+        return a.file < b.file
+    end
+    if a.imported ~= b.imported then
+        return a.imported < b.imported
+    end
+    return a.reason < b.reason
+end
+
+-- The reason a constant import breaks a rule or another package's internals, or nil.
+local function judge(package: string, imported: string, packages: {string}, rules: {BoundaryRule}): string?
+    const target = owner(imported, packages)
+    if target == package then
+        return nil
+    end
+    for _, rule in ipairs(rules) do
+        if rule.package == package then
+            for _, prefix in ipairs(rule.forbidden) do
+                if within(imported, prefix) then
+                    return rule.reason
+                end
+            end
+        end
+    end
+    if target ~= nil and (`.${imported}.`):find(".internal.", 1, true) ~= nil then
+        return "internal-import"
+    end
+    return nil
+end
+
+--- Scans every .nupp file under packages/*/src below root and returns each
+--- forbidden, internal or computed import once, sorted by package, file and import.
+export function check(root: string, rules: {BoundaryRule}): {BoundaryViolation}
+    const directories: {string} = {}
+    const packages: {string} = {}
+    for name in os.list(root .. "/packages") do
+        const module = syntax.modulename(name)
+        if module ~= nil then
+            directories[#directories + 1] = name
+            packages[#packages + 1] = module as string
+        end
+    end
+    const violations: {BoundaryViolation} = {}
+    const seen: {[string]: boolean} = {}
+    local function report(violation: BoundaryViolation): nil
+        const key = `${violation.package}\0${violation.file}\0${violation.imported}\0${violation.reason}`
+        if not seen[key] then
+            seen[key] = true
+            violations[#violations + 1] = violation
+        end
+        return nil
+    end
+    for _, directory in ipairs(sorted(directories)) do
+        const package = syntax.modulename(directory) as string
+        const prefix = root .. "/"
+        const files = os.glob(`${root}/packages/${directory}/src/**/*.nupp`) ?? {}
+        const paths: {string} = {}
+        for _, path in ipairs(files) do
+            paths[#paths + 1] = tostring(path)
+        end
+        for _, path in ipairs(sorted(paths)) do
+            local file = path
+            if path:sub(1, #prefix) == prefix then
+                file = path:sub(#prefix + 1)
+            end
+            const tree, problem = syntax.parse(path)
+            if tree == nil then
+                report(BoundaryViolation(package = package, file = file, imported = "", reason = `unreadable: ${problem ?? "unknown"}`))
+            else
+                const found: {Import} = {}
+                imports(tree as Node, found)
+                for _, item in ipairs(found) do
+                    if item.computed then
+                        report(BoundaryViolation(package = package, file = file, imported = item.imported, reason = "computed-require"))
+                    else
+                        const reason = judge(package, item.imported, packages, rules)
+                        if reason ~= nil then
+                            report(BoundaryViolation(package = package, file = file, imported = item.imported, reason = reason as string))
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(violations, order)
+    return violations
+end

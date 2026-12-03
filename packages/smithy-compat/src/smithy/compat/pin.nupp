@@ -1,0 +1,100 @@
+--[[
+Compiler pin check: loads the pin record and compares the active compiler
+identity with it.
+]]
+module smithy.compat.pin
+
+const formats = require("smithy.compat.formats")
+
+const ENVIRONMENT = "NUPP_COMPILER_COMMIT"
+const HOST = "macos-arm64"
+const MAX_PIN_BYTES = 4096
+
+--- A pin file or environment that cannot be used. reason is one of missing,
+--- malformed, bad-commit or bad-version; the file's contents are never included.
+export record PinFileError
+    @readonly path: string
+    @readonly reason: string
+end
+
+local function iscommit(value: any): boolean
+    return type(value) == "string" and #(value as string) == 40 and (value as string):find("^[0-9a-f]+$") ~= nil
+end
+
+--- The commit of the active compiler.
+export record CompilerIdentity
+    @readonly commit: string
+
+    --- Builds the identity from a commit value; nil or a value that is not 40
+    --- lowercase hexadecimal characters is refused.
+    function fromValue(value: string?): (CompilerIdentity?, PinFileError?)
+        if value == nil or value == "" then
+            return nil, PinFileError(path = ENVIRONMENT, reason = "missing")
+        end
+        if not iscommit(value) then
+            return nil, PinFileError(path = ENVIRONMENT, reason = "bad-commit")
+        end
+        return CompilerIdentity(commit = value as string), nil
+    end
+
+    --- Builds the identity from NUPP_COMPILER_COMMIT, which bin/nupp sets.
+    function fromEnvironment(): (CompilerIdentity?, PinFileError?)
+        return CompilerIdentity.fromValue(os.getenv(ENVIRONMENT))
+    end
+end
+
+--- The pinned and the active commit when they differ.
+export record PinMismatch
+    @readonly expected: string
+    @readonly actual: string
+
+    function line(self): string
+        return `pinned compiler ${self.expected} but found ${self.actual}`
+    end
+end
+
+--- Compares the expected commit with the identity (the environment's when nil)
+--- and returns nil and nil only when all 40 characters are equal.
+export function check(expected: string, identity: CompilerIdentity?): (PinMismatch?, PinFileError?)
+    local active = identity
+    if active == nil then
+        const found, problem = CompilerIdentity.fromEnvironment()
+        if found == nil then
+            return nil, problem
+        end
+        active = found
+    end
+    const actual = (active as CompilerIdentity).commit
+    if actual ~= expected then
+        return PinMismatch(expected = expected, actual = actual), nil
+    end
+    return nil, nil
+end
+
+--- Reads the pin file once and returns its compilerCommit.
+export function load(path: string): (string?, PinFileError?)
+    const file = io.open(path, "rb")
+    if file == nil then
+        return nil, PinFileError(path = path, reason = "missing")
+    end
+    const data = file:read(MAX_PIN_BYTES + 1) ?? ""
+    file:close()
+    if #data > MAX_PIN_BYTES then
+        return nil, PinFileError(path = path, reason = "malformed")
+    end
+    const document, reason = serde.json.decodevalue(data, serde.json.NULL)
+    if reason ~= nil or type(document) ~= "table" or serde.json.isarray(document) then
+        return nil, PinFileError(path = path, reason = "malformed")
+    end
+    if formats.verify("nupp.pin.json", document, {1}) ~= nil then
+        return nil, PinFileError(path = path, reason = "bad-version")
+    end
+    const fields = document as {[string]: any}
+    if fields.host ~= HOST then
+        return nil, PinFileError(path = path, reason = "malformed")
+    end
+    if not iscommit(fields.compilerCommit) then
+        return nil, PinFileError(path = path, reason = "bad-commit")
+    end
+    return fields.compilerCommit as string, nil
+end

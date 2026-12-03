@@ -1,0 +1,4 @@
+module smithy.client.cache
+
+local model = require("smithy.model")
+local cache = require("smithy.model.internal.cache")
