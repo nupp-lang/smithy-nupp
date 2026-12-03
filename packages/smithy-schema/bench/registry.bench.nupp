@@ -1,0 +1,75 @@
+-- Registry build from the slice model, member lookup by index and by name,
+-- and a first extension computation, each per schema.
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+local bench = debug.bench
+local type Invocation = debug.bench.Invocation
+
+const SLICE = "../../services/slice/model/slice.json"
+
+local record Names is schema.SchemaExtensionProvider<{string}>
+    function provide(self, target: any): ({string}?, string?)
+        const out: {string} = {}
+        for index, member in ipairs((target as schema.Schema).members) do
+            out[index] = member.name
+        end
+        return out, nil
+    end
+end
+
+local function loaded(_: Invocation): any
+    const file = io.open(SLICE, "rb")
+    if file == nil then
+        error(`cannot read ${SLICE}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return model.ModelAssembler.create(model.LoadOptions(declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("slice.json", text):assemble():unwrap()
+end
+
+local function registryBuild(state: any, _: Invocation): any
+    return (schema.SchemaRegistry.fromModel(state as model.Model))
+end
+
+local function memberLookup(state: any, _: Invocation): any
+    const registry = schema.SchemaRegistry.fromModel(state as model.Model) as schema.SchemaRegistry
+    local found: integer = 0
+    for _, id in ipairs(registry.order) do
+        const s = registry:get(id) as schema.Schema
+        for _, member in ipairs(s.members) do
+            if s:memberAt(member.index) ~= nil and s:member(member.name) ~= nil then
+                found += 1
+            end
+        end
+    end
+    return found
+end
+
+-- One key for every run, as a package creates each key once at load.
+const NAMES = schema.newExtensionKey("bench.names", Names())
+
+local function firstExtension(state: any, _: Invocation): any
+    const registry = schema.SchemaRegistry.fromModel(state as model.Model) as schema.SchemaRegistry
+    const key = NAMES
+    for _, id in ipairs(registry.order) do
+        (registry:get(id) as schema.Schema):extension(key)
+    end
+    return registry
+end
+
+bench.suite(
+    {
+        name = "registry",
+        baseline = "registryBuild",
+        variants = {
+            {name = "registryBuild", setup = loaded, run = registryBuild},
+            {name = "memberLookup", setup = loaded, run = memberLookup},
+            {name = "firstExtension", setup = loaded, run = firstExtension},
+        },
+        cases = {{name = "slice"}},
+        operations = 27,
+        batch = 8,
+    } as bench.SuiteOptions
+)
+bench.report()

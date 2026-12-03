@@ -1,0 +1,60 @@
+--[[
+The Schema interface every loaded and generated schema satisfies, and
+MemberSchema. Codecs and bindings read schemas only through these.
+]]
+module smithy.schema.schema
+
+const model = require("smithy.model")
+const extensions = require("smithy.schema.extension")
+
+--- One interned shape schema. Within a registry, one ShapeId has one Schema,
+--- so schema identity is reference equality.
+export interface Schema is extensions.Slotted
+    @readonly id: model.ShapeId
+    @readonly kind: model.ShapeKind
+    traits: model.TraitMap
+    members: {MemberSchema}
+    nameIndex: {[string]: integer}
+    slots: {[integer]: extensions.ExtensionSlot}
+
+    --- Returns the member with this name, or nil.
+    function member(self, name: string): MemberSchema?
+        const index = self.nameIndex[name]
+        if index == nil then
+            return nil
+        end
+        return self.members[index + 1]
+    end
+
+    --- Returns the member at this zero-based declaration index, or nil.
+    function memberAt(self, index: integer): MemberSchema?
+        return self.members[index + 1]
+    end
+
+    --- Returns this schema's value for an extension, computed on first use.
+    function extension<T>(self, key: extensions.SchemaExtensionKey<T>): (T?, string?)
+        return extensions.lookup(self, key)
+    end
+end
+
+--- One member: its stable zero-based index, its container and resolved target
+--- schemas, its own traits, and whether it is required or in a sparse collection.
+export record MemberSchema is serde.Member
+    @readonly name: string
+    @readonly index: integer
+    container: Schema
+    target: Schema
+    @readonly traits: model.TraitMap
+    @readonly required: boolean
+    @readonly sparse: boolean
+
+    --- Returns the member's trait, falling back to the target shape's, so the
+    --- member's own trait wins.
+    function trait(self, id: string): any?
+        const own = self.traits:get(id)
+        if own ~= nil then
+            return own
+        end
+        return self.target.traits:get(id)
+    end
+end

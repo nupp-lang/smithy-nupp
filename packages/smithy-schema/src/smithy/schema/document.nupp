@@ -1,0 +1,30 @@
+--[[
+SchemaDocument: carries a Schema with a document value, so dynamic values keep
+their schema without a parallel value model.
+]]
+module smithy.schema.document
+
+const {type Schema} = require("smithy.schema.schema")
+
+-- Weak keys, so a document's schema goes when the document does.
+const schemas: {[any]: Schema} = setmetatable({}, {__mode = "k"})
+
+--- Attaches and reads a document's schema.
+export record SchemaDocument
+    --- Returns document with schema attached. Only a table carries a schema;
+    --- a scalar is returned unchanged and schemaOf answers nil for it.
+    function of(schema: Schema, document: any): any
+        if type(document) == "table" and document ~= serde.json.NULL then
+            schemas[document] = schema
+        end
+        return document
+    end
+
+    --- Returns the schema attached to document, or nil.
+    function schemaOf(document: any): Schema?
+        if type(document) ~= "table" then
+            return nil
+        end
+        return schemas[document]
+    end
+end
