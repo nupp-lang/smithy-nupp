@@ -1,0 +1,136 @@
+{
+  "exporter_version": 9,
+  "source_id": "smithy-nupp",
+  "run_id": "rewrite-smithy-nupp-2026-11-29",
+  "plan_id": "implementation-plan",
+  "plan_path": "planning/implementation-plan/implementation-plan.json",
+  "plan_sha256": "e90d121f1037885733215e5c297c1a62edb2be26e3634f6c7d7c8dc0a06032b4",
+  "repository_id": "smithy-nupp",
+  "execution_review": "spec",
+  "task_id_map": {
+    "t04-model-ast-and-slice": "rw-11a1b213-t04-model-ast-and-slice"
+  },
+  "repository_checks": {
+    "plan-sh-441e2a01c8": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-model",
+        "test"
+      ],
+      "paths": [
+        "packages/smithy-model/bench/baseline.json",
+        "packages/smithy-model/bench/load.bench.nupp",
+        "packages/smithy-model/src/smithy/model/ast.nupp",
+        "packages/smithy-model/src/smithy/model/closure.nupp",
+        "packages/smithy-model/src/smithy/model/errors.nupp",
+        "packages/smithy-model/src/smithy/model/init.nupp",
+        "packages/smithy-model/src/smithy/model/limits.nupp",
+        "packages/smithy-model/src/smithy/model/loader.nupp",
+        "packages/smithy-model/src/smithy/model/model.nupp",
+        "packages/smithy-model/src/smithy/model/prelude.nupp",
+        "packages/smithy-model/src/smithy/model/resolve.nupp",
+        "packages/smithy-model/src/smithy/model/shape.nupp",
+        "packages/smithy-model/src/smithy/model/shapeid.nupp",
+        "packages/smithy-model/src/smithy/model/source.nupp",
+        "packages/smithy-model/tests/closuretest.nupp",
+        "packages/smithy-model/tests/determinismtest.nupp",
+        "packages/smithy-model/tests/fixtures/malformed/cases.json",
+        "packages/smithy-model/tests/fixtures/malformed/sensitive.json",
+        "packages/smithy-model/tests/fixtures/recursive-mixin.json",
+        "packages/smithy-model/tests/fixtures/valid/features.json",
+        "packages/smithy-model/tests/fixtures/valid/slice.json",
+        "packages/smithy-model/tests/golden/features.shapes.txt",
+        "packages/smithy-model/tests/golden/slice.shapes.txt",
+        "packages/smithy-model/tests/helpers/golden.nupp",
+        "packages/smithy-model/tests/loadertest.nupp",
+        "packages/smithy-model/tests/malformedtest.nupp",
+        "packages/smithy-model/tests/shapeidtest.nupp",
+        "services/slice/model/slice.json"
+      ]
+    },
+    "plan-sh-ee722478fa": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-model",
+        "check"
+      ],
+      "paths": [
+        "packages/smithy-model/bench/baseline.json",
+        "packages/smithy-model/bench/load.bench.nupp",
+        "packages/smithy-model/src/smithy/model/ast.nupp",
+        "packages/smithy-model/src/smithy/model/closure.nupp",
+        "packages/smithy-model/src/smithy/model/errors.nupp",
+        "packages/smithy-model/src/smithy/model/init.nupp",
+        "packages/smithy-model/src/smithy/model/limits.nupp",
+        "packages/smithy-model/src/smithy/model/loader.nupp",
+        "packages/smithy-model/src/smithy/model/model.nupp",
+        "packages/smithy-model/src/smithy/model/prelude.nupp",
+        "packages/smithy-model/src/smithy/model/resolve.nupp",
+        "packages/smithy-model/src/smithy/model/shape.nupp",
+        "packages/smithy-model/src/smithy/model/shapeid.nupp",
+        "packages/smithy-model/src/smithy/model/source.nupp",
+        "packages/smithy-model/tests/closuretest.nupp",
+        "packages/smithy-model/tests/determinismtest.nupp",
+        "packages/smithy-model/tests/fixtures/malformed/cases.json",
+        "packages/smithy-model/tests/fixtures/malformed/sensitive.json",
+        "packages/smithy-model/tests/fixtures/recursive-mixin.json",
+        "packages/smithy-model/tests/fixtures/valid/features.json",
+        "packages/smithy-model/tests/fixtures/valid/slice.json",
+        "packages/smithy-model/tests/golden/features.shapes.txt",
+        "packages/smithy-model/tests/golden/slice.shapes.txt",
+        "packages/smithy-model/tests/helpers/golden.nupp",
+        "packages/smithy-model/tests/loadertest.nupp",
+        "packages/smithy-model/tests/malformedtest.nupp",
+        "packages/smithy-model/tests/shapeidtest.nupp",
+        "services/slice/model/slice.json"
+      ]
+    }
+  },
+  "repository_check_tasks": {
+    "plan-sh-441e2a01c8": [
+      "t02-model-loader-core",
+      "t04-model-ast-and-slice"
+    ],
+    "plan-sh-ee722478fa": [
+      "t02-model-loader-core",
+      "t04-model-ast-and-slice"
+    ]
+  },
+  "review_task_id_map": {},
+  "parent_spec": "smithy-nupp-rewrite-continuation-implementation",
+  "plan_task_id": "t04-model-ast-and-slice",
+  "generation": "just-in-time",
+  "generated_by_task_id": "rw-11a1b213-prepare-4",
+  "depends_on_plan_tasks": [
+    "t03-compatibility-guard"
+  ],
+  "governing_inputs": [
+    {
+      "kind": "Target architecture",
+      "path": "architecture/target-architecture/architecture.json",
+      "sha256": "037ea923c88880dab99480abe45e6864677cbc5909f625326e5e0aa8deaad57f"
+    },
+    {
+      "kind": "Component design",
+      "path": "design/design-models/design.json",
+      "sha256": "826695f925f257864adcf0c42726afa6f2f2f607d1f0ab119afa0b9887714ab6"
+    },
+    {
+      "kind": "Component design",
+      "path": "design/design-compatibility/design.json",
+      "sha256": "f99ec948f7a8e82f433a32b8e73751000f4c2ce67977901eaa7cd2ca0a42f020"
+    },
+    {
+      "kind": "Compatibility evidence",
+      "path": "diagnosis/diagnose-compatibility/result.json",
+      "sha256": "0064882555ffca2990004994b3bf00fc3f3cfeaf22fde91e04b0e28e3e835346"
+    },
+    {
+      "kind": "Compatibility evidence",
+      "path": "diagnosis/diagnose-behavior/result.json",
+      "sha256": "c4ba57e1da23eaf0d6713296bd6c973f08960c59f28416934a78039d3c84db14"
+    }
+  ]
+}

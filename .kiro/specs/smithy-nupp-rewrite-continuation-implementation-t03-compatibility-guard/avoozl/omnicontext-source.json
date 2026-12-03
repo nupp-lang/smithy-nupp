@@ -1,0 +1,224 @@
+{
+  "exporter_version": 9,
+  "source_id": "smithy-nupp",
+  "run_id": "rewrite-smithy-nupp-2026-11-29",
+  "plan_id": "implementation-plan",
+  "plan_path": "planning/implementation-plan/implementation-plan.json",
+  "plan_sha256": "e90d121f1037885733215e5c297c1a62edb2be26e3634f6c7d7c8dc0a06032b4",
+  "repository_id": "smithy-nupp",
+  "execution_review": "spec",
+  "task_id_map": {
+    "t03-compatibility-guard": "rw-11a1b213-t03-compatibility-guard"
+  },
+  "repository_checks": {
+    "plan-sh-2cad35a772": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-compat",
+        "run",
+        "src/smithy/compat/main.nupp",
+        "surface",
+        "--root",
+        "../.."
+      ],
+      "paths": [
+        "docs/compatibility.md",
+        "packages/smithy-client/surface.json",
+        "packages/smithy-compat/src/smithy/compat/benchgate.nupp",
+        "packages/smithy-compat/src/smithy/compat/boundaries.nupp",
+        "packages/smithy-compat/src/smithy/compat/evolution.nupp",
+        "packages/smithy-compat/src/smithy/compat/formats.nupp",
+        "packages/smithy-compat/src/smithy/compat/init.nupp",
+        "packages/smithy-compat/src/smithy/compat/main.nupp",
+        "packages/smithy-compat/src/smithy/compat/pin.nupp",
+        "packages/smithy-compat/src/smithy/compat/pinchange.nupp",
+        "packages/smithy-compat/src/smithy/compat/surface.nupp",
+        "packages/smithy-compat/src/smithy/compat/versioning.nupp",
+        "packages/smithy-compat/surface.json",
+        "packages/smithy-compat/tests/benchgatetest.nupp",
+        "packages/smithy-compat/tests/boundarytest.nupp",
+        "packages/smithy-compat/tests/evolutiontest.nupp",
+        "packages/smithy-compat/tests/fixtures/pin/valid.json",
+        "packages/smithy-compat/tests/formattest.nupp",
+        "packages/smithy-compat/tests/pinchangetest.nupp",
+        "packages/smithy-compat/tests/pintest.nupp",
+        "packages/smithy-compat/tests/surfacetest.nupp",
+        "packages/smithy-compat/tests/versioningtest.nupp",
+        "packages/smithy-dynamic/surface.json",
+        "packages/smithy-model/surface.json",
+        "services/slice/surface.json"
+      ]
+    },
+    "plan-sh-6a2ebba827": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-compat",
+        "check"
+      ],
+      "paths": [
+        "packages/smithy-compat/src/smithy/compat/boundaries.nupp",
+        "packages/smithy-compat/src/smithy/compat/formats.nupp",
+        "packages/smithy-compat/src/smithy/compat/init.nupp",
+        "packages/smithy-compat/src/smithy/compat/main.nupp",
+        "packages/smithy-compat/src/smithy/compat/pin.nupp",
+        "packages/smithy-compat/src/smithy/compat/surface.nupp",
+        "packages/smithy-compat/surface.json",
+        "packages/smithy-compat/tests/boundarytest.nupp",
+        "packages/smithy-compat/tests/fixtures/pin/valid.json",
+        "packages/smithy-compat/tests/formattest.nupp",
+        "packages/smithy-compat/tests/pintest.nupp",
+        "packages/smithy-compat/tests/surfacetest.nupp",
+        "packages/smithy-model/surface.json"
+      ]
+    },
+    "plan-sh-70ecc07ae6": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-compat",
+        "run",
+        "src/smithy/compat/main.nupp",
+        "boundaries",
+        "--root",
+        "../.."
+      ],
+      "paths": [
+        "docs/compatibility.md",
+        "packages/smithy-client/surface.json",
+        "packages/smithy-codegen/src/smithy/codegen/client.nupp",
+        "packages/smithy-codegen/tests/clientgentest.nupp",
+        "packages/smithy-codegen/tests/fixtures/golden/slice/client.nupp.golden",
+        "packages/smithy-compat/src/smithy/compat/benchgate.nupp",
+        "packages/smithy-compat/src/smithy/compat/boundaries.nupp",
+        "packages/smithy-compat/src/smithy/compat/evolution.nupp",
+        "packages/smithy-compat/src/smithy/compat/formats.nupp",
+        "packages/smithy-compat/src/smithy/compat/init.nupp",
+        "packages/smithy-compat/src/smithy/compat/main.nupp",
+        "packages/smithy-compat/src/smithy/compat/pin.nupp",
+        "packages/smithy-compat/src/smithy/compat/pinchange.nupp",
+        "packages/smithy-compat/src/smithy/compat/surface.nupp",
+        "packages/smithy-compat/src/smithy/compat/versioning.nupp",
+        "packages/smithy-compat/surface.json",
+        "packages/smithy-compat/tests/benchgatetest.nupp",
+        "packages/smithy-compat/tests/boundarytest.nupp",
+        "packages/smithy-compat/tests/evolutiontest.nupp",
+        "packages/smithy-compat/tests/fixtures/pin/valid.json",
+        "packages/smithy-compat/tests/formattest.nupp",
+        "packages/smithy-compat/tests/pinchangetest.nupp",
+        "packages/smithy-compat/tests/pintest.nupp",
+        "packages/smithy-compat/tests/surfacetest.nupp",
+        "packages/smithy-compat/tests/versioningtest.nupp",
+        "packages/smithy-dynamic/surface.json",
+        "packages/smithy-endpoint-compiler/bench/compile.bench.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/bdd.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/cfg.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/compiler.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/emit.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/init.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/reversal.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/sifting.nupp",
+        "packages/smithy-endpoint-compiler/tests/compiletest.nupp",
+        "packages/smithy-endpoint-compiler/tests/determinismtest.nupp",
+        "packages/smithy-endpoints/bench/resolve.bench.nupp",
+        "packages/smithy-endpoints/tests/differentialtest.nupp",
+        "packages/smithy-endpoints/tests/fuzztest.nupp",
+        "packages/smithy-endpoints/tests/vectorstest.nupp",
+        "packages/smithy-model/surface.json",
+        "packages/smithy-schema/tests/paritytest.nupp",
+        "services/slice/build/generated/slice/client.nupp",
+        "services/slice/build/generated/slice/config.nupp",
+        "services/slice/build/generated/slice/errors.nupp",
+        "services/slice/build/generated/slice/init.nupp",
+        "services/slice/codegen.json",
+        "services/slice/surface.json",
+        "services/slice/tests/sliceclienttest.nupp"
+      ]
+    },
+    "plan-sh-cb7dd3614f": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-compat",
+        "test"
+      ],
+      "paths": [
+        "docs/compatibility.md",
+        "packages/smithy-client/surface.json",
+        "packages/smithy-compat/src/smithy/compat/benchgate.nupp",
+        "packages/smithy-compat/src/smithy/compat/boundaries.nupp",
+        "packages/smithy-compat/src/smithy/compat/evolution.nupp",
+        "packages/smithy-compat/src/smithy/compat/formats.nupp",
+        "packages/smithy-compat/src/smithy/compat/init.nupp",
+        "packages/smithy-compat/src/smithy/compat/main.nupp",
+        "packages/smithy-compat/src/smithy/compat/pin.nupp",
+        "packages/smithy-compat/src/smithy/compat/pinchange.nupp",
+        "packages/smithy-compat/src/smithy/compat/surface.nupp",
+        "packages/smithy-compat/src/smithy/compat/versioning.nupp",
+        "packages/smithy-compat/surface.json",
+        "packages/smithy-compat/tests/benchgatetest.nupp",
+        "packages/smithy-compat/tests/boundarytest.nupp",
+        "packages/smithy-compat/tests/evolutiontest.nupp",
+        "packages/smithy-compat/tests/fixtures/pin/valid.json",
+        "packages/smithy-compat/tests/formattest.nupp",
+        "packages/smithy-compat/tests/pinchangetest.nupp",
+        "packages/smithy-compat/tests/pintest.nupp",
+        "packages/smithy-compat/tests/surfacetest.nupp",
+        "packages/smithy-compat/tests/versioningtest.nupp",
+        "packages/smithy-dynamic/surface.json",
+        "packages/smithy-model/surface.json",
+        "services/slice/surface.json"
+      ]
+    }
+  },
+  "repository_check_tasks": {
+    "plan-sh-2cad35a772": [
+      "t03-compatibility-guard",
+      "t18-compatibility-evolution"
+    ],
+    "plan-sh-6a2ebba827": [
+      "t03-compatibility-guard"
+    ],
+    "plan-sh-70ecc07ae6": [
+      "t03-compatibility-guard",
+      "t14-endpoint-compiler",
+      "t17-generated-slice-client",
+      "t18-compatibility-evolution"
+    ],
+    "plan-sh-cb7dd3614f": [
+      "t03-compatibility-guard",
+      "t18-compatibility-evolution"
+    ]
+  },
+  "review_task_id_map": {},
+  "parent_spec": "smithy-nupp-rewrite-continuation-implementation",
+  "plan_task_id": "t03-compatibility-guard",
+  "generation": "just-in-time",
+  "generated_by_task_id": "rw-11a1b213-prepare-3",
+  "depends_on_plan_tasks": [
+    "t02-model-loader-core"
+  ],
+  "governing_inputs": [
+    {
+      "kind": "Target architecture",
+      "path": "architecture/target-architecture/architecture.json",
+      "sha256": "037ea923c88880dab99480abe45e6864677cbc5909f625326e5e0aa8deaad57f"
+    },
+    {
+      "kind": "Component design",
+      "path": "design/design-foundation/design.json",
+      "sha256": "7627e48b15e801ce541e2cfad93b5f574a192494edc8ec553931f5fe0cda13cf"
+    },
+    {
+      "kind": "Compatibility evidence",
+      "path": "diagnosis/diagnose-compatibility/result.json",
+      "sha256": "0064882555ffca2990004994b3bf00fc3f3cfeaf22fde91e04b0e28e3e835346"
+    },
+    {
+      "kind": "Compatibility evidence",
+      "path": "diagnosis/diagnose-behavior/result.json",
+      "sha256": "c4ba57e1da23eaf0d6713296bd6c973f08960c59f28416934a78039d3c84db14"
+    }
+  ]
+}
