@@ -1,5 +1,5 @@
 {
-  "specsPath": "specs",
+  "specsPath": ".kiro/specs",
   "specsBranch": "main",
   "approvers": [
     "stobrien89"
