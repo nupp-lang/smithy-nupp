@@ -1,0 +1,73 @@
+--[[
+Typed schema extensions: derived data stored on a schema in write-once slots,
+computed by a provider on first use and published once.
+]]
+module smithy.schema.extension
+
+--- Derives one extension value from a schema, or returns an error string.
+--- It never stores the value itself.
+export interface SchemaExtensionProvider<T>
+    provide: function(self, schema: any): (T?, string?)
+end
+
+--- One extension family: its ID, its slot number, and its provider. Create
+--- each key once, at package load, with newkey.
+export record SchemaExtensionKey<T>
+    @readonly id: string
+    @readonly number: integer
+    @readonly provider: SchemaExtensionProvider<T>
+end
+
+local nextNumber: integer = 0
+
+--- Returns a key for one extension family with the next free slot number.
+export function newkey<T>(id: string, provider: SchemaExtensionProvider<T>): SchemaExtensionKey<T>
+    nextNumber += 1
+    return SchemaExtensionKey<T>(id = id, number = nextNumber, provider = provider)
+end
+
+--- A write-once value holder.
+export record ExtensionSlot
+    value: any?
+
+    --- Stores candidate when the slot is empty and returns the stored value.
+    --- Guest coroutines share one VM and switch only where they suspend, so a
+    --- check and a store in a region that cannot suspend is the compare-and-set:
+    --- the pinned compiler offers no atomic operations to guest packages.
+    function publish(self, candidate: any): any
+        @nosuspend do
+            if self.value == nil then
+                self.value = candidate
+            end
+        end
+        return self.value
+    end
+end
+
+--- What lookup needs from a schema: its slots, indexed by key number.
+export interface Slotted
+    slots: {[integer]: ExtensionSlot}
+end
+
+--- Returns the schema's published value for key, computing it on first use.
+--- A provider error is returned and leaves the slot empty. Many coroutines may
+--- call this at once; a provider may run more than once, and one value wins.
+export function lookup<T>(schema: Slotted, key: SchemaExtensionKey<T>): (T?, string?)
+    const existing = schema.slots[key.number]
+    if existing ~= nil and existing.value ~= nil then
+        return existing.value as T, nil
+    end
+    const candidate, problem = key.provider:provide(schema)
+    if candidate == nil then
+        return nil, problem ?? `extension ${key.id} produced no value`
+    end
+    local slot: ExtensionSlot? = nil
+    @nosuspend do
+        slot = schema.slots[key.number]
+        if slot == nil then
+            slot = ExtensionSlot(value = nil)
+            schema.slots[key.number] = slot
+        end
+    end
+    return (slot as ExtensionSlot):publish(candidate) as T, nil
+end

@@ -1,0 +1,123 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+local suite = {}
+
+const SLICE = "../../services/slice/model/slice.json"
+
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`missing fixture: ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function load(path: string, service: string?): model.Model
+    local selected: model.ShapeId? = nil
+    if service ~= nil then
+        selected = model.ShapeId.parse(service)
+    end
+    return model.ModelAssembler.create(model.LoadOptions(service = selected, declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel(path:match("[^/]+$") as string, read(path)):assemble():unwrap()
+end
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+local function traits(values: {[string]: any}): model.TraitMap
+    const order: {string} = {}
+    for key in pairs(values) do
+        order[#order + 1] = key
+    end
+    table.sort(order)
+    return model.TraitMap(order = order, values = values)
+end
+
+local function descriptor(text: string, kind: string, members: {schema.MemberDescriptor}?): schema.SchemaDescriptor
+    return schema.SchemaDescriptor(id = id(text), kind = kind, traits = traits({}), members = members ?? {}, operation = nil)
+end
+
+local function member(name: string, target: string, values: {[string]: any}?): schema.MemberDescriptor
+    return schema.MemberDescriptor(name = name, target = id(target), traits = traits(values ?? {}), required = false, sparse = false)
+end
+
+function suite.buildsFromModel(): nil
+    const loaded = load(SLICE, "example.slice#Slice")
+    const built, problem = schema.SchemaRegistry.fromModel(loaded)
+    test.eq(problem, nil)
+    const registry = built as schema.SchemaRegistry
+    for _, shapeId in ipairs(loaded.closure) do
+        const shape = loaded:shape(shapeId) as model.Shape
+        test.notnil(registry:get(shapeId), shapeId:tostring())
+        if shape.kind == "operation" then
+            const operation = registry:operation(shapeId) as schema.OperationSchema
+            test.eq(operation.input.id:tostring(), "example.slice#GetItemInput")
+            test.eq(operation.output.id:tostring(), "example.slice#GetItemOutput")
+            test.eq(operation.errors[1].id:tostring(), "example.slice#ItemNotFound")
+            test.eq(operation.service:tostring(), "example.slice#Slice")
+            test.eq(operation.auth[1]:tostring(), "aws.auth#sigv4")
+        end
+    end
+
+    const catalog = schema.SchemaRegistry.fromModel(load("tests/fixtures/catalog.json")) as schema.SchemaRegistry
+    const put = catalog:operation(id("example.catalog#PutItem")) as schema.OperationSchema
+    const ping = catalog:operation(id("example.catalog#Ping")) as schema.OperationSchema
+    test.eq(put.output.id:tostring(), "smithy.api#Unit")
+    test.eq(rawequal(put.output, ping.input), true)
+    test.eq(rawequal(ping.input, ping.output), true)
+    test.eq(rawequal(put.output, catalog:get(id("smithy.api#Unit"))), true)
+end
+
+function suite.rejectsDuplicateUnknownAndUnsupported(): nil
+    const cases: {{descriptors: {schema.SchemaDescriptor}, kind: string, shape: string}} = {
+        {descriptors = {descriptor("a#S", "string"), descriptor("a#S", "string")}, kind = "duplicate-id", shape = "a#S"},
+        {descriptors = {descriptor("a#T", "structure", {member("m", "a#Missing")})}, kind = "unknown-target", shape = "a#T"},
+        {descriptors = {descriptor("a#U", "set")}, kind = "unsupported-kind", shape = "a#U"},
+        {descriptors = {descriptor("a#O", "operation")}, kind = "unsupported-kind", shape = "a#O"},
+    }
+    for _, case in ipairs(cases) do
+        const built, problem = schema.SchemaRegistry.build(case.descriptors)
+        test.eq(built, nil)
+        test.eq(problem?.kind, case.kind)
+        test.eq((problem as schema.RegistryError).shape:tostring(), case.shape)
+    end
+    const many: {schema.MemberDescriptor} = {}
+    for index = 1, 4097 do
+        many[index] = member(`m${index}`, "a#S")
+    end
+    const _, tooMany = schema.SchemaRegistry.build({descriptor("a#S", "string"), descriptor("a#Big", "structure", many)})
+    test.eq(tooMany?.kind, "too-many-members")
+end
+
+function suite.traitFallbackToTarget(): nil
+    const catalog = schema.SchemaRegistry.fromModel(load("tests/fixtures/catalog.json")) as schema.SchemaRegistry
+    const item = catalog:get(id("example.catalog#Item")) as schema.Schema
+    test.eq(schema.RuntimeTraits.jsonName(item:member("name") as schema.MemberSchema), "itemName")
+    test.eq(schema.RuntimeTraits.sensitive(item:member("token") as schema.MemberSchema), true)
+    test.eq(schema.RuntimeTraits.sensitive(item:member("secret") as schema.MemberSchema), true)
+    test.eq(schema.RuntimeTraits.sensitive(item:member("tags") as schema.MemberSchema), false)
+    test.eq(schema.RuntimeTraits.required(item:member("id") as schema.MemberSchema), true)
+    test.eq(schema.RuntimeTraits.default(item:member("count") as schema.MemberSchema), 0)
+    test.eq(schema.RuntimeTraits.error(catalog:get(id("example.catalog#Invalid")) as schema.Schema), "client")
+
+    const fallback, noProblem = schema.SchemaRegistry.build({
+        schema.SchemaDescriptor(id = id("a#Name"), kind = "string", traits = traits({["smithy.api#jsonName"] = "target"}), members = {}, operation = nil),
+        descriptor("a#S", "structure", {member("plain", "a#Name")}),
+    })
+    test.eq(noProblem, nil)
+    const s = (fallback as schema.SchemaRegistry):get(id("a#S")) as schema.Schema
+    test.eq(schema.RuntimeTraits.jsonName(s:member("plain") as schema.MemberSchema), "target")
+
+    const _, invalid = schema.SchemaRegistry.build({
+        descriptor("a#S", "string"),
+        descriptor("a#T", "structure", {member("m", "a#S", {["smithy.api#jsonName"] = 7})}),
+    })
+    test.eq(invalid?.kind, "invalid-trait")
+    test.eq((invalid as schema.RegistryError).message:find("7", 1, true), nil)
+end
+
+return suite

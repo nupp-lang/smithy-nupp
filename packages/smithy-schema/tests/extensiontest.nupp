@@ -1,0 +1,101 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+local suite = {}
+
+const CATALOG = "tests/fixtures/catalog.json"
+
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`missing fixture: ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function registry(): schema.SchemaRegistry
+    const loaded = model.ModelAssembler.create(model.LoadOptions(declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("catalog.json", read(CATALOG)):assemble():unwrap()
+    return schema.SchemaRegistry.fromModel(loaded) as schema.SchemaRegistry
+end
+
+local function get(built: schema.SchemaRegistry, text: string): schema.Schema
+    return built:get(model.ShapeId.parse(text) as model.ShapeId) as schema.Schema
+end
+
+-- Counts its calls and parks once, through a raw coroutine yield, so a test can
+-- hold many first uses in flight before any of them publishes.
+local record Counting is schema.SchemaExtensionProvider<{string}>
+    calls: integer
+    park: boolean
+
+    function provide(self, target: any): ({string}?, string?)
+        self.calls += 1
+        if self.park then
+            coroutine.yield()
+        end
+        return {(target as schema.Schema).id:tostring()}, nil
+    end
+end
+
+local record Failing is schema.SchemaExtensionProvider<string>
+    fail: boolean
+
+    function provide(self, _: any): (string?, string?)
+        if self.fail then
+            return nil, "provider failed"
+        end
+        return "ready", nil
+    end
+end
+
+function suite.publishesOneValueUnderConcurrency(): nil
+    const item = get(registry(), "example.catalog#Item")
+    const provider = Counting(calls = 0, park = true)
+    const key = schema.newExtensionKey("test.names", provider)
+    const results: {any} = {}
+    const threads: {thread} = {}
+    for index = 1, 64 do
+        threads[index] = coroutine.create(function(): nil
+            const value = item:extension(key)
+            results[index] = value
+        end)
+    end
+    -- Every task reaches its provider before any of them publishes.
+    for _, thread in ipairs(threads) do
+        assert(coroutine.resume(thread))
+    end
+    test.eq(provider.calls, 64)
+    for _, thread in ipairs(threads) do
+        assert(coroutine.resume(thread))
+        test.eq(coroutine.status(thread), "dead")
+    end
+    for index = 2, 64 do
+        test.eq(rawequal(results[index], results[1]), true)
+    end
+    test.eq((results[1] as {string})[1], "example.catalog#Item")
+    -- Once published, the provider is not called again.
+    provider.park = false
+    const again = item:extension(key)
+    test.eq(rawequal(again, results[1]), true)
+    test.eq(provider.calls, 64)
+end
+
+function suite.providerErrorLeavesSlotEmpty(): nil
+    const item = get(registry(), "example.catalog#Item")
+    const provider = Failing(fail = true)
+    const key = schema.newExtensionKey("test.failing", provider)
+    const value, problem = item:extension(key)
+    test.eq(value, nil)
+    test.eq(problem, "provider failed")
+    test.eq(item.slots[key.number], nil)
+    provider.fail = false
+    const ready, none = item:extension(key)
+    test.eq(ready, "ready")
+    test.eq(none, nil)
+    test.eq((item.slots[key.number] as schema.ExtensionSlot).value, "ready")
+end
+
+return suite

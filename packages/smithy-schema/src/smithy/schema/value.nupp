@@ -1,0 +1,451 @@
+--[[
+Schema-backed values: validation, construction with defaults, copy-on-change,
+and redacted rendering. A value is a decoded JSON document: tables for
+structures, unions and maps, arrays for lists, and serde.json.NULL for an
+explicit null. Absent, null and present stay distinct.
+]]
+module smithy.schema.value
+
+const {type Schema, type MemberSchema} = require("smithy.schema.schema")
+
+const NULL = serde.json.NULL
+--- The key under which a union keeps a tag its schema does not declare.
+export const UNKNOWN = "$unknown"
+
+--- One violation: the member path (for example Item.tags[2]), the failing
+--- trait or rule, and fixed text that never holds a member value.
+export record ValidationError
+    @readonly path: string
+    @readonly trait: string
+    @readonly message: string
+end
+
+--- Bounds for untrusted values, passed explicitly.
+export record ValueLimits
+    @readonly maxDepth: integer
+    @readonly maxStringBytes: integer
+    @readonly maxCollection: integer
+
+    function defaults(): ValueLimits
+        return ValueLimits(maxDepth = 64, maxStringBytes = 1048576, maxCollection = 100000)
+    end
+end
+
+const INTEGRAL: {[string]: boolean} = {byte = true, short = true, integer = true, long = true, intEnum = true}
+const NUMERIC: {[string]: boolean} = {byte = true, short = true, integer = true, long = true, float = true, double = true}
+
+local function isarray(value: any): boolean
+    return type(value) == "table" and value ~= NULL and serde.json.isarray(value)
+end
+
+local function isobject(value: any): boolean
+    return type(value) == "table" and value ~= NULL and not serde.json.isarray(value)
+end
+
+local function count(value: any): integer
+    local n: integer = 0
+    for _ in pairs(value as {[any]: any}) do
+        n += 1
+    end
+    return n
+end
+
+-- shortcut: Smithy patterns are ECMA 262 regular expressions and the runtime
+-- has no regex engine, so this translates the common subset (anchors, classes,
+-- \d \w \s, single-item quantifiers) to a Lua pattern and skips the check for
+-- anything else; add a regex engine when a model needs more.
+local function luapattern(ecma: string): string?
+    const out: {string} = {}
+    local index: integer = 1
+    local inclass = false
+    while index <= #ecma do
+        const c = ecma:sub(index, index)
+        if c == "\\" then
+            const n = ecma:sub(index + 1, index + 1)
+            const map: {[string]: string} = {d = "%d", w = "[%w_]", s = "%s", D = "%D", S = "%S"}
+            const mapped = map[n]
+            if mapped ~= nil then
+                out[#out + 1] = mapped
+            elseif n:match("%p") ~= nil then
+                out[#out + 1] = "%" .. n
+            else
+                return nil
+            end
+            index += 2
+        elseif c == "{" or c == "|" or c == "(" or c == ")" then
+            return nil
+        elseif c == "%" or (c == "-" and not inclass) then
+            out[#out + 1] = "%" .. c
+            index += 1
+        else
+            if c == "[" then
+                inclass = true
+            elseif c == "]" then
+                inclass = false
+            end
+            out[#out + 1] = c
+            index += 1
+        end
+    end
+    return table.concat(out)
+end
+
+local record Walk
+    limits: ValueLimits
+    errors: {ValidationError}
+end
+
+local function report(walk: Walk, path: string, trait: string, message: string): nil
+    walk.errors[#walk.errors + 1] = ValidationError(path = path, trait = trait, message = message)
+end
+
+local function constraints(walk: Walk, member: MemberSchema?, schema: Schema, value: any, path: string): nil
+    local function trait(id: string): any?
+        if member ~= nil then
+            return member:trait(id)
+        end
+        return schema.traits:get(id)
+    end
+    const length = trait("smithy.api#length")
+    if type(length) == "table" then
+        local size: integer? = nil
+        if type(value) == "string" then
+            size = schema.kind == "blob" ? #(value as string) : utf8.len(value as string)
+        elseif type(value) == "table" then
+            size = count(value)
+        end
+        if size ~= nil then
+            if (type(length.min) == "number" and size < length.min) or (type(length.max) == "number" and size > length.max) then
+                report(walk, path, "smithy.api#length", "The value's length is outside the allowed range")
+            end
+        end
+    end
+    const range = trait("smithy.api#range")
+    if type(range) == "table" and type(value) == "number" then
+        if (type(range.min) == "number" and value < range.min) or (type(range.max) == "number" and value > range.max) then
+            report(walk, path, "smithy.api#range", "The value is outside the allowed range")
+        end
+    end
+    const pattern = trait("smithy.api#pattern")
+    if type(pattern) == "string" and type(value) == "string" then
+        const lua = luapattern(pattern as string)
+        if lua ~= nil and (value as string):find(lua) == nil then
+            report(walk, path, "smithy.api#pattern", "The value does not match the required pattern")
+        end
+    end
+    if trait("smithy.api#uniqueItems") ~= nil and isarray(value) then
+        const seen: {[string]: boolean} = {}
+        for _, item in ipairs(value as {any}) do
+            const key = serde.json.encodevalue(item)
+            if seen[key] then
+                report(walk, path, "smithy.api#uniqueItems", "The list holds a repeated item")
+                break
+            end
+            seen[key] = true
+        end
+    end
+end
+
+local function check(walk: Walk, schema: Schema, member: MemberSchema?, value: any, path: string, depth: integer): nil
+    if depth > walk.limits.maxDepth then
+        report(walk, path, "limits", "The value is nested deeper than allowed")
+        return nil
+    end
+    const kind = schema.kind
+    if kind == "document" then
+        return nil
+    elseif kind == "structure" or kind == "union" then
+        if not isobject(value) then
+            report(walk, path, "type", `Expected a ${kind}`)
+            return nil
+        end
+        if kind == "union" then
+            const set = count(value)
+            if set ~= 1 then
+                report(walk, path, "union", "A union value sets exactly one member")
+            end
+        end
+        for _, m in ipairs(schema.members) do
+            const v = value[m.name]
+            const at = `${path}.${m.name}`
+            if v == nil or v == NULL then
+                if m.required and m:trait("smithy.api#default") == nil then
+                    report(walk, at, "smithy.api#required", "The member is required")
+                end
+            else
+                check(walk, m.target, m, v, at, depth + 1)
+            end
+        end
+        for key, _ in pairs(value as {[any]: any}) do
+            if schema:member(key as string) == nil and not (kind == "union" and key == UNKNOWN) then
+                report(walk, `${path}.${tostring(key)}`, "member", "The structure does not declare this member")
+            end
+        end
+    elseif kind == "list" then
+        if not isarray(value) then
+            report(walk, path, "type", "Expected a list")
+            return nil
+        end
+        if #(value as {any}) > walk.limits.maxCollection then
+            report(walk, path, "limits", "The list holds more items than allowed")
+            return nil
+        end
+        const element = schema.members[1]
+        for index, item in ipairs(value as {any}) do
+            const at = `${path}[${index - 1}]`
+            if item == NULL then
+                if not element.sparse then
+                    report(walk, at, "smithy.api#sparse", "Only a sparse list holds null")
+                end
+            else
+                check(walk, element.target, element, item, at, depth + 1)
+            end
+        end
+    elseif kind == "map" then
+        if not isobject(value) then
+            report(walk, path, "type", "Expected a map")
+            return nil
+        end
+        if count(value) > walk.limits.maxCollection then
+            report(walk, path, "limits", "The map holds more entries than allowed")
+            return nil
+        end
+        const keyMember = schema.members[1]
+        const valueMember = schema.members[2]
+        for key, item in pairs(value as {[any]: any}) do
+            const at = `${path}[${tostring(key)}]`
+            if type(key) ~= "string" then
+                report(walk, at, "type", "A map key is a string")
+            else
+                constraints(walk, keyMember, keyMember.target, key, at)
+            end
+            if item == NULL then
+                if not valueMember.sparse then
+                    report(walk, at, "smithy.api#sparse", "Only a sparse map holds null")
+                end
+            else
+                check(walk, valueMember.target, valueMember, item, at, depth + 1)
+            end
+        end
+    elseif kind == "string" or kind == "blob" or kind == "enum" then
+        if type(value) ~= "string" then
+            report(walk, path, "type", `Expected a ${kind}`)
+            return nil
+        end
+        if #(value as string) > walk.limits.maxStringBytes then
+            report(walk, path, "limits", "The string is longer than allowed")
+            return nil
+        end
+    elseif kind == "boolean" then
+        if type(value) ~= "boolean" then
+            report(walk, path, "type", "Expected a boolean")
+        end
+        return nil
+    elseif NUMERIC[kind] or kind == "intEnum" then
+        if type(value) ~= "number" or (INTEGRAL[kind] and value ~= math.floor(value as number)) then
+            report(walk, path, "type", `Expected a ${kind}`)
+            return nil
+        end
+    elseif kind == "bigInteger" or kind == "bigDecimal" or kind == "timestamp" then
+        if type(value) ~= "number" and type(value) ~= "string" then
+            report(walk, path, "type", `Expected a ${kind}`)
+            return nil
+        end
+    end
+    constraints(walk, member, schema, value, path)
+    return nil
+end
+
+local function copy(value: any): any
+    if type(value) ~= "table" or value == NULL then
+        return value
+    end
+    const out: {[any]: any} = {}
+    for key, item in pairs(value as {[any]: any}) do
+        out[key] = copy(item)
+    end
+    if serde.json.isarray(value) then
+        return serde.json.asarray(out)
+    end
+    return out
+end
+
+-- Copies input, applying defaults to absent structure members and moving an
+-- undeclared union tag under $unknown with its raw document.
+local function build(schema: Schema, input: any, depth: integer, limits: ValueLimits): any
+    if depth > limits.maxDepth or type(input) ~= "table" or input == NULL then
+        return copy(input)
+    end
+    const kind = schema.kind
+    if kind == "structure" then
+        const out: {[string]: any} = {}
+        for key, item in pairs(input as {[any]: any}) do
+            const m = schema:member(key as string)
+            out[key as string] = m ~= nil ? build(m.target, item, depth + 1, limits) : copy(item)
+        end
+        for _, m in ipairs(schema.members) do
+            if input[m.name] == nil then
+                const default = m:trait("smithy.api#default")
+                if default ~= nil and default ~= NULL then
+                    out[m.name] = copy(default)
+                end
+            end
+        end
+        return out
+    elseif kind == "union" then
+        const out: {[string]: any} = {}
+        for key, item in pairs(input as {[any]: any}) do
+            const m = schema:member(key as string)
+            if m ~= nil then
+                out[key as string] = build(m.target, item, depth + 1, limits)
+            elseif key == UNKNOWN then
+                out[UNKNOWN] = copy(item)
+            else
+                out[UNKNOWN] = {tag = key, value = copy(item)}
+            end
+        end
+        return out
+    elseif kind == "list" and isarray(input) then
+        const element = schema.members[1]
+        const out: {any} = {}
+        for index, item in ipairs(input as {any}) do
+            out[index] = build(element.target, item, depth + 1, limits)
+        end
+        return serde.json.asarray(out)
+    elseif kind == "map" and isobject(input) then
+        const valueMember = schema.members[2]
+        const out: {[any]: any} = {}
+        for key, item in pairs(input as {[any]: any}) do
+            out[key] = build(valueMember.target, item, depth + 1, limits)
+        end
+        return out
+    end
+    return copy(input)
+end
+
+local function root(schema: Schema): string
+    return schema.id.name
+end
+
+local function render(schema: Schema, member: MemberSchema?, value: any, out: {string}, depth: integer): nil
+    if member ~= nil and member:trait("smithy.api#sensitive") ~= nil then
+        out[#out + 1] = "***"
+        return nil
+    end
+    if schema.traits:has("smithy.api#sensitive") then
+        out[#out + 1] = "***"
+        return nil
+    end
+    if value == NULL then
+        out[#out + 1] = "null"
+        return nil
+    end
+    if depth > 64 then
+        out[#out + 1] = "..."
+        return nil
+    end
+    const kind = schema.kind
+    if (kind == "structure" or kind == "union") and isobject(value) then
+        out[#out + 1] = `${schema.id.name}{`
+        local first = true
+        for _, m in ipairs(schema.members) do
+            const v = value[m.name]
+            if v ~= nil then
+                out[#out + 1] = first ? "" : ", "
+                first = false
+                out[#out + 1] = `${m.name}=`
+                render(m.target, m, v, out, depth + 1)
+            end
+        end
+        if value[UNKNOWN] ~= nil then
+            out[#out + 1] = first ? "" : ", "
+            out[#out + 1] = `${UNKNOWN}=***`
+        end
+        out[#out + 1] = "}"
+    elseif kind == "list" and isarray(value) then
+        const element = schema.members[1]
+        out[#out + 1] = "["
+        for index, item in ipairs(value as {any}) do
+            out[#out + 1] = index > 1 ? ", " : ""
+            render(element.target, element, item, out, depth + 1)
+        end
+        out[#out + 1] = "]"
+    elseif kind == "map" and isobject(value) then
+        const valueMember = schema.members[2]
+        const keys: {string} = {}
+        for key in pairs(value as {[any]: any}) do
+            keys[#keys + 1] = tostring(key)
+        end
+        table.sort(keys)
+        out[#out + 1] = "{"
+        for index, key in ipairs(keys) do
+            out[#out + 1] = index > 1 ? ", " : ""
+            out[#out + 1] = `${string.format("%q", key)}=`
+            render(valueMember.target, valueMember, value[key], out, depth + 1)
+        end
+        out[#out + 1] = "}"
+    elseif type(value) == "string" then
+        out[#out + 1] = string.format("%q", value)
+    elseif type(value) == "table" then
+        out[#out + 1] = serde.json.encodevalue(value)
+    else
+        out[#out + 1] = tostring(value)
+    end
+    return nil
+end
+
+--- Validation, construction, copy-on-change and redacted rendering.
+export record Value
+    --- Returns every violation, walking members by index; never raises.
+    function validate(schema: Schema, value: any, limits: ValueLimits): {ValidationError}
+        const walk = Walk(limits = limits, errors = {})
+        check(walk, schema, nil, value, root(schema), 1)
+        return walk.errors
+    end
+
+    --- Returns a new value with defaults applied to absent members, or the
+    --- violations and no value. The result never shares a table with input.
+    function construct(schema: Schema, input: any, limits: ValueLimits): (any?, {ValidationError})
+        const built = build(schema, input, 1, limits)
+        const errors = Value.validate(schema, built, limits)
+        if #errors > 0 then
+            return nil, errors
+        end
+        return built, errors
+    end
+
+    --- Returns a copy of a structure value with changes applied, validating the
+    --- changed members only; the original is unchanged. A change to NULL removes
+    --- the member.
+    function withCopy(schema: Schema, value: any, changes: {[string]: any}): (any?, {ValidationError})
+        const out = copy(value) as {[string]: any}
+        const walk = Walk(limits = ValueLimits.defaults(), errors = {})
+        for name, change in pairs(changes) do
+            const m = schema:member(name)
+            const at = `${root(schema)}.${name}`
+            if m == nil then
+                report(walk, at, "member", "The structure does not declare this member")
+            elseif change == NULL then
+                out[name] = nil
+                if m.required and m:trait("smithy.api#default") == nil then
+                    report(walk, at, "smithy.api#required", "The member is required")
+                end
+            else
+                out[name] = build(m.target, change, 2, walk.limits)
+                check(walk, m.target, m, out[name], at, 2)
+            end
+        end
+        if #walk.errors > 0 then
+            return nil, walk.errors
+        end
+        return out, walk.errors
+    end
+
+    --- Renders a value for logs with every sensitive member, or member of a
+    --- sensitive shape, written as ***. The only string form of a value.
+    function redact(schema: Schema, value: any): string
+        const out: {string} = {}
+        render(schema, nil, value, out, 1)
+        return table.concat(out)
+    end
+end

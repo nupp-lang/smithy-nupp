@@ -1,0 +1,20 @@
+--[[
+OperationSchema: an operation's input, output, errors, service, auth and
+endpoint rules, resolved once when the registry is built.
+]]
+module smithy.schema.operation
+
+const model = require("smithy.model")
+const {type Schema} = require("smithy.schema.schema")
+
+--- Read the same way by dynamic and generated clients, so the client pipeline
+--- never reads a model.
+export record OperationSchema
+    @readonly id: model.ShapeId
+    @readonly input: Schema
+    @readonly output: Schema
+    @readonly errors: {Schema}
+    @readonly service: model.ShapeId
+    @readonly auth: {model.ShapeId}
+    @readonly endpointRules: any?
+end

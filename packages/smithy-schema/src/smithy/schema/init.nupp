@@ -1,0 +1,49 @@
+--[[
+smithy.schema: interned runtime schemas built from a Model or from generated
+descriptors, typed extensions, runtime traits, and schema-backed values. It
+imports smithy.model and the standard library only.
+]]
+module smithy.schema
+
+local schema = require("smithy.schema.schema")
+local operation = require("smithy.schema.operation")
+local registry = require("smithy.schema.registry")
+local extension = require("smithy.schema.extension")
+local typeregistry = require("smithy.schema.typeregistry")
+local value = require("smithy.schema.value")
+local document = require("smithy.schema.document")
+local traits = require("smithy.schema.traits")
+
+export type Schema = schema.Schema
+export type MemberSchema = schema.MemberSchema
+export const MemberSchema = schema.MemberSchema
+export type OperationSchema = operation.OperationSchema
+export const OperationSchema = operation.OperationSchema
+export type SchemaRegistry = registry.SchemaRegistry
+export const SchemaRegistry = registry.SchemaRegistry
+export type SchemaDescriptor = registry.SchemaDescriptor
+export const SchemaDescriptor = registry.SchemaDescriptor
+export type MemberDescriptor = registry.MemberDescriptor
+export const MemberDescriptor = registry.MemberDescriptor
+export type OperationDescriptor = registry.OperationDescriptor
+export const OperationDescriptor = registry.OperationDescriptor
+export type RegistryError = registry.RegistryError
+export const RegistryError = registry.RegistryError
+export type SchemaExtensionKey<T> = extension.SchemaExtensionKey<T>
+export const SchemaExtensionKey = extension.SchemaExtensionKey
+export type SchemaExtensionProvider<T> = extension.SchemaExtensionProvider<T>
+export type ExtensionSlot = extension.ExtensionSlot
+export const newExtensionKey = extension.newkey
+export type TypeRegistry = typeregistry.TypeRegistry
+export const TypeRegistry = typeregistry.TypeRegistry
+export type TypeRegistryBuilder = typeregistry.TypeRegistryBuilder
+export type Value = value.Value
+export const Value = value.Value
+export type ValueLimits = value.ValueLimits
+export const ValueLimits = value.ValueLimits
+export type ValidationError = value.ValidationError
+export const ValidationError = value.ValidationError
+export type SchemaDocument = document.SchemaDocument
+export const SchemaDocument = document.SchemaDocument
+export type RuntimeTraits = traits.RuntimeTraits
+export const RuntimeTraits = traits.RuntimeTraits

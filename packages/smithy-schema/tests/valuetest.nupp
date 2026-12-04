@@ -1,0 +1,97 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+local suite = {}
+
+const NULL = serde.json.NULL
+const LIMITS = schema.ValueLimits.defaults()
+
+const CATALOG = "tests/fixtures/catalog.json"
+
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`missing fixture: ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function registry(): schema.SchemaRegistry
+    const loaded = model.ModelAssembler.create(model.LoadOptions(declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("catalog.json", read(CATALOG)):assemble():unwrap()
+    return schema.SchemaRegistry.fromModel(loaded) as schema.SchemaRegistry
+end
+
+local function get(built: schema.SchemaRegistry, text: string): schema.Schema
+    return built:get(model.ShapeId.parse(text) as model.ShapeId) as schema.Schema
+end
+
+local function traitsOf(errors: {schema.ValidationError}): string
+    const out: {string} = {}
+    for index, problem in ipairs(errors) do
+        out[index] = `${problem.path}:${problem.trait}`
+    end
+    table.sort(out)
+    return table.concat(out, " ")
+end
+
+function suite.validatesRequiredDefaultConstraintSparseNull(): nil
+    const item = get(registry(), "example.catalog#Item")
+    const missing = schema.Value.validate(item, {name = "x"}, LIMITS)
+    test.eq(traitsOf(missing), "Item.id:smithy.api#required")
+
+    const built, none = schema.Value.construct(item, {id = "abc", notes = {a = NULL, b = "x"}, tags = serde.json.asarray({"t"})}, LIMITS)
+    test.eq(#none, 0)
+    const value = built as {[string]: any}
+    test.eq(value.count, 0)
+    test.eq(value.notes.a, NULL)
+    test.eq(value.notes.b, "x")
+    test.eq(value.name, nil)
+    const kept = schema.Value.construct(item, {id = "abc", count = 3}, LIMITS) as {[string]: any}
+    test.eq(kept.count, 3)
+
+    -- A dense list refuses null; length, pattern and range are all reported in one pass.
+    const errors = schema.Value.validate(item, {id = "A", count = 11, tags = serde.json.asarray({"a", NULL})}, LIMITS)
+    test.eq(traitsOf(errors), "Item.count:smithy.api#range Item.id:smithy.api#length Item.id:smithy.api#pattern Item.tags[1]:smithy.api#sparse")
+    const _, refused = schema.Value.construct(item, {id = 7}, LIMITS)
+    test.eq(traitsOf(refused), "Item.id:type")
+    const deep = schema.Value.validate(item, {id = "ab", parent = {id = "ab", parent = {id = "ab"}}}, schema.ValueLimits(maxDepth = 2, maxStringBytes = 64, maxCollection = 4))
+    test.eq(traitsOf(deep), "Item.parent.id:limits Item.parent.parent:limits")
+end
+
+function suite.preservesUnknownVariantAndOpenEnum(): nil
+    const item = get(registry(), "example.catalog#Item")
+    const built, errors = schema.Value.construct(item, {id = "ab", shape = {triangle = {sides = 3}}, color = "blue"}, LIMITS)
+    test.eq(#errors, 0)
+    const value = built as {[string]: any}
+    test.eq(value.shape["$unknown"].tag, "triangle")
+    test.eq(value.shape["$unknown"].value.sides, 3)
+    test.eq(value.shape.triangle, nil)
+    test.eq(value.color, "blue")
+    const known = schema.Value.construct(item, {id = "ab", shape = {circle = 2}, color = "red"}, LIMITS) as {[string]: any}
+    test.eq(known.shape.circle, 2)
+    const _, two = schema.Value.construct(item, {id = "ab", shape = {circle = 1, square = 2}}, LIMITS)
+    test.eq(traitsOf(two), "Item.shape:union")
+end
+
+function suite.withCopyRevalidates(): nil
+    const item = get(registry(), "example.catalog#Item")
+    const made, madeErrors = schema.Value.construct(item, {id = "ab", name = "first"}, LIMITS)
+    test.eq(#madeErrors, 0)
+    const original = made as {[string]: any}
+    const changed, none = schema.Value.withCopy(item, original, {name = "second"})
+    test.eq(#none, 0)
+    test.eq((changed as {[string]: any}).name, "second")
+    test.eq((changed as {[string]: any}).id, "ab")
+    test.eq(original.name, "first")
+    const bad, errors = schema.Value.withCopy(item, original, {count = 99})
+    test.eq(bad, nil)
+    test.eq(traitsOf(errors), "Item.count:smithy.api#range")
+    const _, cleared = schema.Value.withCopy(item, original, {id = NULL})
+    test.eq(traitsOf(cleared), "Item.id:smithy.api#required")
+    test.eq(original.count, 0)
+end
+
+return suite

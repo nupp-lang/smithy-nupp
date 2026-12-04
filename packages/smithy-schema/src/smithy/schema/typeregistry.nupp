@@ -1,0 +1,56 @@
+--[[
+TypeRegistry: shape IDs to the generated constructors for modeled errors and
+union variants. smithy.client reads this one definition.
+]]
+module smithy.schema.typeregistry
+
+const model = require("smithy.model")
+
+--- Builds a document into a generated value.
+export type Constructor = function(document: any): any
+
+--- Read-only after freeze.
+export record TypeRegistry
+    @readonly entries: {[string]: Constructor}
+
+    --- Returns the constructor for id, or nil; callers fall back to a generic
+    --- service error.
+    function lookup(self, id: model.ShapeId): Constructor?
+        return self.entries[id:tostring()]
+    end
+
+    --- Returns an empty builder.
+    function builder(): TypeRegistryBuilder
+        return TypeRegistryBuilder(entries = {}, frozen = false)
+    end
+end
+
+--- Accumulates registrations until freeze.
+export record TypeRegistryBuilder
+    entries: {[string]: Constructor}
+    frozen: boolean
+
+    --- Registers make for id. Returns "duplicate-id" when id is already
+    --- registered, or "frozen" after freeze, and nil on success.
+    function register(self, id: model.ShapeId, make: Constructor): string?
+        if self.frozen then
+            return "frozen"
+        end
+        const key = id:tostring()
+        if self.entries[key] ~= nil then
+            return "duplicate-id"
+        end
+        self.entries[key] = make
+        return nil
+    end
+
+    --- Returns the registry; the builder accepts no more registrations.
+    function freeze(self): TypeRegistry
+        self.frozen = true
+        const entries: {[string]: Constructor} = {}
+        for key, make in pairs(self.entries) do
+            entries[key] = make
+        end
+        return TypeRegistry(entries = entries)
+    end
+end

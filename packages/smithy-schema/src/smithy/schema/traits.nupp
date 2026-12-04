@@ -1,0 +1,86 @@
+--[[
+Typed readers for the traits the runtime acts on. Each reads the member first
+and falls back to the target shape. Every other trait stays a document in the
+TraitMap.
+]]
+module smithy.schema.traits
+
+const {type Schema, type MemberSchema} = require("smithy.schema.schema")
+
+-- The expected JSON type of each runtime trait value, checked at registry build.
+export const KINDS: {[string]: string} = {
+    ["smithy.api#jsonName"] = "string",
+    ["smithy.api#timestampFormat"] = "string",
+    ["smithy.api#httpLabel"] = "table",
+    ["smithy.api#httpQuery"] = "string",
+    ["smithy.api#httpHeader"] = "string",
+    ["smithy.api#httpPayload"] = "table",
+    ["smithy.api#required"] = "table",
+    ["smithy.api#sensitive"] = "table",
+    ["smithy.api#streaming"] = "table",
+    ["smithy.api#error"] = "string",
+    ["smithy.api#sparse"] = "table",
+    ["smithy.api#pattern"] = "string",
+    ["smithy.api#length"] = "table",
+    ["smithy.api#range"] = "table",
+}
+
+--- Returns whether a trait value has the type its runtime reader expects.
+export function valid(id: string, value: any): boolean
+    const expected = KINDS[id]
+    return expected == nil or type(value) == expected
+end
+
+local function text(member: MemberSchema, id: string): string?
+    const value = member:trait(id)
+    return type(value) == "string" ? value as string : nil
+end
+
+--- Typed runtime trait readers.
+export record RuntimeTraits
+    function jsonName(member: MemberSchema): string?
+        return text(member, "smithy.api#jsonName")
+    end
+
+    function timestampFormat(member: MemberSchema): string?
+        return text(member, "smithy.api#timestampFormat")
+    end
+
+    function httpLabel(member: MemberSchema): boolean
+        return member:trait("smithy.api#httpLabel") ~= nil
+    end
+
+    function httpQuery(member: MemberSchema): string?
+        return text(member, "smithy.api#httpQuery")
+    end
+
+    function httpHeader(member: MemberSchema): string?
+        return text(member, "smithy.api#httpHeader")
+    end
+
+    function httpPayload(member: MemberSchema): boolean
+        return member:trait("smithy.api#httpPayload") ~= nil
+    end
+
+    function required(member: MemberSchema): boolean
+        return member.required
+    end
+
+    function default(member: MemberSchema): any?
+        return member:trait("smithy.api#default")
+    end
+
+    function sensitive(member: MemberSchema): boolean
+        return member:trait("smithy.api#sensitive") ~= nil
+    end
+
+    function streaming(member: MemberSchema): boolean
+        return member:trait("smithy.api#streaming") ~= nil
+    end
+
+    --- Returns "client" or "server" for an error shape, or nil.
+    function error(schema: Schema): string?
+        const value = schema.traits:get("smithy.api#error")
+        return type(value) == "string" ? value as string : nil
+    end
+end
