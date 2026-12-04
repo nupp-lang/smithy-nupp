@@ -45,6 +45,17 @@ jobs:
         with:
           path: smithy-nupp
 
+      - name: Install StyLua
+        uses: JohnnyMorganz/stylua-action@v4
+        with:
+          token: ${{ github.token }}
+          version: 2.6.0
+          args: --version
+
+      - name: Check Lua formatting
+        working-directory: smithy-nupp
+        run: sh scripts/format-lua.sh --check
+
       - name: Run repository shell tests
         working-directory: smithy-nupp
         run: |
