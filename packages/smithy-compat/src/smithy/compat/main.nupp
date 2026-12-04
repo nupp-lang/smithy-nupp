@@ -1,10 +1,10 @@
 --[[
 Command entry, run from packages/smithy-compat:
 
-    nupp run src/smithy/compat/main.nupp <pin|surface|boundaries> [--root <repository root>] [--update]
+    nupp run src/smithy/compat/main.nupp <pin|surface|boundaries|verify> [--root <repository root>] [--update]
 
-pin is the guard bin/nupp runs before every guarded subcommand; surface and
-boundaries are the checks check-all.sh runs. Exits 64 for an unusable pin file,
+pin is the guard bin/nupp runs before every guarded subcommand; verify runs the pin,
+boundary, and surface checks together for check-all.sh. Exits 64 for an unusable pin file,
 environment or command line, 65 for a pin mismatch, and 1 for a surface or
 boundary failure.
 ]]
@@ -25,6 +25,7 @@ local function readfile(path: string): string?
     end
     const data = file:read("*a")
     file:close()
+
     return data
 end
 
@@ -41,6 +42,7 @@ local function runpin(root: string): integer
     if mismatch ~= nil then
         fail(65, mismatch:line())
     end
+
     return 0
 end
 
@@ -81,7 +83,9 @@ local function runsurface(root: string, update: boolean): integer
                         failed = true
                     else
                         for _, change in ipairs(surface.compare(previous, current)) do
-                            io.stderr:write(`smithy.compat: ${directory} ${change.kind} ${change.name}: ${change.before ?? "-"} -> ${change.after ?? "-"}\n`)
+                            io.stderr:write(
+                                `smithy.compat: ${directory} ${change.kind} ${change.name}: ${change.before ?? "-"} -> ${change.after ?? "-"}\n`
+                            )
                             failed = true
                         end
                     end
@@ -89,6 +93,7 @@ local function runsurface(root: string, update: boolean): integer
             end
         end
     end
+
     return failed ? 1 : 0
 end
 
@@ -97,6 +102,7 @@ local function runboundaries(root: string): integer
     for _, violation in ipairs(violations) do
         io.stderr:write(`smithy.compat: ${violation.file} imports ${violation.imported} (${violation.reason})\n`)
     end
+
     return #violations > 0 ? 1 : 0
 end
 
@@ -119,12 +125,19 @@ local function main(args: {string}): integer
     end
     if command == "pin" then
         return runpin(root)
+    elseif command == "verify" then
+        runpin(root)
+        const status = runboundaries(root)
+        if status ~= 0 then
+            return status
+        end
+        return runsurface(root, false)
     elseif command == "surface" then
         return runsurface(root, update)
     elseif command == "boundaries" then
         return runboundaries(root)
     end
-    fail(64, "usage: main.nupp <pin|surface|boundaries> [--root <repository root>] [--update]")
+    fail(64, "usage: main.nupp <pin|surface|boundaries|verify> [--root <repository root>] [--update]")
 end
 
 os.exit(main(io.cli.args))

@@ -21,7 +21,8 @@ LOG="$TMP/stub.log"
 cat >"$STUB/bin/nupp" <<EOF
 #!/bin/sh
 echo "\$*" >>"$LOG"
-exit 7
+if [ -n "\${STUB_FAIL_AT:-}" ] && [ "\$*" = "\$STUB_FAIL_AT" ]; then exit 7; fi
+exit "\${STUB_STATUS:-7}"
 EOF
 chmod +x "$STUB/bin/nupp"
 git -C "$STUB" init -q
@@ -33,7 +34,8 @@ PIN=$(sed -n 's/.*"compilerCommit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "
 # Makes a repository copy holding only the wrapper and the given pin file text.
 make_repo() {
     dir="$TMP/$1"
-    mkdir -p "$dir/bin"
+    mkdir -p "$dir/bin" "$dir/scripts"
+    cp "$ROOT/scripts/pinned-compiler.sh" "$dir/scripts/"
     cp "$ROOT/bin/nupp" "$dir/bin/nupp"
     if [ -n "$2" ]; then
         printf '%s\n' "$2" >"$dir/nupp.pin.json"
@@ -135,7 +137,30 @@ passesThroughUnguardedSubcommands() {
     [ "$(cat "$LOG")" = "--version" ] || fail $name "--version passed '$(cat "$LOG")'"
 }
 
-for t in refusesDifferentCompilerCommit refusesUnsetOrInvalidCompilerHome passesThroughUnguardedSubcommands; do
+checksEachPackageOnce() {
+    name=checksEachPackageOnce
+    repo=$(make_repo batch "$(pin_json "$STUB_COMMIT")")
+    cp "$ROOT/scripts/check-all.sh" "$ROOT/scripts/package-command.sh" "$ROOT/scripts/bootstrap.sh" "$repo/scripts/"
+    sh "$repo/scripts/bootstrap.sh" >/dev/null
+    mkdir -p "$repo/packages/smithy-model/src" "$repo/packages/smithy-compat/src/smithy/compat"
+    touch "$repo/packages/smithy-compat/src/smithy/compat/main.nupp"
+
+    main=src/smithy/compat/main.nupp
+    run "$repo" env STUB_STATUS=0 NUPP_HOME="$STUB" NUPP_TEST_JOBS=1 sh "$repo/scripts/check-all.sh"
+    [ "$STATUS" -eq 0 ] || fail "$name" "$OUT"
+    expected=$(printf '%s\n' "run $main verify" "test --jobs=1" "test --jobs=1")
+    [ "$(cat "$LOG")" = "$expected" ] || fail "$name" "unexpected calls: $(cat "$LOG")"
+
+    run "$repo" env STUB_STATUS=0 STUB_FAIL_AT="run $main verify" NUPP_HOME="$STUB" sh "$repo/scripts/check-all.sh"
+    [ "$STATUS" -eq 7 ] && [ "$(cat "$LOG")" = "run $main verify" ] || fail "$name" "continued after compatibility failure"
+
+    run "$repo" env STUB_STATUS=0 STUB_FAIL_AT="test --jobs=1" NUPP_HOME="$STUB" NUPP_TEST_JOBS=1 sh "$repo/scripts/check-all.sh"
+    [ "$STATUS" -eq 7 ] || fail "$name" "lost failing package status: $OUT"
+    echo "$OUT" | grep -q 'smithy-model test failed' || fail "$name" "lost failing package name: $OUT"
+    [ "$(grep -c '^test ' "$LOG")" -eq 1 ] || fail "$name" "continued after package failure"
+}
+
+for t in refusesDifferentCompilerCommit refusesUnsetOrInvalidCompilerHome passesThroughUnguardedSubcommands checksEachPackageOnce; do
     "$t"
     echo "test-wrapper.sh: ok $t"
 done
