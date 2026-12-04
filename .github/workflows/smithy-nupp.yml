@@ -52,6 +52,16 @@ jobs:
           sh scripts/test-bootstrap.sh
           sh scripts/test-pkg.sh
 
+      - name: Restore package compilation state
+        uses: actions/cache@v4
+        with:
+          path: |
+            smithy-nupp/packages/*/build/.nupp-state.json
+            smithy-nupp/packages/*/build/cache
+          key: smithy-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.commit }}-${{ hashFiles('smithy-nupp/packages/**') }}
+          restore-keys: |
+            smithy-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.commit }}-
+
       - name: Check every implemented package
         working-directory: smithy-nupp
         env:
