@@ -141,6 +141,7 @@ checksEachPackageOnce() {
     name=checksEachPackageOnce
     repo=$(make_repo batch "$(pin_json "$STUB_COMMIT")")
     cp "$ROOT/scripts/check-all.sh" "$ROOT/scripts/package-command.sh" "$ROOT/scripts/bootstrap.sh" "$repo/scripts/"
+    cp "$ROOT/.stylua.toml" "$repo/.stylua.toml"
     sh "$repo/scripts/bootstrap.sh" >/dev/null
     mkdir -p "$repo/packages/smithy-model/src" "$repo/packages/smithy-compat/src/smithy/compat"
     touch "$repo/packages/smithy-compat/src/smithy/compat/main.nupp"
