@@ -61,7 +61,11 @@ function golden.render(model)
         for index, member in ipairs(shape.members) do
             names[index] = member.name
         end
-        lines[#lines + 1] = shape.kind .. "\t" .. shape.id:tostring() .. "\t" .. table.concat(names, ",")
+        lines[#lines + 1] = shape.kind
+            .. "\t"
+            .. shape.id:tostring()
+            .. "\t"
+            .. table.concat(names, ",")
         traits(lines, "\t", shape.traits)
         for _, member in ipairs(shape.members) do
             lines[#lines + 1] = "\tmember\t" .. member.name .. "\t" .. member.target:tostring()
@@ -85,11 +89,20 @@ end
 -- Returns the first line where two listings differ, for an assertion message.
 function golden.firstdifference(actual, expected)
     local a, e = {}, {}
-    for line in (actual .. "\n"):gmatch("([^\n]*)\n") do a[#a + 1] = line end
-    for line in (expected .. "\n"):gmatch("([^\n]*)\n") do e[#e + 1] = line end
+    for line in (actual .. "\n"):gmatch("([^\n]*)\n") do
+        a[#a + 1] = line
+    end
+    for line in (expected .. "\n"):gmatch("([^\n]*)\n") do
+        e[#e + 1] = line
+    end
     for index = 1, math.max(#a, #e) do
         if a[index] ~= e[index] then
-            return string.format("line %d: got %q, want %q", index, tostring(a[index]), tostring(e[index]))
+            return string.format(
+                "line %d: got %q, want %q",
+                index,
+                tostring(a[index]),
+                tostring(e[index])
+            )
         end
     end
     return nil

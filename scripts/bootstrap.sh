@@ -6,6 +6,9 @@
 #   sh scripts/bootstrap.sh --force    overwrite every manifest with its generated content
 #   sh scripts/bootstrap.sh --verify   write nothing; exit 1 naming the first drifted manifest
 #
+# Manifests are generated in StyLua's layout (.stylua.toml), so stylua must be
+# on PATH; without it the script exits 69.
+#
 # Nupp resolves imports only from the project root and its include roots, and the
 # manifest has no test-only include key. So each package keeps two lists, its
 # source roots and its test roots, and include is src, then the source roots,
@@ -88,8 +91,19 @@ if [ $# -gt 1 ]; then
     exit 2
 fi
 
+if ! command -v stylua >/dev/null 2>&1; then
+    echo "bootstrap.sh: stylua not found; install it (brew install stylua)" >&2
+    exit 69
+fi
+
+RAW=$(mktemp)
 EXPECTED=$(mktemp)
-trap 'rm -f "$EXPECTED"' EXIT
+trap 'rm -f "$RAW" "$EXPECTED"' EXIT
+
+# Lays out RAW as StyLua would and writes it to EXPECTED.
+format() {
+    stylua --config-path "$ROOT/.stylua.toml" --stdin-filepath nupp.lua - <"$RAW" >"$EXPECTED"
+}
 
 # Applies the mode to one manifest; its content is read from EXPECTED.
 apply() {
@@ -117,11 +131,14 @@ if [ "$mode" != verify ]; then
     mkdir -p "$ROOT/packages" "$ROOT/services/slice"
 fi
 
-root_manifest >"$EXPECTED"
+root_manifest >"$RAW"
+format
 apply nupp.lua
 for pkg in $PACKAGES; do
-    package_manifest "$pkg" >"$EXPECTED"
+    package_manifest "$pkg" >"$RAW"
+    format
     apply "packages/$pkg/nupp.lua"
 done
-slice_manifest >"$EXPECTED"
+slice_manifest >"$RAW"
+format
 apply services/slice/nupp.lua

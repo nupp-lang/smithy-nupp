@@ -17,12 +17,14 @@ fail() {
 WORK="$TMP/repo"
 mkdir -p "$WORK"
 cp -R "$ROOT/scripts" "$WORK/scripts"
+cp "$ROOT/.stylua.toml" "$WORK/.stylua.toml"
 
-# Asserts that a manifest's content is exactly the expected line.
+# Asserts that a manifest's content is the expected line in StyLua's layout.
 expect_manifest() {
     path="$WORK/$1"
     [ -f "$path" ] || fail "$name" "$1 was not written"
-    [ "$(cat "$path")" = "$2" ] || fail "$name" "$1 is '$(cat "$path")', want '$2'"
+    want=$(printf '%s\n' "$2" | stylua --config-path "$ROOT/.stylua.toml" --stdin-filepath nupp.lua -)
+    [ "$(cat "$path")" = "$want" ] || fail "$name" "$1 is '$(cat "$path")', want '$want'"
 }
 
 pkg() {

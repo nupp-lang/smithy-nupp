@@ -55,7 +55,8 @@ function errorfiles.parse(text, path)
             if severity == nil then
                 error(path .. ": not an event line: " .. line)
             end
-            events[#events + 1] = {severity = severity, shape = shape, message = message, id = id:gsub("%s+$", "")}
+            events[#events + 1] =
+                { severity = severity, shape = shape, message = message, id = id:gsub("%s+$", "") }
         end
     end
     return events
@@ -79,7 +80,8 @@ function errorfiles.cases(directory)
                 end
             end
             local errors = directory .. "/" .. name
-            out[#out + 1] = {name = base, paths = paths, expected = errorfiles.parse(readall(errors), errors)}
+            out[#out + 1] =
+                { name = base, paths = paths, expected = errorfiles.parse(readall(errors), errors) }
         end
     end
     return out
@@ -111,7 +113,14 @@ function errorfiles.compare(expected, actual)
             end
         end
         if not found then
-            missing[#missing + 1] = "[" .. want.severity .. "] " .. want.shape .. ": " .. want.message .. " | " .. want.id
+            missing[#missing + 1] = "["
+                .. want.severity
+                .. "] "
+                .. want.shape
+                .. ": "
+                .. want.message
+                .. " | "
+                .. want.id
         end
     end
     for _, event in ipairs(actual) do
