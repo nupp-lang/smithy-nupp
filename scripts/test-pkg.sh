@@ -14,7 +14,7 @@ fail() {
 }
 
 mkdir -p "$TMP/repo/scripts" "$TMP/repo/bin" "$TMP/repo/packages/example"
-cp "$ROOT/scripts/pkg.sh" "$TMP/repo/scripts/pkg.sh"
+cp "$ROOT/scripts/pkg.sh" "$ROOT/scripts/package-command.sh" "$TMP/repo/scripts/"
 LOG="$TMP/compiler.log"
 cat >"$TMP/repo/bin/nupp" <<EOF
 #!/bin/sh
