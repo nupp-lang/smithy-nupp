@@ -17,31 +17,43 @@ jobs:
     timeout-minutes: 45
 
     steps:
+      - name: Read the compiler pin from the Smithy commit under test
+        id: pin
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/nupp.pin.json?ref=$GITHUB_SHA" |
+            jq -er '.compilerCommit | select(test("^[0-9a-f]{40}$"))')
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      # Nupp's prepare action resolves its scripts and caches from the workspace root.
+      - name: Check out the pinned Nupp compiler
+        uses: actions/checkout@v4
+        with:
+          repository: nupp-lang/nupp
+          ref: ${{ steps.pin.outputs.commit }}
+
+      - name: Prepare and cache the pinned compiler
+        uses: ./.github/actions/prepare
+        with:
+          save: 'true'
+
       - name: Check out smithy-nupp
         uses: actions/checkout@v4
+        with:
+          path: smithy-nupp
 
       - name: Run repository shell tests
+        working-directory: smithy-nupp
         run: |
           sh scripts/test-wrapper.sh
           sh scripts/test-bootstrap.sh
           sh scripts/test-pkg.sh
 
-      - name: Check out the pinned Nupp compiler
-        uses: actions/checkout@v4
-        with:
-          repository: nupp-lang/nupp
-          ref: 343b2c5fe2f2deae80253d1e559c3a8e2a4f9e1f
-          path: .nupp-home
-
-      - name: Verify the compiler pin
-        run: |
-          test "$(git -C .nupp-home rev-parse HEAD)" = \
-            "$(sed -n 's/.*"compilerCommit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' nupp.pin.json)"
-
-      - name: Install the pinned compiler's native prerequisites
-        uses: ./.nupp-home/.github/actions/c-assembler
-
       - name: Check every implemented package
+        working-directory: smithy-nupp
         env:
-          NUPP_HOME: ${{ github.workspace }}/.nupp-home
+          NUPP_HOME: ${{ github.workspace }}
         run: sh scripts/check-all.sh
