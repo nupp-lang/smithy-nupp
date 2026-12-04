@@ -58,6 +58,7 @@ jobs:
           path: |
             smithy-nupp/packages/*/build/.nupp-state.json
             smithy-nupp/packages/*/build/cache
+            ~/.cache/nupp/project-pieces
           key: smithy-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.commit }}-${{ hashFiles('smithy-nupp/packages/**') }}
           restore-keys: |
             smithy-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.commit }}-
