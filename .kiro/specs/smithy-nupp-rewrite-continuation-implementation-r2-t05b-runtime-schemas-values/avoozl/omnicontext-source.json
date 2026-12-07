@@ -1,0 +1,157 @@
+{
+  "exporter_version": 9,
+  "source_id": "smithy-nupp",
+  "run_id": "rewrite-smithy-nupp-2026-11-29",
+  "plan_id": "implementation-plan-r2",
+  "plan_path": "planning/implementation-plan-r2/implementation-plan.json",
+  "plan_sha256": "af148cd932f6d47aaf8223ede678b19d078dab0945fb5384248470481b6cd4db",
+  "repository_id": "smithy-nupp",
+  "execution_review": "spec",
+  "task_id_map": {
+    "t05b-runtime-schemas-values": "rw-ab5afae2-g2-t05b-runtime-schemas-values"
+  },
+  "repository_checks": {
+    "plan-sh-2d3c43f03e": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-schema",
+        "check"
+      ],
+      "paths": [
+        "packages/smithy-schema/bench/registry.bench.nupp",
+        "packages/smithy-schema/src/smithy/schema/document.nupp",
+        "packages/smithy-schema/src/smithy/schema/extension.nupp",
+        "packages/smithy-schema/src/smithy/schema/init.nupp",
+        "packages/smithy-schema/src/smithy/schema/operation.nupp",
+        "packages/smithy-schema/src/smithy/schema/registry.nupp",
+        "packages/smithy-schema/src/smithy/schema/schema.nupp",
+        "packages/smithy-schema/src/smithy/schema/serialization.nupp",
+        "packages/smithy-schema/src/smithy/schema/shapes.nupp",
+        "packages/smithy-schema/src/smithy/schema/traits.nupp",
+        "packages/smithy-schema/src/smithy/schema/typeregistry.nupp",
+        "packages/smithy-schema/src/smithy/schema/value.nupp",
+        "packages/smithy-schema/tests/documenttest.nupp",
+        "packages/smithy-schema/tests/extensiontest.nupp",
+        "packages/smithy-schema/tests/identitytest.nupp",
+        "packages/smithy-schema/tests/redactiontest.nupp",
+        "packages/smithy-schema/tests/registrytest.nupp",
+        "packages/smithy-schema/tests/typeregistrytest.nupp",
+        "packages/smithy-schema/tests/valuetest.nupp"
+      ]
+    },
+    "plan-sh-426e1fc58a": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-schema",
+        "bench",
+        "--file",
+        "bench/registry.bench.nupp",
+        "--forks",
+        "12",
+        "--json"
+      ],
+      "paths": [
+        "packages/smithy-schema/bench/registry.bench.nupp",
+        "packages/smithy-schema/src/smithy/schema/document.nupp",
+        "packages/smithy-schema/src/smithy/schema/extension.nupp",
+        "packages/smithy-schema/src/smithy/schema/init.nupp",
+        "packages/smithy-schema/src/smithy/schema/operation.nupp",
+        "packages/smithy-schema/src/smithy/schema/registry.nupp",
+        "packages/smithy-schema/src/smithy/schema/schema.nupp",
+        "packages/smithy-schema/src/smithy/schema/serialization.nupp",
+        "packages/smithy-schema/src/smithy/schema/shapes.nupp",
+        "packages/smithy-schema/src/smithy/schema/traits.nupp",
+        "packages/smithy-schema/src/smithy/schema/typeregistry.nupp",
+        "packages/smithy-schema/src/smithy/schema/value.nupp",
+        "packages/smithy-schema/tests/documenttest.nupp",
+        "packages/smithy-schema/tests/extensiontest.nupp",
+        "packages/smithy-schema/tests/identitytest.nupp",
+        "packages/smithy-schema/tests/redactiontest.nupp",
+        "packages/smithy-schema/tests/registrytest.nupp",
+        "packages/smithy-schema/tests/typeregistrytest.nupp",
+        "packages/smithy-schema/tests/valuetest.nupp"
+      ]
+    },
+    "plan-sh-66e52c8c8c": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-schema",
+        "test"
+      ],
+      "paths": [
+        "packages/smithy-codegen/src/smithy/codegen/client.nupp",
+        "packages/smithy-codegen/tests/clientgentest.nupp",
+        "packages/smithy-codegen/tests/fixtures/golden/slice/client.nupp.golden",
+        "packages/smithy-schema/bench/registry.bench.nupp",
+        "packages/smithy-schema/src/smithy/schema/document.nupp",
+        "packages/smithy-schema/src/smithy/schema/extension.nupp",
+        "packages/smithy-schema/src/smithy/schema/init.nupp",
+        "packages/smithy-schema/src/smithy/schema/operation.nupp",
+        "packages/smithy-schema/src/smithy/schema/registry.nupp",
+        "packages/smithy-schema/src/smithy/schema/schema.nupp",
+        "packages/smithy-schema/src/smithy/schema/serialization.nupp",
+        "packages/smithy-schema/src/smithy/schema/shapes.nupp",
+        "packages/smithy-schema/src/smithy/schema/traits.nupp",
+        "packages/smithy-schema/src/smithy/schema/typeregistry.nupp",
+        "packages/smithy-schema/src/smithy/schema/value.nupp",
+        "packages/smithy-schema/tests/documenttest.nupp",
+        "packages/smithy-schema/tests/extensiontest.nupp",
+        "packages/smithy-schema/tests/identitytest.nupp",
+        "packages/smithy-schema/tests/paritytest.nupp",
+        "packages/smithy-schema/tests/redactiontest.nupp",
+        "packages/smithy-schema/tests/registrytest.nupp",
+        "packages/smithy-schema/tests/typeregistrytest.nupp",
+        "packages/smithy-schema/tests/valuetest.nupp",
+        "services/slice/build/generated/slice/client.nupp",
+        "services/slice/build/generated/slice/config.nupp",
+        "services/slice/build/generated/slice/errors.nupp",
+        "services/slice/build/generated/slice/init.nupp",
+        "services/slice/codegen.json",
+        "services/slice/tests/sliceclienttest.nupp"
+      ]
+    }
+  },
+  "repository_check_tasks": {
+    "plan-sh-2d3c43f03e": [
+      "t05b-runtime-schemas-values"
+    ],
+    "plan-sh-426e1fc58a": [
+      "t05b-runtime-schemas-values"
+    ],
+    "plan-sh-66e52c8c8c": [
+      "t05b-runtime-schemas-values",
+      "t17b-generated-slice-client"
+    ]
+  },
+  "review_task_id_map": {},
+  "parent_spec": "smithy-nupp-rewrite-continuation-implementation-r2",
+  "plan_task_id": "t05b-runtime-schemas-values",
+  "generation": "just-in-time",
+  "generated_by_task_id": "rw-ab5afae2-g2-prepare-1",
+  "depends_on_plan_tasks": [],
+  "governing_inputs": [
+    {
+      "kind": "Target architecture",
+      "path": "architecture/target-architecture-r2/architecture.json",
+      "sha256": "3edab5c742f2ad9409231b1a352a06dad64a9a9a558da76df112a28e598a07b8"
+    },
+    {
+      "kind": "Component design",
+      "path": "design/design-models-r2/design.json",
+      "sha256": "6d7f440f5a0dd17c754d6d23370d3c9bcbfb5562506b5a781bcad3f29bdd291f"
+    },
+    {
+      "kind": "Compatibility evidence",
+      "path": "diagnosis/diagnose-compatibility/result.json",
+      "sha256": "0064882555ffca2990004994b3bf00fc3f3cfeaf22fde91e04b0e28e3e835346"
+    },
+    {
+      "kind": "Compatibility evidence",
+      "path": "diagnosis/diagnose-behavior/result.json",
+      "sha256": "c4ba57e1da23eaf0d6713296bd6c973f08960c59f28416934a78039d3c84db14"
+    }
+  ]
+}
