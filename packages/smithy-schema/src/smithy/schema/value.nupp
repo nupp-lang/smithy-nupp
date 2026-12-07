@@ -33,7 +33,7 @@ const INTEGRAL: {[string]: boolean} = {byte = true, short = true, integer = true
 const NUMERIC: {[string]: boolean} = {byte = true, short = true, integer = true, long = true, float = true, double = true}
 
 -- Which Document family a value is: "struct", "list", "map", "null" or "scalar".
-local function family(value: Document): string
+local function family(value: Document?): string
     if Documents.isNull(value) then
         return "null"
     elseif value is document.StructDocument then
@@ -121,25 +121,26 @@ local function bound(range: Document, name: string): number?
 end
 
 -- A stable text form of a Document, for uniqueItems.
-local function fingerprint(value: Document): string
+local function fingerprint(value: Document?): string
     const f = family(value)
     if f == "null" then
         return "null"
     elseif f == "list" then
         const parts: {string} = {}
-        for index, item in ipairs(value:asList()) do
-            parts[index] = fingerprint(item)
+        const items = (value as Document):asList()
+        for index = 1, (value as Document):size() do
+            parts[index] = fingerprint(items[index])
         end
         return `[${table.concat(parts, ",")}]`
     elseif f == "struct" or f == "map" then
         const names: {string} = {}
-        for _, name in ipairs(value:getMemberNames()) do
+        for _, name in ipairs((value as Document):getMemberNames()) do
             names[#names + 1] = name
         end
         table.sort(names)
         const parts: {string} = {}
         for index, name in ipairs(names) do
-            parts[index] = `${string.format("%q", name)}:${fingerprint(value:getMember(name) as Document)}`
+            parts[index] = `${string.format("%q", name)}:${fingerprint((value as Document):getMember(name))}`
         end
         return `{${table.concat(parts, ",")}}`
     end
@@ -155,7 +156,7 @@ local function constraints(walk: Walk, member: MemberSchema?, schema: Schema, va
         if type(raw) == "string" then
             size = schema.kind == "blob" ? #(raw as string) : utf8.len(raw as string)
         elseif family(value) ~= "scalar" and family(value) ~= "null" then
-            size = family(value) == "list" ? (#value:asList()) : (#value:getMemberNames())
+            size = value:size()
         end
         if size ~= nil then
             const min = bound(length, "min")
@@ -185,8 +186,9 @@ local function constraints(walk: Walk, member: MemberSchema?, schema: Schema, va
     end
     if traitOf(member, schema, "smithy.api#uniqueItems") ~= nil and family(value) == "list" then
         const seen: {[string]: boolean} = {}
-        for _, item in ipairs(value:asList()) do
-            const key = fingerprint(item)
+        const items = value:asList()
+        for index = 1, value:size() do
+            const key = fingerprint(items[index])
             if seen[key] then
                 report(walk, path, "smithy.api#uniqueItems", "The list holds a repeated item")
                 break
@@ -198,8 +200,7 @@ local function constraints(walk: Walk, member: MemberSchema?, schema: Schema, va
 end
 
 local function hasDefault(member: MemberSchema): boolean
-    const value = member:getTrait(TraitKeys.default)
-    return value ~= nil and not Documents.isNull(value)
+    return member:getTrait(TraitKeys.default) ~= nil
 end
 
 local function check(walk: Walk, schema: Schema, member: MemberSchema?, value: Document, path: string, depth: integer): nil
@@ -223,7 +224,7 @@ local function check(walk: Walk, schema: Schema, member: MemberSchema?, value: D
         for _, m in ipairs(schema.members) do
             const v = value:getMember(m.name)
             const at = `${path}.${m.name}`
-            if v == nil or Documents.isNull(v) then
+            if v == nil then
                 if m.required and not hasDefault(m) then
                     report(walk, at, "smithy.api#required", "The member is required")
                 end
@@ -242,14 +243,16 @@ local function check(walk: Walk, schema: Schema, member: MemberSchema?, value: D
             return nil
         end
         const items = value:asList()
-        if #items > walk.limits.maxCollection then
+        const count = value:size()
+        if count > walk.limits.maxCollection then
             report(walk, path, "limits", "The list holds more items than allowed")
             return nil
         end
         const element = schema.members[1]
-        for index, item in ipairs(items) do
+        for index = 1, count do
+            const item = items[index]
             const at = `${path}[${index - 1}]`
-            if Documents.isNull(item) then
+            if item == nil then
                 if not element.sparse then
                     report(walk, at, "smithy.api#sparse", "Only a sparse list holds null")
                 end
@@ -272,8 +275,8 @@ local function check(walk: Walk, schema: Schema, member: MemberSchema?, value: D
         for _, key in ipairs(names) do
             const at = `${path}[${key}]`
             constraints(walk, keyMember, keyMember.target, Documents.of(key), at)
-            const item = value:getMember(key) as Document
-            if Documents.isNull(item) then
+            const item = value:getMember(key)
+            if item == nil then
                 if not valueMember.sparse then
                     report(walk, at, "smithy.api#sparse", "Only a sparse map holds null")
                 end
@@ -312,10 +315,8 @@ end
 
 -- Returns a Document typed by schema with defaults applied to absent structure
 -- members and an undeclared union tag kept under $unknown with its raw Document.
+-- An explicit null stays nil, and keeps its name in a structure or map.
 local function build(schema: Schema, input: Document, depth: integer, limits: ValueLimits): Document
-    if Documents.isNull(input) then
-        return Documents.of(nil, schema)
-    end
     if depth > limits.maxDepth then
         return input
     end
@@ -323,46 +324,64 @@ local function build(schema: Schema, input: Document, depth: integer, limits: Va
     const f = family(input)
     if kind == "structure" and (f == "struct" or f == "map") then
         const members: {[string]: Document} = {}
+        const names: {string} = {}
         for _, name in ipairs(input:getMemberNames()) do
             const m = schema:member(name)
-            const item = input:getMember(name) as Document
-            members[name] = m ~= nil ? build(m.target, item, depth + 1, limits) : item
+            const item = input:getMember(name)
+            names[#names + 1] = name
+            if item ~= nil then
+                members[name] = m ~= nil ? build(m.target, item, depth + 1, limits) : item
+            end
         end
         for _, m in ipairs(schema.members) do
             if input:getMember(m.name) == nil and hasDefault(m) then
                 members[m.name] = build(m.target, m:getTrait(TraitKeys.default) as Document, depth + 1, limits)
+                names[#names + 1] = m.name
             end
         end
-        return Documents.ofStruct(schema, members)
+        return document.structure(schema, members, names)
     elseif kind == "union" and (f == "struct" or f == "map") then
         const members: {[string]: Document} = {}
+        const names: {string} = {}
         for _, name in ipairs(input:getMemberNames()) do
             const m = schema:member(name)
-            const item = input:getMember(name) as Document
+            const item = input:getMember(name)
             if m ~= nil then
-                members[name] = build(m.target, item, depth + 1, limits)
-            elseif name == UNKNOWN then
+                names[#names + 1] = name
+                if item ~= nil then
+                    members[name] = build(m.target, item, depth + 1, limits)
+                end
+            elseif name == UNKNOWN and item ~= nil then
+                names[#names + 1] = UNKNOWN
                 members[UNKNOWN] = item
-            else
+            elseif item ~= nil then
+                names[#names + 1] = UNKNOWN
                 members[UNKNOWN] = Documents.of({tag = Documents.of(name), value = item})
             end
         end
-        return Documents.ofStruct(schema, members)
+        return document.structure(schema, members, names)
     elseif kind == "list" and f == "list" then
         const element = schema.members[1]
-        const items: {Document} = {}
-        for index, item in ipairs(input:asList()) do
-            items[index] = Documents.isNull(item) ? item : build(element.target, item, depth + 1, limits)
+        const source = input:asList()
+        const count = input:size()
+        const items: {Document?} = {}
+        for index = 1, count do
+            const item = source[index]
+            if item ~= nil then
+                items[index] = build(element.target, item, depth + 1, limits)
+            end
         end
-        return document.ListDocument(schemaRef = schema, items = items)
+        return document.ListDocument(schemaRef = schema, items = items, count = count)
     elseif kind == "map" and (f == "map" or f == "struct") then
         const valueMember = schema.members[2]
         const entries: {[string]: Document} = {}
         const order: {string} = {}
         for _, key in ipairs(input:getMemberNames()) do
-            const item = input:getMember(key) as Document
+            const item = input:getMember(key)
             order[#order + 1] = key
-            entries[key] = Documents.isNull(item) ? item : build(valueMember.target, item, depth + 1, limits)
+            if item ~= nil then
+                entries[key] = build(valueMember.target, item, depth + 1, limits)
+            end
         end
         return document.MapDocument(schemaRef = schema, entries = entries, order = order)
     elseif f == "scalar" and kind ~= "document" then
@@ -375,16 +394,16 @@ local function root(schema: Schema): string
     return schema.id.name
 end
 
-local function render(schema: Schema, member: MemberSchema?, value: Document, out: {string}, depth: integer): nil
+local function render(schema: Schema, member: MemberSchema?, value: Document?, out: {string}, depth: integer): nil
     if (member ~= nil and member:hasTrait(TraitKeys.sensitive)) or schema:hasTrait(TraitKeys.sensitive) then
         out[#out + 1] = "***"
         return nil
     end
-    const f = family(value)
-    if f == "null" then
+    if value == nil then
         out[#out + 1] = "null"
         return nil
     end
+    const f = family(value)
     if depth > 64 then
         out[#out + 1] = "..."
         return nil
@@ -393,13 +412,16 @@ local function render(schema: Schema, member: MemberSchema?, value: Document, ou
     if (kind == "structure" or kind == "union") and (f == "struct" or f == "map") then
         out[#out + 1] = `${schema.id.name}{`
         local first = true
+        const listed: {[string]: boolean} = {}
+        for _, name in ipairs(value:getMemberNames()) do
+            listed[name] = true
+        end
         for _, m in ipairs(schema.members) do
-            const v = value:getMember(m.name)
-            if v ~= nil then
+            if listed[m.name] then
                 out[#out + 1] = first ? "" : ", "
                 first = false
                 out[#out + 1] = `${m.name}=`
-                render(m.target, m, v as Document, out, depth + 1)
+                render(m.target, m, value:getMember(m.name), out, depth + 1)
             end
         end
         if value:getMember(UNKNOWN) ~= nil then
@@ -410,9 +432,10 @@ local function render(schema: Schema, member: MemberSchema?, value: Document, ou
     elseif kind == "list" and f == "list" then
         const element = schema.members[1]
         out[#out + 1] = "["
-        for index, item in ipairs(value:asList()) do
+        const items = value:asList()
+        for index = 1, value:size() do
             out[#out + 1] = index > 1 ? ", " : ""
-            render(element.target, element, item, out, depth + 1)
+            render(element.target, element, items[index], out, depth + 1)
         end
         out[#out + 1] = "]"
     elseif kind == "map" and (f == "map" or f == "struct") then
@@ -426,7 +449,7 @@ local function render(schema: Schema, member: MemberSchema?, value: Document, ou
         for index, key in ipairs(keys) do
             out[#out + 1] = index > 1 ? ", " : ""
             out[#out + 1] = `${string.format("%q", key)}=`
-            render(valueMember.target, valueMember, value:getMember(key) as Document, out, depth + 1)
+            render(valueMember.target, valueMember, value:getMember(key), out, depth + 1)
         end
         out[#out + 1] = "}"
     elseif f == "scalar" then
@@ -460,14 +483,33 @@ export record Value
     end
 
     --- Returns a copy of a structure value with changes applied, validating the
-    --- changed members only; the original is unchanged. A change to the null
-    --- Document removes the member.
-    function withCopy(schema: Schema, value: Document, changes: {[string]: Document}): (Document?, {ValidationError})
+    --- changed members only; the original is unchanged. A null is nil and
+    --- cannot sit in the changes table, so cleared names the members to make
+    --- absent.
+    function withCopy(schema: Schema, value: Document, changes: {[string]: Document}, cleared: {string}?): (Document?, {ValidationError})
         const members: {[string]: Document} = {}
+        const present: {[string]: boolean} = {}
         for _, name in ipairs(value:getMemberNames()) do
-            members[name] = value:getMember(name) as Document
+            present[name] = true
+            const item = value:getMember(name)
+            if item ~= nil then
+                members[name] = item
+            end
         end
         const walk = Walk(limits = ValueLimits(), errors = {})
+        for _, name in ipairs(cleared ?? {}) do
+            const m = schema:member(name)
+            const at = `${root(schema)}.${name}`
+            if m == nil then
+                report(walk, at, "member", "The structure does not declare this member")
+            else
+                members[name] = nil
+                present[name] = nil
+                if m.required and not hasDefault(m) then
+                    report(walk, at, "smithy.api#required", "The member is required")
+                end
+            end
+        end
         const names: {string} = {}
         for name in pairs(changes) do
             names[#names + 1] = name
@@ -479,21 +521,21 @@ export record Value
             const at = `${root(schema)}.${name}`
             if m == nil then
                 report(walk, at, "member", "The structure does not declare this member")
-            elseif Documents.isNull(change) then
-                members[name] = nil
-                if m.required and not hasDefault(m) then
-                    report(walk, at, "smithy.api#required", "The member is required")
-                end
             else
                 const built = build(m.target, change, 2, walk.limits)
                 members[name] = built
+                present[name] = true
                 check(walk, m.target, m, built, at, 2)
             end
         end
         if #walk.errors > 0 then
             return nil, walk.errors
         end
-        return Documents.ofStruct(schema, members), walk.errors
+        const listed: {string} = {}
+        for name in pairs(present) do
+            listed[#listed + 1] = name
+        end
+        return document.structure(schema, members, listed), walk.errors
     end
 
     --- Renders a value for logs with every sensitive member, or member of a

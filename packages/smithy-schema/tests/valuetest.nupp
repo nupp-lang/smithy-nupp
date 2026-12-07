@@ -52,7 +52,9 @@ function suite.validatesRequiredDefaultConstraintSparseNull(): nil
     const value = built as schema.Document
     test.eq(rawequal(value:schema(), item), true)
     test.eq(member(value, "count"):asNumber(), 0)
-    test.eq(D.isNull(member(member(value, "notes"), "a")), true)
+    -- An explicit null in a sparse map is a listed name with a nil value.
+    test.eq(member(value, "notes"):getMember("a"), nil)
+    test.eq(table.concat(member(value, "notes"):getMemberNames(), ","), "a,b")
     test.eq(member(member(value, "notes"), "b"):asString(), "x")
     test.eq(value:getMember("name"), nil)
     const kept = schema.Value.construct(item, D.of({id = "abc", count = 3}), LIMITS) as schema.Document
@@ -96,7 +98,7 @@ function suite.withCopyRevalidates(): nil
     const bad, errors = schema.Value.withCopy(item, original, {count = D.of(99)})
     test.eq(bad, nil)
     test.eq(traitsOf(errors), "Item.count:smithy.api#range")
-    const _, cleared = schema.Value.withCopy(item, original, {id = D.of(nil)})
+    const _, cleared = schema.Value.withCopy(item, original, {}, {"id"})
     test.eq(traitsOf(cleared), "Item.id:smithy.api#required")
     test.eq(member(original, "count"):asNumber(), 0)
 end

@@ -41,7 +41,7 @@
     { "name": "ValidationError", "signature": "const = value.ValidationError" },
     { "name": "ValidationError", "signature": "type = record { @readonly path: string; @readonly trait: string; @readonly message: string }" },
     { "name": "Value", "signature": "const = value.Value" },
-    { "name": "Value", "signature": "type = record { function validate(schema: Schema, value: Document, limits: ValueLimits): {ValidationError}; function construct(schema: Schema, input: Document, limits: ValueLimits): (Document?, {ValidationError}); function withCopy(schema: Schema, value: Document, changes: {[string]: Document}): (Document?, {ValidationError}); function redact(schema: Schema, value: Document): string }" },
+    { "name": "Value", "signature": "type = record { function validate(schema: Schema, value: Document, limits: ValueLimits): {ValidationError}; function construct(schema: Schema, input: Document, limits: ValueLimits): (Document?, {ValidationError}); function withCopy(schema: Schema, value: Document, changes: {[string]: Document}, cleared: {string}?): (Document?, {ValidationError}); function redact(schema: Schema, value: Document): string }" },
     { "name": "ValueLimits", "signature": "const = value.ValueLimits" },
     { "name": "ValueLimits", "signature": "type = record { @readonly maxDepth: integer = 64; @readonly maxStringBytes: integer = 1048576; @readonly maxCollection: integer = 100000 }" }
   ]

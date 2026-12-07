@@ -86,13 +86,20 @@ local function shell(d: SchemaDescriptor, wrapped: model.TraitMap): Schema?
     return nil
 end
 
--- Returns the traits with every raw value wrapped as an untyped Document.
+-- Returns the traits with every raw value wrapped as an untyped Document. A
+-- null is nil, so a trait whose value is JSON null is left out: Smithy reads
+-- `default: null` as no default, and no runtime trait means anything else by it.
 local function wrap(raw: model.TraitMap): model.TraitMap
+    const order: {string} = {}
     const values: {[string]: any} = {}
     for _, id in ipairs(raw.order) do
-        values[id] = Documents.of(raw.values[id])
+        const value = raw.values[id]
+        if value ~= serde.json.NULL then
+            order[#order + 1] = id
+            values[id] = Documents.of(value)
+        end
     end
-    return model.TraitMap(order = raw.order, values = values)
+    return model.TraitMap(order = order, values = values)
 end
 
 -- Decodes the predefined trait keys once; a wrong-typed value fails the build.

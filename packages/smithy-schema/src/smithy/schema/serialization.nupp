@@ -111,16 +111,25 @@ end
 
 --- Untyped or schema-typed data with its Schema, with the method names and
 --- meanings of Smithy-Java's Document. smithy.schema.document re-exports it
---- and holds one implementation per kind.
+--- and holds one record per type. A null is nil; asList may hold nil items,
+--- and getMemberNames lists a member whose value is an explicit null.
 export interface Document is SerializableShape
     schema: function(self): Schema?
     type: function(self): model.ShapeKind
     asBoolean: function(self): boolean
     asNumber: function(self): number
+    asByte: function(self): integer
+    asShort: function(self): integer
+    asInteger: function(self): integer
+    asLong: function(self): integer
+    asFloat: function(self): number
+    asDouble: function(self): number
+    asBigInteger: function(self): string
+    asBigDecimal: function(self): string
     asString: function(self): string
     asBlob: function(self): string
     asTimestamp: function(self): number
-    asList: function(self): {Document}
+    asList: function(self): {Document?}
     asStringMap: function(self): {[string]: Document}
     getMember: function(self, name: string): Document?
     getMemberNames: function(self): {string}

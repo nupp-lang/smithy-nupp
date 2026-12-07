@@ -253,7 +253,7 @@ function suite.documentHoldsSchemaAndAccessors(): nil
     const tags = member(value, "tags")
     test.eq(rawequal(tags:schema(), get(built, "example.catalog#Tags")), true)
     test.eq(tags:size(), 2)
-    test.eq(tags:asList()[2]:asString(), "b")
+    test.eq((tags:asList()[2] as schema.Document):asString(), "b")
     test.eq((member(value, "notes"):asStringMap().k as schema.Document):asString(), "v")
     test.eq(member(value, "count"):asNumber(), 3)
     test.eq(member(value, "count"):type(), "integer")
@@ -269,9 +269,76 @@ function suite.documentHoldsSchemaAndAccessors(): nil
     test.eq(D.of(serde.json.asarray({1})):type(), "list")
     test.eq(D.of({a = 1}):type(), "map")
     test.eq(D.of({a = 1}):schema(), nil)
-    test.eq(D.isNull(D.of(nil)), true)
+    -- A null is nil: inside a list it is a nil item the size still counts.
+    const sparse = D.of(serde.json.asarray({1, serde.json.NULL, 3}))
+    test.eq(sparse:size(), 3)
+    test.eq(sparse:asList()[2], nil)
+    test.eq(D.isNull(sparse:asList()[2]), true)
+    test.raises(function(): nil
+        D.of(nil)
+    end)
     test.eq((D.of({__type = "example.catalog#Item"}):discriminator() as model.ShapeId):tostring(), "example.catalog#Item")
     test.eq(D.of("x"):discriminator(), nil)
+    -- One record per type, each typed by its schema, as in Smithy-Java.
+    local function typed(raw: any, text: string): schema.Document
+        return D.of(raw, get(built, text))
+    end
+    test.eq(typed(7, "smithy.api#Byte"):type(), "byte")
+    test.eq(typed(7, "smithy.api#Short"):type(), "short")
+    test.eq(typed(7, "smithy.api#Long"):type(), "long")
+    test.eq(typed(1.5, "smithy.api#Float"):type(), "float")
+    test.eq(typed("12345678901234567890", "smithy.api#BigInteger"):type(), "bigInteger")
+    test.eq(typed("1.25", "smithy.api#BigDecimal"):type(), "bigDecimal")
+    test.eq(typed("AQID", "smithy.api#Blob"):type(), "blob")
+    test.eq(typed(1700000000, "smithy.api#Timestamp"):type(), "timestamp")
+    test.eq(rawequal(typed(7, "smithy.api#Byte"):schema(), get(built, "smithy.api#Byte")), true)
+    -- A value that does not fit its type stays untyped, for validation to report.
+    test.eq(typed(300, "smithy.api#Byte"):type(), "long")
+    test.eq(typed(300, "smithy.api#Byte"):schema(), nil)
+
+    -- Typed getters convert between number types and check the range.
+    const long = D.of(3000000000)
+    test.eq(long:asLong(), 3000000000)
+    test.eq(long:asDouble(), 3000000000)
+    test.eq(long:asBigInteger(), "3000000000")
+    test.eq(long:asBigDecimal(), "3000000000")
+    test.contains(test.raises(function(): nil
+        long:asInteger()
+    end).message, "out of range for a integer")
+    test.eq(D.of(100):asByte(), 100)
+    test.raises(function(): nil
+        D.of(300):asByte()
+    end)
+    test.raises(function(): nil
+        D.of(40000):asShort()
+    end)
+    test.eq(D.of(1.9):asInteger(), 1)
+    test.eq(D.of(-1.9):asInteger(), -1)
+    test.raises(function(): nil
+        D.of(1e300):asFloat()
+    end)
+    test.raises(function(): nil
+        D.of(1e300):asLong()
+    end)
+    const big = typed("12345678901234567890", "smithy.api#BigInteger")
+    test.eq(big:asBigInteger(), "12345678901234567890")
+    test.eq(big:asBigDecimal(), "12345678901234567890")
+    test.raises(function(): nil
+        big:asLong()
+    end)
+    test.eq(typed("1.25", "smithy.api#BigDecimal"):asDouble(), 1.25)
+    test.eq(typed("2.75", "smithy.api#BigDecimal"):asBigInteger(), "2")
+    -- A getter that does not fit the record's type fails with a mismatch.
+    test.eq(test.raises(function(): nil
+        D.of("x"):asInteger()
+    end).trait, "type")
+    test.eq(test.raises(function(): nil
+        D.of(true):asString()
+    end).trait, "type")
+    test.eq(test.raises(function(): nil
+        D.of(1):asBoolean()
+    end).trait, "type")
+
     -- An untyped Document writes itself through the prelude document schema.
     test.eq(calls(function(r: Recorder): nil
         D.of({a = true}):serialize(r)
