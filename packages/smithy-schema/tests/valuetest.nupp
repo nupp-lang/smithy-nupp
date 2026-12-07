@@ -1,0 +1,106 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+local suite = {}
+
+const NULL = serde.json.NULL
+const LIMITS = schema.ValueLimits()
+const D = schema.Document
+
+const CATALOG = "tests/fixtures/catalog.json"
+
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`missing fixture: ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function registry(): schema.SchemaRegistry
+    const loaded = model.ModelAssembler.create(model.LoadOptions(declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("catalog.json", read(CATALOG)):assemble():unwrap()
+    return schema.SchemaRegistry.fromModel(loaded) as schema.SchemaRegistry
+end
+
+local function get(built: schema.SchemaRegistry, text: string): schema.Schema
+    return built:get(model.ShapeId.parse(text) as model.ShapeId) as schema.Schema
+end
+
+local function traitsOf(errors: {schema.ValidationError}): string
+    const out: {string} = {}
+    for index, problem in ipairs(errors) do
+        out[index] = `${problem.path}:${problem.trait}`
+    end
+    table.sort(out)
+    return table.concat(out, " ")
+end
+
+local function member(value: schema.Document, name: string): schema.Document
+    return value:getMember(name) as schema.Document
+end
+
+function suite.validatesRequiredDefaultConstraintSparseNull(): nil
+    const item = get(registry(), "example.catalog#Item")
+    const missing = schema.Value.validate(item, D.of({name = "x"}), LIMITS)
+    test.eq(traitsOf(missing), "Item.id:smithy.api#required")
+
+    const built, none = schema.Value.construct(item, D.of({id = "abc", notes = {a = NULL, b = "x"}, tags = serde.json.asarray({"t"})}), LIMITS)
+    test.eq(#none, 0)
+    const value = built as schema.Document
+    test.eq(rawequal(value:schema(), item), true)
+    test.eq(member(value, "count"):asNumber(), 0)
+    -- An explicit null in a sparse map is a listed name with a nil value.
+    test.eq(member(value, "notes"):getMember("a"), nil)
+    test.eq(table.concat(member(value, "notes"):getMemberNames(), ","), "a,b")
+    test.eq(member(member(value, "notes"), "b"):asString(), "x")
+    test.eq(value:getMember("name"), nil)
+    const kept = schema.Value.construct(item, D.of({id = "abc", count = 3}), LIMITS) as schema.Document
+    test.eq(member(kept, "count"):asNumber(), 3)
+
+    -- A dense list refuses null; length, pattern and range are all reported in one pass.
+    const errors = schema.Value.validate(item, D.of({id = "A", count = 11, tags = serde.json.asarray({"a", NULL})}), LIMITS)
+    test.eq(traitsOf(errors), "Item.count:smithy.api#range Item.id:smithy.api#length Item.id:smithy.api#pattern Item.tags[1]:smithy.api#sparse")
+    const _, refused = schema.Value.construct(item, D.of({id = 7}), LIMITS)
+    test.eq(traitsOf(refused), "Item.id:type")
+    const deep = schema.Value.validate(item, D.of({id = "ab", parent = {id = "ab", parent = {id = "ab"}}}), schema.ValueLimits(maxDepth = 2, maxStringBytes = 64, maxCollection = 4))
+    test.eq(traitsOf(deep), "Item.parent.id:limits Item.parent.parent:limits")
+end
+
+function suite.preservesUnknownVariantAndOpenEnum(): nil
+    const item = get(registry(), "example.catalog#Item")
+    const built, errors = schema.Value.construct(item, D.of({id = "ab", shape = {triangle = {sides = 3}}, color = "blue"}), LIMITS)
+    test.eq(#errors, 0)
+    const value = built as schema.Document
+    const shape = member(value, "shape")
+    test.eq(member(member(shape, "$unknown"), "tag"):asString(), "triangle")
+    test.eq(member(member(member(shape, "$unknown"), "value"), "sides"):asNumber(), 3)
+    test.eq(shape:getMember("triangle"), nil)
+    test.eq(member(value, "color"):asString(), "blue")
+    const known = schema.Value.construct(item, D.of({id = "ab", shape = {circle = 2}, color = "red"}), LIMITS) as schema.Document
+    test.eq(member(member(known, "shape"), "circle"):asNumber(), 2)
+    const _, two = schema.Value.construct(item, D.of({id = "ab", shape = {circle = 1, square = 2}}), LIMITS)
+    test.eq(traitsOf(two), "Item.shape:union")
+end
+
+function suite.withCopyRevalidates(): nil
+    const item = get(registry(), "example.catalog#Item")
+    const made, madeErrors = schema.Value.construct(item, D.of({id = "ab", name = "first"}), LIMITS)
+    test.eq(#madeErrors, 0)
+    const original = made as schema.Document
+    const changed, none = schema.Value.withCopy(item, original, {name = D.of("second")})
+    test.eq(#none, 0)
+    test.eq(member(changed as schema.Document, "name"):asString(), "second")
+    test.eq(member(changed as schema.Document, "id"):asString(), "ab")
+    test.eq(member(original, "name"):asString(), "first")
+    const bad, errors = schema.Value.withCopy(item, original, {count = D.of(99)})
+    test.eq(bad, nil)
+    test.eq(traitsOf(errors), "Item.count:smithy.api#range")
+    const _, cleared = schema.Value.withCopy(item, original, {}, {"id"})
+    test.eq(traitsOf(cleared), "Item.id:smithy.api#required")
+    test.eq(member(original, "count"):asNumber(), 0)
+end
+
+return suite

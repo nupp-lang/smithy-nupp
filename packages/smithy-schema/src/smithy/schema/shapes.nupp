@@ -1,0 +1,101 @@
+--[[
+The concrete schema records for each shape family. Only the registry builds
+them; everything else reads them through Schema.
+]]
+module smithy.schema.shapes
+
+const model = require("smithy.model")
+const {type Schema, type MemberSchema} = require("smithy.schema.schema")
+const extensions = require("smithy.schema.extension")
+const {type Document} = require("smithy.schema.serialization")
+
+--- blob, boolean, numbers, string, timestamp, document, and the service,
+--- resource and operation shapes: no members.
+export record SimpleSchema is Schema
+    @readonly id: model.ShapeId
+    @readonly kind: model.ShapeKind
+    @readonly traits: model.TraitMap
+    @readonly members: {MemberSchema}
+    @readonly nameIndex: {[string]: integer}
+    @readonly slots: {[any]: extensions.ExtensionSlot}
+end
+
+--- A structure: ordered members and a name-to-index map.
+export record StructSchema is Schema
+    @readonly id: model.ShapeId
+    @readonly kind: model.ShapeKind
+    @readonly traits: model.TraitMap
+    @readonly members: {MemberSchema}
+    @readonly nameIndex: {[string]: integer}
+    @readonly slots: {[any]: extensions.ExtensionSlot}
+end
+
+--- A union: exactly one variant is set; an unknown tag is kept as $unknown.
+export record UnionSchema is Schema
+    @readonly id: model.ShapeId
+    @readonly kind: model.ShapeKind
+    @readonly traits: model.TraitMap
+    @readonly members: {MemberSchema}
+    @readonly nameIndex: {[string]: integer}
+    @readonly slots: {[any]: extensions.ExtensionSlot}
+end
+
+--- A list: one value member (members[1]) and whether it is sparse.
+export record ListSchema is Schema
+    @readonly id: model.ShapeId
+    @readonly kind: model.ShapeKind
+    @readonly traits: model.TraitMap
+    @readonly members: {MemberSchema}
+    @readonly nameIndex: {[string]: integer}
+    @readonly slots: {[any]: extensions.ExtensionSlot}
+    @readonly sparse: boolean
+
+    --- Returns the value member.
+    function value(self): MemberSchema
+        return self.members[1]
+    end
+end
+
+--- A map: key member (members[1]), value member (members[2]), and whether it is sparse.
+export record MapSchema is Schema
+    @readonly id: model.ShapeId
+    @readonly kind: model.ShapeKind
+    @readonly traits: model.TraitMap
+    @readonly members: {MemberSchema}
+    @readonly nameIndex: {[string]: integer}
+    @readonly slots: {[any]: extensions.ExtensionSlot}
+    @readonly sparse: boolean
+
+    --- Returns the key member.
+    function key(self): MemberSchema
+        return self.members[1]
+    end
+
+    --- Returns the value member.
+    function value(self): MemberSchema
+        return self.members[2]
+    end
+end
+
+--- An enum or intEnum: its values by member name in declaration order. Client
+--- enums are open, so an unknown value is kept unchanged.
+export record EnumSchema is Schema
+    @readonly id: model.ShapeId
+    @readonly kind: model.ShapeKind
+    @readonly traits: model.TraitMap
+    @readonly members: {MemberSchema}
+    @readonly nameIndex: {[string]: integer}
+    @readonly slots: {[any]: extensions.ExtensionSlot}
+    @readonly values: {[string]: Document}
+    @readonly open: boolean
+end
+
+--- smithy.api#Unit: no members, shared by every operation that uses it.
+export record UnitSchema is Schema
+    @readonly id: model.ShapeId
+    @readonly kind: model.ShapeKind
+    @readonly traits: model.TraitMap
+    @readonly members: {MemberSchema}
+    @readonly nameIndex: {[string]: integer}
+    @readonly slots: {[any]: extensions.ExtensionSlot}
+end

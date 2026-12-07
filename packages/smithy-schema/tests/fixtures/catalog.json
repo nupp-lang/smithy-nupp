@@ -1,0 +1,163 @@
+{
+    "smithy": "2.0",
+    "shapes": {
+        "example.catalog#Catalog": {
+            "type": "service",
+            "version": "2026-12-03",
+            "operations": [
+                {
+                    "target": "example.catalog#PutItem"
+                },
+                {
+                    "target": "example.catalog#Ping"
+                }
+            ],
+            "traits": {
+                "aws.auth#sigv4": {
+                    "name": "catalog"
+                }
+            }
+        },
+        "example.catalog#PutItem": {
+            "type": "operation",
+            "input": {
+                "target": "example.catalog#Item"
+            },
+            "output": {
+                "target": "smithy.api#Unit"
+            },
+            "errors": [
+                {
+                    "target": "example.catalog#Invalid"
+                }
+            ]
+        },
+        "example.catalog#Ping": {
+            "type": "operation"
+        },
+        "example.catalog#Item": {
+            "type": "structure",
+            "members": {
+                "id": {
+                    "target": "example.catalog#ItemId",
+                    "traits": {
+                        "smithy.api#required": {}
+                    }
+                },
+                "name": {
+                    "target": "example.catalog#Name",
+                    "traits": {
+                        "smithy.api#jsonName": "itemName"
+                    }
+                },
+                "count": {
+                    "target": "smithy.api#Integer",
+                    "traits": {
+                        "smithy.api#default": 0,
+                        "smithy.api#range": {
+                            "min": 0,
+                            "max": 10
+                        }
+                    }
+                },
+                "secret": {
+                    "target": "smithy.api#String",
+                    "traits": {
+                        "smithy.api#sensitive": {}
+                    }
+                },
+                "tags": {
+                    "target": "example.catalog#Tags"
+                },
+                "notes": {
+                    "target": "example.catalog#Notes"
+                },
+                "parent": {
+                    "target": "example.catalog#Item"
+                },
+                "shape": {
+                    "target": "example.catalog#Shape"
+                },
+                "color": {
+                    "target": "example.catalog#Color"
+                },
+                "token": {
+                    "target": "example.catalog#Token"
+                }
+            }
+        },
+        "example.catalog#ItemId": {
+            "type": "string",
+            "traits": {
+                "smithy.api#pattern": "^[a-z]+$",
+                "smithy.api#length": {
+                    "min": 2,
+                    "max": 8
+                }
+            }
+        },
+        "example.catalog#Name": {
+            "type": "string",
+            "traits": {
+                "smithy.api#jsonName": "fromTarget"
+            }
+        },
+        "example.catalog#Token": {
+            "type": "string",
+            "traits": {
+                "smithy.api#sensitive": {}
+            }
+        },
+        "example.catalog#Tags": {
+            "type": "list",
+            "member": {
+                "target": "smithy.api#String"
+            }
+        },
+        "example.catalog#Notes": {
+            "type": "map",
+            "key": {
+                "target": "smithy.api#String"
+            },
+            "value": {
+                "target": "smithy.api#String"
+            },
+            "traits": {
+                "smithy.api#sparse": {}
+            }
+        },
+        "example.catalog#Shape": {
+            "type": "union",
+            "members": {
+                "circle": {
+                    "target": "smithy.api#Integer"
+                },
+                "square": {
+                    "target": "smithy.api#Integer"
+                }
+            }
+        },
+        "example.catalog#Color": {
+            "type": "enum",
+            "members": {
+                "RED": {
+                    "target": "smithy.api#Unit",
+                    "traits": {
+                        "smithy.api#enumValue": "red"
+                    }
+                }
+            }
+        },
+        "example.catalog#Invalid": {
+            "type": "structure",
+            "members": {
+                "message": {
+                    "target": "smithy.api#String"
+                }
+            },
+            "traits": {
+                "smithy.api#error": "client"
+            }
+        }
+    }
+}

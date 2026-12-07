@@ -1,0 +1,143 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+local suite = {}
+
+const D = schema.Document
+
+const CATALOG = "tests/fixtures/catalog.json"
+
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`missing fixture: ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function registry(): schema.SchemaRegistry
+    const loaded = model.ModelAssembler.create(model.LoadOptions(declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("catalog.json", read(CATALOG)):assemble():unwrap()
+    return schema.SchemaRegistry.fromModel(loaded) as schema.SchemaRegistry
+end
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+-- A generated error record: its schema, its message, and which registry built it.
+local record Built is schema.SerializableStruct
+    @readonly shape: schema.Schema
+    @readonly origin: string
+    @readonly message: string?
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+
+    function serializeMembers(self, _: schema.ShapeSerializer): nil
+        return nil
+    end
+end
+
+local record Builder is schema.ShapeBuilder<schema.SerializableStruct>, schema.StructMemberConsumer<Builder>
+    shape: schema.Schema
+    origin: string
+    message: string?
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+
+    function deserialize(self, deserializer: schema.ShapeDeserializer): schema.ShapeBuilder<schema.SerializableStruct>
+        deserializer:readStruct(self.shape, self, self)
+        return self
+    end
+
+    function accept(self, state: Builder, m: schema.MemberSchema, deserializer: schema.ShapeDeserializer): nil
+        state:setMemberValue(m, deserializer:readString(m))
+        return nil
+    end
+
+    function unknownMember(self, _: Builder, _: string): nil
+        return nil
+    end
+
+    function setMemberValue(self, m: schema.MemberSchema, value: any): nil
+        if m.name == "message" then
+            self.message = value as string
+        end
+        return nil
+    end
+
+    function errorCorrection(self): schema.ShapeBuilder<schema.SerializableStruct>
+        return self
+    end
+
+    function build(self): schema.SerializableStruct
+        return Built(shape = self.shape, origin = self.origin, message = self.message)
+    end
+end
+
+local function factory(shape: schema.Schema, origin: string): function(): schema.ShapeBuilder<schema.SerializableStruct>
+    return function(): schema.ShapeBuilder<schema.SerializableStruct>
+        return Builder(shape = shape, origin = origin)
+    end
+end
+
+function suite.perInstanceRegistriesShareNothing(): nil
+    const schemas = registry()
+    const invalidId = id("example.catalog#Invalid")
+    const invalid = schemas:get(invalidId) as schema.Schema
+    const one = schema.TypeRegistry.builder():putType(invalidId, factory(invalid, "one")):build()
+    const two = schema.TypeRegistry.builder():build()
+    test.eq(one:contains(invalidId), true)
+    test.eq(two:contains(invalidId), false)
+    test.eq(two:createBuilder(invalidId), nil)
+    test.eq(rawequal(one:createBuilder(invalidId), one:createBuilder(invalidId)), false)
+    test.eq(one:createBuilder(id("example.catalog#Item")), nil)
+    -- Two clients built from the same factories still hold separate tables.
+    const again = schema.TypeRegistry.builder():putType(invalidId, factory(invalid, "again")):build()
+    test.eq(rawequal(one.factories, again.factories), false)
+    test.eq((one:createBuilder(invalidId) as Builder).origin, "one")
+    test.eq((again:createBuilder(invalidId) as Builder).origin, "again")
+    test.raises(function(): nil
+        schema.TypeRegistry.builder():putType(invalidId, factory(invalid, "a")):putType(invalidId, factory(invalid, "b"))
+    end, "duplicate%-id")
+
+    -- deserialize reads the discriminator and builds through asShape.
+    const error = D.ofStruct(invalid, {message = D.of("bad input")})
+    const value = one:deserialize(error) as Built
+    test.eq(value.origin, "one")
+    test.eq(value.message, "bad input")
+    test.eq(two:deserialize(error), nil)
+    test.eq(one:deserialize(D.of({__type = "example.catalog#Invalid", message = "untyped"})) ~= nil, true)
+    test.eq(one:deserialize(D.of("no discriminator")), nil)
+end
+
+function suite.composeAsksFirstThenSecond(): nil
+    const schemas = registry()
+    const invalidId = id("example.catalog#Invalid")
+    const itemId = id("example.catalog#Item")
+    const invalid = schemas:get(invalidId) as schema.Schema
+    const item = schemas:get(itemId) as schema.Schema
+    const first = schema.TypeRegistry.builder():putType(invalidId, factory(invalid, "first")):build()
+    const second = schema.TypeRegistry.builder()
+        :putType(invalidId, factory(invalid, "second"))
+        :putType(itemId, factory(item, "second"))
+        :build()
+    const composed = schema.TypeRegistry.compose(first, second)
+    test.eq((composed:createBuilder(invalidId) as Builder).origin, "first")
+    test.eq((composed:createBuilder(itemId) as Builder).origin, "second")
+    test.eq(composed:contains(itemId), true)
+    test.eq(composed:createBuilder(id("example.catalog#Missing")), nil)
+    test.eq(composed:contains(id("example.catalog#Missing")), false)
+    -- Neither input changes.
+    test.eq(first:contains(itemId), false)
+    test.eq((second:createBuilder(invalidId) as Builder).origin, "second")
+    test.eq(((composed:deserialize(D.ofStruct(invalid, {})) as Built)).origin, "first")
+end
+
+return suite
