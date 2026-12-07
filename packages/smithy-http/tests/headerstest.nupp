@@ -1,0 +1,77 @@
+local test = require("assert")
+const http = require("smithy.http")
+local suite = {}
+
+const SECRET = "planted-secret-91c2"
+
+function suite.rejectsInvalidNamesAndValues(): nil
+    const cases: {{name: string, value: string, kind: string, offset: integer}} = {
+        {name = "bad name", value = "v", kind = "InvalidName", offset = 4},
+        {name = "x-a", value = `${SECRET}\rmore`, kind = "InvalidValue", offset = #SECRET + 1},
+        {name = "x-a", value = `${SECRET}\n`, kind = "InvalidValue", offset = #SECRET + 1},
+        {name = "x-a", value = `a\0b`, kind = "InvalidValue", offset = 2},
+        {name = "", value = "v", kind = "InvalidName", offset = 1},
+    }
+    for _, case in ipairs(cases) do
+        const headers, problem = http.Headers.of({{case.name, case.value}})
+        test.eq(headers, nil)
+        test.eq(problem?.kind, case.kind)
+        test.eq(problem?.offset, case.offset)
+        test.eq(tostring(problem):find(SECRET, 1, true), nil)
+    end
+    -- The receiver of a refused with is unchanged.
+    const base = http.Headers.of({{"x-a", "1"}}) as http.Headers
+    const _, refused = base:with("x a", "2")
+    test.eq(refused?.kind, "InvalidName")
+    test.eq(#base:all("x-a"), 1)
+end
+
+function suite.keepsRepeatedValuesInOrder(): nil
+    local headers = http.Headers.empty()
+    for index, name in ipairs({"X-A", "x-a", "X-A"}) do
+        headers = headers:with(name, tostring(index)) as http.Headers
+    end
+    test.eq(table.concat(headers:all("x-a"), ","), "1,2,3")
+    test.eq(table.concat(headers:all("X-a"), ","), "1,2,3")
+    test.eq(#headers.names, 1)
+    test.eq(headers.names[1], "x-a")
+    test.eq(headers:joined("x-a"), "1, 2, 3")
+    test.eq(headers:get("X-A"), "1")
+    test.eq(headers:get("missing"), nil)
+    test.eq(#headers:all("missing"), 0)
+    const fewer = headers:without("X-A")
+    test.eq(fewer:get("x-a"), nil)
+    test.eq(headers:get("x-a"), "1")
+    test.eq(rawequal(http.Headers.of({}), http.Headers.empty()), true)
+end
+
+function suite.redactsSensitiveHeaders(): nil
+    const headers = http.Headers.of({
+        {"Authorization", SECRET}, {"Cookie", SECRET}, {"Proxy-Authorization", SECRET},
+        {"X-Amz-Security-Token", SECRET}, {"Set-Cookie", SECRET}, {"x-visible", "shown"},
+    }) as http.Headers
+    const text = tostring(headers)
+    test.eq(text:find(SECRET, 1, true), nil)
+    test.contains(text, "authorization: ***")
+    test.contains(text, "cookie: ***")
+    test.contains(text, "proxy-authorization: ***")
+    test.contains(text, "x-amz-security-token: ***")
+    test.contains(text, "x-visible: shown")
+
+    const builder = http.HttpRequestBuilder("GET", io.URI.of("https://example.com/") as io.URI)
+    builder:setPath("/items/a b")
+    builder:addQuery("X-Amz-Signature", SECRET)
+    test.eq(builder:addHeader("Authorization", SECRET), nil)
+    const request = builder:build() as http.HttpRequest
+    test.eq(request.uri:path(), "/items/a%20b")
+    test.eq(tostring(request):find(SECRET, 1, true), nil)
+    test.contains(tostring(request), "GET example.com/items/a%20b")
+
+    const failure = http.TransportError(kind = "Reset", transfer = http.TransferState.notSent(), host = "example.com", cause = SECRET)
+    test.eq(tostring(failure):find(SECRET, 1, true), nil)
+    test.eq(tostring(failure), "TransportError{Reset example.com before-send}")
+    const proxy = http.ProxySettings(url = `http://user:${SECRET}@proxy.example:8080`, credentials = SECRET)
+    test.eq(tostring(proxy):find(SECRET, 1, true), nil)
+end
+
+return suite

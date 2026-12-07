@@ -1,0 +1,16 @@
+--[[
+EventStreamUnsupported: the named error for the event-stream exclusion of the
+first milestone.
+]]
+module smithy.http.eventstream
+
+--- An operation whose streaming member targets an event stream.
+export record EventStreamUnsupported
+    @readonly operation: string
+    @readonly member: string
+    metamethod __tostring: function(self): string
+end
+
+EventStreamUnsupported.__tostring = function(self: EventStreamUnsupported): string
+    return `${self.operation} member ${self.member} is an event stream; neither Nupp HTTP transport speaks HTTP/2, and event streams are outside this milestone`
+end

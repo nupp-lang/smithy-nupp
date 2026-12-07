@@ -1,0 +1,104 @@
+--[[
+The HttpTransport contract, its options and its errors. They live in
+smithy.http so the contract does not depend on smithy.transport, which
+re-exports them.
+]]
+module smithy.http.transport
+
+const {type HttpRequest} = require("smithy.http.request")
+const {type HttpResponse} = require("smithy.http.response")
+const {TransferState} = require("smithy.http.transfer")
+const {type TransferState} = require("smithy.http.transfer")
+
+--- One literal per failure the retry classifier and error projection tell
+--- apart. An HTTP status is never a kind.
+export type TransportErrorKind = "Dns" | "Connect" | "Tls" | "ConnectTimeout" | "AcquireTimeout"
+    | "RequestTimeout" | "ReadIdleTimeout" | "Reset" | "BodyLengthMismatch" | "ResponseTooLarge"
+    | "Cancelled" | "NotSuspendable" | "InvalidRequest" | "InvalidOptions" | "Closed"
+
+--- A non-HTTP failure: its kind, the transfer state at failure, the request
+--- host without path or query, and the native cause.
+export record TransportError
+    @readonly kind: TransportErrorKind
+    @readonly transfer: TransferState
+    @readonly host: string
+    @readonly cause: any
+    metamethod __tostring: function(self): string
+end
+
+-- Prints kind, host and stage only.
+TransportError.__tostring = function(self: TransportError): string
+    return `TransportError{${self.kind} ${self.host} ${self.transfer.stage}}`
+end
+
+--- A proxy: the url, the hosts that bypass it, and its credentials. An empty
+--- url disables the environment proxy.
+export record ProxySettings
+    @readonly url: string
+    @readonly noProxy: string?
+    @readonly credentials: string?
+    metamethod __tostring: function(self): string
+end
+
+-- Prints the url with any credentials, in it or beside it, as ***.
+ProxySettings.__tostring = function(self: ProxySettings): string
+    const shown = self.url:gsub("//[^/@]*@", "//***@")
+    if self.credentials ~= nil then
+        return `ProxySettings{${shown} credentials=***}`
+    end
+    return `ProxySettings{${shown}}`
+end
+
+local function invalid(field: string): TransportError
+    return TransportError(kind = "InvalidOptions", transfer = TransferState.notSent(), host = "", cause = field)
+end
+
+--- Transport settings: the four timeouts, pool bounds, the drain limit, the
+--- response byte bound, the proxy and explicit TLS exemptions.
+export record TransportOptions
+    @readonly connectTimeoutMs: integer = 10000
+    @readonly requestTimeoutMs: integer = 30000
+    @readonly readIdleTimeoutMs: integer = 0
+    @readonly maxConnections: integer = 16
+    @readonly maxConnectionsPerHost: integer = 16
+    @readonly acquireTimeoutMs: integer = 5000
+    @readonly drainLimitBytes: integer = 65536
+    @readonly maxResponseBytes: integer = 0
+    @readonly proxy: ProxySettings? = nil
+    @readonly insecureHosts: {string} = {}
+
+    --- Returns an InvalidOptions error naming the first bad field, or nil. The
+    --- field name is the error's cause.
+    function validate(options: TransportOptions): TransportError?
+        if options.connectTimeoutMs < 0 then
+            return invalid("connectTimeoutMs")
+        elseif options.requestTimeoutMs < 0 then
+            return invalid("requestTimeoutMs")
+        elseif options.readIdleTimeoutMs < 0 then
+            return invalid("readIdleTimeoutMs")
+        elseif options.acquireTimeoutMs < 0 then
+            return invalid("acquireTimeoutMs")
+        elseif options.maxConnections < 1 then
+            return invalid("maxConnections")
+        elseif options.maxConnectionsPerHost < 1 then
+            return invalid("maxConnectionsPerHost")
+        elseif options.drainLimitBytes < 0 then
+            return invalid("drainLimitBytes")
+        elseif options.maxResponseBytes < 0 then
+            return invalid("maxResponseBytes")
+        elseif options.maxConnectionsPerHost > options.maxConnections then
+            return invalid("maxConnectionsPerHost")
+        elseif options.acquireTimeoutMs > options.requestTimeoutMs then
+            return invalid("acquireTimeoutMs")
+        end
+        return nil
+    end
+end
+
+--- Sends one attempt and returns a response for every HTTP status. It never
+--- retries or follows redirects. close closes every live response it handed
+--- out, then releases its pool; a second close is a no-op.
+export interface HttpTransport
+    send: function(self: HttpTransport, borrows request: HttpRequest, options: TransportOptions): (HttpResponse?, TransportError?)
+    close: function(takes self: HttpTransport): nil
+end

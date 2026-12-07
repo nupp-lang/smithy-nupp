@@ -1,0 +1,85 @@
+local test = require("assert")
+const http = require("smithy.http")
+local suite = {}
+
+const VECTORS: {{algorithm: http.ChecksumAlgorithm, value: string}} = {
+    {algorithm = "crc32", value = "i9aeUg=="},
+    {algorithm = "crc32c", value = "crUfeA=="},
+    {algorithm = "crc64nvme", value = "OOJZ0D8xKts="},
+    {algorithm = "sha256", value = "ZOyIygCyaOW6GjVnihtTFtIS9PNmskdyMlNKiuyjfzw="},
+}
+
+local function sum(algorithm: http.ChecksumAlgorithm, chunks: {string}): string?
+    const stream = http.ChecksumStream(algorithm, nil)
+    for _, chunk in ipairs(chunks) do
+        stream:write(chunk)
+    end
+    return (stream:finish())
+end
+
+local function uri(): io.URI
+    return io.URI.of("https://example.com/") as io.URI
+end
+
+function suite.matchesKnownVectors(): nil
+    for _, vector in ipairs(VECTORS) do
+        test.eq(sum(vector.algorithm, {"Hello world"}), vector.value, vector.algorithm)
+        test.eq(sum(vector.algorithm, {"Hel", "lo w", "orld"}), vector.value, vector.algorithm)
+        test.eq(http.checksumHeader(vector.algorithm), `x-amz-checksum-${vector.algorithm}`)
+    end
+end
+
+function suite.mismatchAndLengthFailClosed(): nil
+    const good = "i9aeUg=="
+    const early = "j9aeUg=="
+    const late = "i9aeUg=a"
+    local function check(expected: string): boolean
+        const stream = http.ChecksumStream("crc32", nil)
+        stream:write("Hello world")
+        return stream:matches(expected)
+    end
+    test.eq(check(good), true)
+    test.eq(check(early), false)
+    test.eq(check(late), false)
+    test.eq(check("short"), false)
+    -- The comparison time does not depend on where the values differ.
+    local function time(expected: string): number
+        const start = os.clock()
+        for _ = 1, 2000 do
+            check(expected)
+        end
+        return os.clock() - start
+    end
+    const first = math.max(time(early), 1e-6)
+    const last = math.max(time(late), 1e-6)
+    test.eq(math.max(first, last) / math.min(first, last) < 5, true, "comparison time ratio within tolerance 5")
+
+    const stream = http.ChecksumStream("crc32", 12)
+    stream:write("Hello world")
+    const value, problem = stream:finish()
+    test.eq(value, nil)
+    test.eq(problem?.kind, "LengthMismatch")
+    test.eq(problem?.expected, 12)
+    test.eq(problem?.actual, 11)
+end
+
+function suite.streamBodyRejectsRequestChecksum(): nil
+    const policy = http.RequestChecksumPolicy(when = "required", algorithm = "crc32")
+    const streamed = http.HttpRequestBuilder("PUT", uri())
+    streamed:setBody(http.StreamBody(io.Reader.of("Hello world"), 11, nil))
+    const refused, problem = policy:apply(streamed:build() as http.HttpRequest)
+    test.eq(refused, nil)
+    test.eq(problem?.kind, "AlreadyConsumed")
+
+    const builder = http.HttpRequestBuilder("PUT", uri())
+    const body = http.ByteBody("Hello world")
+    builder:setBody(body)
+    const request = builder:build() as http.HttpRequest
+    const signed, none = policy:apply(request)
+    test.eq(none, nil)
+    test.eq((signed as http.HttpRequest).headers:get("x-amz-checksum-crc32"), "i9aeUg==")
+    test.eq(rawequal((signed as http.HttpRequest).body, body), true)
+    test.eq(request.headers:get("x-amz-checksum-crc32"), nil)
+end
+
+return suite
