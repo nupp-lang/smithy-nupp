@@ -1,0 +1,51 @@
+local test = require("assert")
+const endpoints = require("smithy.endpoints")
+local suite = {}
+
+local function call(name: string, argv: {any}): any
+    return (endpoints.FunctionTable.standard():lookup(name) as endpoints.EndpointFunction).call(argv)
+end
+
+function suite.standardFunctionsMatchSpecification(): nil
+    test.eq(call("parseURL", {"https://example.com:8443/a?b"}), nil)
+    const url = call("parseURL", {"https://example.com:8443/a"}) as {[string]: any}
+    test.eq(url.scheme, "https")
+    test.eq(url.authority, "example.com:8443")
+    test.eq(url.path, "/a")
+    test.eq(url.normalizedPath, "/a/")
+    test.eq(url.isIp, false)
+    test.eq((call("parseURL", {"http://127.0.0.1/"}) as {[string]: any}).isIp, true)
+    test.eq(call("parseURL", {"ftp://example.com"}), nil)
+    test.eq(call("isValidHostLabel", {"a.b", true}), true)
+    test.eq(call("isValidHostLabel", {"a.b", false}), false)
+    test.eq(call("isValidHostLabel", {"-a", false}), false)
+    test.eq(call("uriEncode", {"a b/c"}), "a%20b%2Fc")
+    test.eq(call("substring", {"abcdef", 0, 3, false}), "abc")
+    test.eq(call("substring", {"abcdef", 0, 3, true}), "def")
+    test.eq(call("substring", {"ab", 0, 3, false}), nil)
+    test.eq(call("isSet", {nil}), false)
+    test.eq(call("not", {false}), true)
+    test.eq(call("booleanEquals", {true, true}), true)
+    test.eq(call("stringEquals", {"a", "b"}), false)
+    test.eq(call("getAttr", {{a = {b = {"x", "y"}}}, "a.b[1]"}), "y")
+    test.eq(call("getAttr", {{a = 1}, "missing.b"}), nil)
+end
+
+function suite.tableRegistrationIsExplicit(): nil
+    const standard = endpoints.FunctionTable.standard()
+    test.eq(rawequal(standard, endpoints.FunctionTable.standard()), true)
+    const partition = endpoints.EndpointFunction(arity = 1, call = function(_: {any}): any
+        return {name = "aws"}
+    end)
+    const extended = standard:with({["aws.partition"] = partition}) as endpoints.FunctionTable
+    test.eq(rawequal(extended:lookup("aws.partition"), partition), true)
+    test.eq(standard:lookup("aws.partition"), nil)
+    test.eq(extended:index("aws.partition"), 1)
+    test.eq(table.concat(standard.names, ","), "booleanEquals,getAttr,isSet,isValidHostLabel,not,parseURL,stringEquals,substring,uriEncode")
+    const refused, problem = standard:with({stringEquals = partition})
+    test.eq(refused, nil)
+    test.eq(problem?.kind, "UnknownFunction")
+    test.eq(problem?.parameter, "stringEquals")
+end
+
+return suite

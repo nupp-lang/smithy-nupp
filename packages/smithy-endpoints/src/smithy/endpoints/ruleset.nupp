@@ -1,0 +1,293 @@
+--[[
+The parsed Smithy endpoint ruleset, shared by the decision-tree resolver and
+the compiler. It lives in the runtime package so the runtime never imports
+the compiler.
+
+An argument, URL, header value or property is an expression node:
+`{kind = "literal", value}`, `{kind = "template", parts}`,
+`{kind = "ref", name}`, `{kind = "call", fn, argv}`, `{kind = "list", items}`
+or `{kind = "map", entries, order}`.
+]]
+module smithy.endpoints.ruleset
+
+const {EndpointError} = require("smithy.endpoints.endpoint")
+const {type EndpointError} = require("smithy.endpoints.endpoint")
+const {type FunctionTable} = require("smithy.endpoints.functions")
+const template = require("smithy.endpoints.template")
+
+const NULL = serde.json.NULL
+const MAX_DEPTH = 64
+const MAX_RULES = 10000
+
+--- One ruleset parameter.
+export record EndpointParameter
+    @readonly name: string
+    @readonly type: "string" | "boolean" | "stringArray"
+    @readonly required: boolean
+    @readonly default: any
+    @readonly builtIn: string?
+end
+
+--- One function-call condition; assign names the register for its result.
+export record Condition
+    @readonly fn: string
+    @readonly argv: {any}
+    @readonly assign: string?
+end
+
+--- An endpoint, error or tree rule; path is the rule's JSON pointer.
+export record EndpointRule
+    @readonly kind: "endpoint" | "error" | "tree"
+    @readonly conditions: {Condition}
+    @readonly endpoint: {[string]: any}?
+    @readonly error: any?
+    @readonly rules: {EndpointRule}?
+    @readonly path: string
+end
+
+--- A parsed ruleset: its version, parameters sorted by name, and rules in
+--- model order.
+export record EndpointRuleSet
+    @readonly parameters: {EndpointParameter}
+    @readonly rules: {EndpointRule}
+    @readonly version: string
+end
+
+local function isobject(value: any): boolean
+    return type(value) == "table" and value ~= NULL and not serde.json.isarray(value)
+        and (next(value as {[any]: any}) == nil or (value as {any})[1] == nil)
+end
+
+local function isarray(value: any): boolean
+    return type(value) == "table" and value ~= NULL and (serde.json.isarray(value) or (value as {any})[1] ~= nil)
+end
+
+local function sortedkeys(value: any): {string}
+    const keys: {string} = {}
+    for key in pairs(value as {[any]: any}) do
+        keys[#keys + 1] = tostring(key)
+    end
+    table.sort(keys)
+    return keys
+end
+
+local record Parse
+    functions: FunctionTable
+    count: integer
+end
+
+local function invalid(message: string, path: string): EndpointError
+    return EndpointError(kind = "InvalidParameter", message = message, parameter = path)
+end
+
+local function copyscope(scope: {[string]: boolean}): {[string]: boolean}
+    const out: {[string]: boolean} = {}
+    for key, value in pairs(scope) do
+        out[key] = value
+    end
+    return out
+end
+
+-- Parses one expression, checking references against scope and calls
+-- against the function table.
+local function expression(state: Parse, node: any, scope: {[string]: boolean}, path: string, rulePath: string): (any, EndpointError?)
+    if node == NULL or node == nil then
+        return {kind = "literal", value = nil}, nil
+    end
+    const kind = type(node)
+    if kind == "string" then
+        const text = node as string
+        if not template.istemplate(text) then
+            return {kind = "literal", value = text}, nil
+        end
+        const parts, bad = template.parse(text)
+        if parts == nil then
+            return nil, invalid(`unclosed template reference at ${bad}`, path)
+        end
+        for _, part in ipairs(parts as {any}) do
+            if type(part) == "table" and not scope[part.ref as string] then
+                return nil, invalid(`template references undeclared ${part.ref}`, path)
+            end
+        end
+        return {kind = "template", parts = parts}, nil
+    elseif kind == "boolean" or kind == "number" then
+        return {kind = "literal", value = node}, nil
+    elseif isarray(node) then
+        const items: {any} = {}
+        for index, item in ipairs(node as {any}) do
+            const parsed, problem = expression(state, item, scope, `${path}/${index - 1}`, rulePath)
+            if problem ~= nil then
+                return nil, problem
+            end
+            items[index] = parsed
+        end
+        return {kind = "list", items = items}, nil
+    elseif type(node) == "table" and type(node.ref) == "string" then
+        const name = node.ref as string
+        if not scope[name] then
+            return nil, invalid(`reference to undeclared ${name}`, path)
+        end
+        return {kind = "ref", name = name}, nil
+    elseif type(node) == "table" and type(node.fn) == "string" then
+        const name = node.fn as string
+        const entry = state.functions:lookup(name)
+        if entry == nil then
+            return nil, EndpointError(kind = "UnknownFunction", message = `unknown function ${name} at ${rulePath}`, parameter = name)
+        end
+        const argv: {any} = {}
+        if isarray(node.argv) then
+            for index, item in ipairs(node.argv as {any}) do
+                const parsed, problem = expression(state, item, scope, `${path}/argv/${index - 1}`, rulePath)
+                if problem ~= nil then
+                    return nil, problem
+                end
+                argv[index] = parsed
+            end
+        end
+        if #argv ~= entry.arity then
+            return nil, invalid(`${name} takes ${entry.arity} arguments`, path)
+        end
+        return {kind = "call", fn = name, argv = argv}, nil
+    elseif isobject(node) then
+        const entries: {[string]: any} = {}
+        const order = sortedkeys(node)
+        for _, key in ipairs(order) do
+            const parsed, problem = expression(state, (node as {[string]: any})[key], scope, `${path}/${key}`, rulePath)
+            if problem ~= nil then
+                return nil, problem
+            end
+            entries[key] = parsed
+        end
+        return {kind = "map", entries = entries, order = order}, nil
+    end
+    return nil, invalid("unsupported value", path)
+end
+
+local function rules(state: Parse, list: any, scope: {[string]: boolean}, path: string, depth: integer): ({EndpointRule}?, EndpointError?)
+    if depth > MAX_DEPTH then
+        return nil, EndpointError(kind = "LimitExceeded", message = `rule depth exceeds ${MAX_DEPTH} at ${path}`)
+    end
+    if not isarray(list) and not (type(list) == "table" and next(list as {[any]: any}) == nil) then
+        return nil, invalid("rules must be a list", path)
+    end
+    const out: {EndpointRule} = {}
+    for index, raw in ipairs(list as {any}) do
+        const at = `${path}/${index - 1}`
+        state.count += 1
+        if state.count > MAX_RULES then
+            return nil, EndpointError(kind = "LimitExceeded", message = `rule count exceeds ${MAX_RULES}`)
+        end
+        if not isobject(raw) then
+            return nil, invalid("a rule must be an object", at)
+        end
+        const local_ = copyscope(scope)
+        const conditions: {Condition} = {}
+        const rawConditions = raw.conditions
+        if rawConditions ~= nil and rawConditions ~= NULL then
+            for ci, c in ipairs(rawConditions as {any}) do
+                const cpath = `${at}/conditions/${ci - 1}`
+                const call, problem = expression(state, c, local_, cpath, at)
+                if problem ~= nil then
+                    return nil, problem
+                end
+                if call.kind ~= "call" then
+                    return nil, invalid("a condition must be a function call", cpath)
+                end
+                const assign = type(c.assign) == "string" and c.assign as string or nil
+                if assign ~= nil then
+                    local_[assign] = true
+                end
+                conditions[ci] = Condition(fn = call.fn as string, argv = call.argv as {any}, assign = assign)
+            end
+        end
+        const kind = raw.type
+        if kind == "endpoint" then
+            const endpoint = raw.endpoint
+            if not isobject(endpoint) then
+                return nil, invalid("an endpoint rule needs an endpoint object", at)
+            end
+            const url, urlProblem = expression(state, endpoint.url, local_, `${at}/endpoint/url`, at)
+            if urlProblem ~= nil then
+                return nil, urlProblem
+            end
+            const headers: {[string]: {any}} = {}
+            if isobject(endpoint.headers) then
+                for _, name in ipairs(sortedkeys(endpoint.headers)) do
+                    const values: {any} = {}
+                    for vi, v in ipairs((endpoint.headers as {[string]: any})[name] as {any}) do
+                        const parsed, problem = expression(state, v, local_, `${at}/endpoint/headers/${name}/${vi - 1}`, at)
+                        if problem ~= nil then
+                            return nil, problem
+                        end
+                        values[vi] = parsed
+                    end
+                    headers[name] = values
+                end
+            end
+            local properties: any = {kind = "map", entries = {}, order = {}}
+            if isobject(endpoint.properties) then
+                const parsed, problem = expression(state, endpoint.properties, local_, `${at}/endpoint/properties`, at)
+                if problem ~= nil then
+                    return nil, problem
+                end
+                properties = parsed
+            end
+            out[index] = EndpointRule(kind = "endpoint", conditions = conditions, endpoint = {url = url, headers = headers, properties = properties}, path = at)
+        elseif kind == "error" then
+            const message, problem = expression(state, raw.error, local_, `${at}/error`, at)
+            if problem ~= nil then
+                return nil, problem
+            end
+            out[index] = EndpointRule(kind = "error", conditions = conditions, error = message, path = at)
+        elseif kind == "tree" then
+            const children, problem = rules(state, raw.rules, local_, `${at}/rules`, depth + 1)
+            if children == nil then
+                return nil, problem
+            end
+            out[index] = EndpointRule(kind = "tree", conditions = conditions, rules = children, path = at)
+        else
+            return nil, invalid(`unknown rule type ${tostring(kind)}`, at)
+        end
+    end
+    return out, nil
+end
+
+const TYPES: {[string]: "string" | "boolean" | "stringArray"} = {
+    string = "string", boolean = "boolean", stringarray = "stringArray",
+}
+
+--- Parses endpointRuleSet trait documents.
+export record RuleSetParser
+    --- Parses the raw JSON node value smithy.model keeps for the
+    --- smithy.rules#endpointRuleSet trait. Rule depth is bounded at 64 and the
+    --- rule count at 10000, because rulesets are untrusted input.
+    function parse(document: any, functions: FunctionTable): (EndpointRuleSet?, EndpointError?)
+        if not isobject(document) then
+            return nil, invalid("a ruleset must be an object", "")
+        end
+        const parameters: {EndpointParameter} = {}
+        const scope: {[string]: boolean} = {}
+        const declared = document.parameters
+        if isobject(declared) then
+            for _, name in ipairs(sortedkeys(declared)) do
+                const p = (declared as {[string]: any})[name]
+                const t = TYPES[tostring(p.type):lower()]
+                if t == nil then
+                    return nil, invalid(`parameter ${name} has unsupported type ${tostring(p.type)}`, `/parameters/${name}`)
+                end
+                const default = p.default ~= NULL and p.default or nil
+                parameters[#parameters + 1] = EndpointParameter(
+                    name = name, type = t, required = p.required == true, default = default,
+                    builtIn = type(p.builtIn) == "string" and p.builtIn as string or nil
+                )
+                scope[name] = true
+            end
+        end
+        const state = Parse(functions = functions, count = 0)
+        const parsed, problem = rules(state, document.rules, scope, "/rules", 1)
+        if parsed == nil then
+            return nil, problem
+        end
+        return EndpointRuleSet(parameters = parameters, rules = parsed, version = tostring(document.version ?? "1.0")), nil
+    end
+end

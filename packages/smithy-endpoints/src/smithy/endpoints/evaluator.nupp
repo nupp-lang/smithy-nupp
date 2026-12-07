@@ -1,0 +1,212 @@
+--[[
+BytecodeEvaluator: walks a validated program's BDD with a bounded stack and a
+step counter. No recursion, no pooling.
+]]
+module smithy.endpoints.evaluator
+
+const {EndpointError, endpointof} = require("smithy.endpoints.endpoint")
+const {type Endpoint, type EndpointError} = require("smithy.endpoints.endpoint")
+const {type Bytecode, type BytecodeLimits, RESULT_BASE} = require("smithy.endpoints.bytecode")
+const {type FunctionTable, type EndpointFunction, getattr} = require("smithy.endpoints.functions")
+const {type EndpointContext} = require("smithy.endpoints.context")
+const template = require("smithy.endpoints.template")
+
+local function limit(name: string): EndpointError
+    return EndpointError(kind = "LimitExceeded", message = `evaluation exceeds ${name}`)
+end
+
+-- One evaluation's state; nothing is kept between evaluations.
+local record Run
+    @readonly program: Bytecode
+    @readonly bound: {EndpointFunction}
+    @readonly limits: BytecodeLimits
+    registers: {any}
+    stack: {any}
+    top: integer
+    steps: integer
+end
+
+local function push(run: Run, value: any): EndpointError?
+    if run.top >= run.limits.maxStack then
+        return limit("maxStack")
+    end
+    run.top += 1
+    run.stack[run.top] = value
+    return nil
+end
+
+local function pop(run: Run): any
+    const value = run.stack[run.top]
+    run.stack[run.top] = nil
+    run.top -= 1
+    return value
+end
+
+-- Runs one sequence from offset. A condition returns its truth; a result
+-- returns its Endpoint or rule error.
+local function sequence(run: Run, offset: integer): (boolean, Endpoint?, EndpointError?)
+    const code = run.program.code
+    const constants = run.program.constants
+    local position = offset
+    run.top = 0
+    while true do
+        run.steps += 1
+        if run.steps > run.limits.maxSteps then
+            return false, nil, limit("maxSteps")
+        end
+        const op = code:byte(position + 1) as integer
+        local function operand(k: integer): integer
+            const at = position + 1 + 2 * (k - 1)
+            return (code:byte(at + 1) as integer) * 256 + (code:byte(at + 2) as integer)
+        end
+        local width: integer = 0
+        local problem: EndpointError? = nil
+        if op == 0x01 then
+            width = 1
+            problem = push(run, run.registers[operand(1) + 1])
+        elseif op == 0x02 then
+            width = 1
+            problem = push(run, constants[operand(1) + 1])
+        elseif op == 0x03 then
+            problem = push(run, nil)
+        elseif op == 0x04 then
+            width = 2
+            const argc = operand(2)
+            const argv: {any} = {}
+            for k = argc, 1, -1 do
+                argv[k] = pop(run)
+            end
+            problem = push(run, run.bound[operand(1) + 1].call(argv))
+        elseif op == 0x05 then
+            problem = push(run, pop(run) ~= nil)
+        elseif op == 0x06 then
+            problem = push(run, pop(run) ~= true)
+        elseif op == 0x07 or op == 0x08 then
+            const right = pop(run)
+            const left = pop(run)
+            problem = push(run, left == right)
+        elseif op == 0x09 then
+            width = 1
+            problem = push(run, getattr(pop(run), constants[operand(1) + 1] as string))
+        elseif op == 0x0A then
+            width = 1
+            run.registers[operand(1) + 1] = run.stack[run.top]
+        elseif op == 0x0B then
+            width = 2
+            const argc = operand(2)
+            const values: {any} = {}
+            for k = argc, 1, -1 do
+                values[k] = pop(run)
+            end
+            const pieces = constants[operand(1) + 1] as {string}
+            const parts: {any} = {}
+            for k = 1, argc + 1 do
+                parts[#parts + 1] = pieces[k]
+                if k <= argc then
+                    parts[#parts + 1] = {ref = tostring(k)}
+                end
+            end
+            const text, failure = template.expand(parts, function(reference: string): any
+                return values[math.tointeger(tonumber(reference)) ?? 0]
+            end, run.limits.maxStringBytes)
+            if failure ~= nil then
+                return false, nil, failure
+            end
+            problem = push(run, text)
+        elseif op == 0x0C then
+            width = 1
+            const n = operand(1)
+            const list: {any} = {}
+            for k = n, 1, -1 do
+                list[k] = pop(run)
+            end
+            problem = push(run, list)
+        elseif op == 0x0D then
+            width = 1
+            const n = operand(1)
+            const map: {[string]: any} = {}
+            for _ = 1, n do
+                const value = pop(run)
+                const key = pop(run)
+                map[tostring(key)] = value
+            end
+            problem = push(run, map)
+        elseif op == 0x10 then
+            const value = pop(run)
+            return value ~= nil and value ~= false, nil, nil
+        elseif op == 0x11 then
+            const properties = pop(run)
+            const headers = pop(run)
+            const url = pop(run)
+            const endpoint, failure = endpointof(url, (headers ?? {}) as {[string]: {any}}, properties)
+            return true, endpoint, failure
+        else
+            return true, nil, EndpointError(kind = "RuleError", message = tostring(pop(run)))
+        end
+        if problem ~= nil then
+            return false, nil, problem
+        end
+        position += 1 + 2 * width
+    end
+end
+
+--- Evaluates one program against filled contexts. Immutable after
+--- construction; each evaluate allocates its own stack and registers.
+export record BytecodeEvaluator
+    @readonly program: Bytecode
+    @readonly bound: {EndpointFunction}
+    @readonly limits: BytecodeLimits
+    @readonly problem: EndpointError?
+
+    --- Binds the program's function names to table entries once. A name the
+    --- table lacks is kept as problem, which evaluate returns.
+    constructor(self, program: Bytecode, functions: FunctionTable, limits: BytecodeLimits)
+        self.program = program
+        self.limits = limits
+        const bound: {EndpointFunction} = {}
+        self.problem = nil
+        for index, name in ipairs(program.functions) do
+            const entry = functions:lookup(name)
+            if entry == nil then
+                self.problem = EndpointError(kind = "UnknownFunction", message = `program names unknown function ${name}`, parameter = name)
+            else
+                bound[index] = entry
+            end
+        end
+        self.bound = bound
+    end
+
+    function evaluate(self, context: EndpointContext): (Endpoint?, EndpointError?)
+        if self.problem ~= nil then
+            return nil, self.problem
+        end
+        const program = self.program
+        const registers: {any} = {}
+        for index, register in ipairs(program.registers) do
+            if register.parameter then
+                const value = context.values[register.name]
+                registers[index] = value ~= nil and value or register.default
+            end
+        end
+        const run = Run(program = program, bound = self.bound, limits = self.limits, registers = registers, stack = {}, top = 0, steps = 0)
+        local ref = program.bddRoot
+        while ref >= 2 and ref < RESULT_BASE do
+            run.steps += 1
+            if run.steps > self.limits.maxSteps then
+                return nil, limit("maxSteps")
+            end
+            const base = (ref - 2) * 3
+            const condition = program.bddNodes[base + 1]
+            const ok, _, problem = sequence(run, program.conditionOffsets[condition + 1])
+            if problem ~= nil then
+                return nil, problem
+            end
+            ref = ok and program.bddNodes[base + 2] or program.bddNodes[base + 3]
+        end
+        if ref == 1 or ref == -1 then
+            return nil, EndpointError(kind = "NoMatch", message = "no endpoint rule matched")
+        end
+        const _, endpoint, problem = sequence(run, program.resultOffsets[ref - RESULT_BASE + 1])
+        return endpoint, problem
+    end
+end

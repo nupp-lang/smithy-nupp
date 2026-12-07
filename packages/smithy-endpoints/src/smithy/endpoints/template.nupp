@@ -1,0 +1,88 @@
+--[[
+String-template expansion shared by both resolvers, so templates cannot
+diverge between them.
+]]
+module smithy.endpoints.template
+
+const {EndpointError} = require("smithy.endpoints.endpoint")
+const {type EndpointError} = require("smithy.endpoints.endpoint")
+const functions = require("smithy.endpoints.functions")
+
+--- Parses a Smithy template string into literal and reference parts. A
+--- reference part is `{ref = "Name"}` or `{ref = "Name", attr = "a.b"}`;
+--- `{{` and `}}` are literal braces. Returns nil and the offset of an
+--- unclosed reference.
+export function parse(text: string): ({any}?, integer?)
+    const parts: {any} = {}
+    const literal: {string} = {}
+    local index: integer = 1
+    while index <= #text do
+        const c = text:sub(index, index)
+        const pair = text:sub(index, index + 1)
+        if pair == "{{" or pair == "}}" then
+            literal[#literal + 1] = c
+            index += 2
+        elseif c == "{" then
+            const close = text:find("}", index + 1, true)
+            if close == nil then
+                return nil, index
+            end
+            if #literal > 0 then
+                parts[#parts + 1] = table.concat(literal)
+                for k = #literal, 1, -1 do
+                    literal[k] = nil
+                end
+            end
+            const reference = text:sub(index + 1, (close as integer) - 1)
+            const name, attr = reference:match("^([^#]*)#(.*)$")
+            if name ~= nil then
+                parts[#parts + 1] = {ref = name, attr = attr}
+            else
+                parts[#parts + 1] = {ref = reference}
+            end
+            index = (close as integer) + 1
+        else
+            literal[#literal + 1] = c
+            index += 1
+        end
+    end
+    if #literal > 0 then
+        parts[#parts + 1] = table.concat(literal)
+    end
+    return parts, nil
+end
+
+--- Returns whether text holds a template reference.
+export function istemplate(text: string): boolean
+    return (text:gsub("{{", ""):gsub("}}", "")):find("{", 1, true) ~= nil
+end
+
+--- Expands parsed parts, resolving each reference through lookup and its
+--- attribute path with getAttr.
+export function expand(parts: {any}, lookup: function(reference: string): any, maxBytes: integer): (string?, EndpointError?)
+    const out: {string} = {}
+    local size: integer = 0
+    for _, part in ipairs(parts) do
+        local piece: string = ""
+        if type(part) == "string" then
+            piece = part as string
+        else
+            const name = part.ref as string
+            local value = lookup(name)
+            const attr = part.attr
+            if attr ~= nil and value ~= nil then
+                value = functions.getattr(value, attr as string)
+            end
+            if value == nil then
+                return nil, EndpointError(kind = "RuleError", message = `template reference ${name} is not set`, parameter = name)
+            end
+            piece = type(value) == "string" and value as string or tostring(value)
+        end
+        size += #piece
+        if size > maxBytes then
+            return nil, EndpointError(kind = "LimitExceeded", message = `template result exceeds maxStringBytes ${maxBytes}`)
+        end
+        out[#out + 1] = piece
+    end
+    return table.concat(out), nil
+end

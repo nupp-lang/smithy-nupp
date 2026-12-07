@@ -1,0 +1,250 @@
+--[[
+The explicit function table and the generic Smithy rules-engine functions:
+isSet, not, booleanEquals, stringEquals, getAttr, substring, uriEncode,
+parseURL and isValidHostLabel.
+]]
+module smithy.endpoints.functions
+
+const {EndpointError} = require("smithy.endpoints.endpoint")
+const {type EndpointError} = require("smithy.endpoints.endpoint")
+
+--- A pure function of its arguments; nil makes a condition false.
+export record EndpointFunction
+    @readonly arity: integer
+    @readonly call: function(argv: {any}): any
+end
+
+--- Reads a getAttr path such as `a.b[0]` from value, or returns nil.
+export function getattr(value: any, path: string): any
+    local current = value
+    for segment in path:gmatch("[^.]+") do
+        const name, rest = segment:match("^([^%[]*)(.*)$")
+        if name ~= nil and name ~= "" then
+            if type(current) ~= "table" then
+                return nil
+            end
+            current = (current as {[string]: any})[name as string]
+        end
+        for index in (rest ?? ""):gmatch("%[(%-?%d+)%]") do
+            if type(current) ~= "table" then
+                return nil
+            end
+            local position = math.tointeger(tonumber(index)) ?? 0
+            const list = current as {any}
+            if position < 0 then
+                position = #list + position
+            end
+            current = list[position + 1]
+        end
+        if current == nil then
+            return nil
+        end
+    end
+    return current
+end
+
+local function isascii(text: string): boolean
+    return text:find("[\128-\255]") == nil
+end
+
+local function substring(input: any, start: any, stop: any, reverse: any): any
+    if type(input) ~= "string" then
+        return nil
+    end
+    const text = input as string
+    const first = start as integer
+    const last = stop as integer
+    if first >= last or #text < last or not isascii(text) then
+        return nil
+    end
+    if reverse == true then
+        return text:sub(#text - last + 1, #text - first)
+    end
+    return text:sub(first + 1, last)
+end
+
+local function uriencode(input: any): any
+    if type(input) ~= "string" then
+        return nil
+    end
+    return ((input as string):gsub("[^%w%-%._~]", function(c: string): string
+        return string.format("%%%02X", c:byte())
+    end))
+end
+
+local function isip(host: string): boolean
+    if host:match("^%[.*%]$") ~= nil then
+        return true
+    end
+    const a, b, c, d = host:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+    if a == nil then
+        return false
+    end
+    for _, part in ipairs({a, b, c, d}) do
+        if (tonumber(part) ?? 256) > 255 then
+            return false
+        end
+    end
+    return true
+end
+
+local function parseurl(input: any): any
+    if type(input) ~= "string" then
+        return nil
+    end
+    const url = input as string
+    const scheme, rest = url:match("^(%a[%w+.-]*)://(.*)$")
+    if scheme == nil or (scheme ~= "http" and scheme ~= "https") then
+        return nil
+    end
+    if (rest as string):find("[?#]") ~= nil then
+        return nil
+    end
+    const authority, path = (rest as string):match("^([^/]*)(.*)$")
+    if authority == nil or authority == "" then
+        return nil
+    end
+    local host = authority as string
+    const bracketed, after = host:match("^(%[[^%]]*%])(.*)$")
+    if bracketed ~= nil then
+        if after ~= "" and (after as string):match("^:%d+$") == nil then
+            return nil
+        end
+        host = bracketed as string
+    else
+        const name, port = host:match("^([^:]*):(.*)$")
+        if name ~= nil then
+            if (port as string):match("^%d+$") == nil then
+                return nil
+            end
+            host = name as string
+        end
+    end
+    if host == "" then
+        return nil
+    end
+    local normalized = path as string
+    if normalized:sub(1, 1) ~= "/" then
+        normalized = "/" .. normalized
+    end
+    if normalized:sub(-1) ~= "/" then
+        normalized = normalized .. "/"
+    end
+    return {scheme = scheme, authority = authority, path = path, normalizedPath = normalized, isIp = isip(host)}
+end
+
+local function hostlabel(label: string): boolean
+    return label:match("^[%w][%w%-]*$") ~= nil and #label <= 63
+end
+
+local function isvalidhostlabel(input: any, subdomains: any): any
+    if type(input) ~= "string" then
+        return false
+    end
+    const text = input as string
+    if subdomains == true then
+        if text == "" or text:sub(1, 1) == "." or text:sub(-1) == "." or text:find("%.%.") ~= nil then
+            return false
+        end
+        for label in text:gmatch("[^.]+") do
+            if not hostlabel(label) then
+                return false
+            end
+        end
+        return true
+    end
+    return hostlabel(text)
+end
+
+local function fn(arity: integer, call: function(argv: {any}): any): EndpointFunction
+    return EndpointFunction(arity = arity, call = call)
+end
+
+-- The generic functions, with Smithy rules-engine semantics.
+const STANDARD: {[string]: EndpointFunction} = {
+    isSet = fn(1, function(argv: {any}): any
+        return argv[1] ~= nil
+    end),
+    ["not"] = fn(1, function(argv: {any}): any
+        return argv[1] ~= true
+    end),
+    booleanEquals = fn(2, function(argv: {any}): any
+        return argv[1] == argv[2]
+    end),
+    stringEquals = fn(2, function(argv: {any}): any
+        return argv[1] == argv[2]
+    end),
+    getAttr = fn(2, function(argv: {any}): any
+        return getattr(argv[1], argv[2] as string)
+    end),
+    substring = fn(4, function(argv: {any}): any
+        return substring(argv[1], argv[2], argv[3], argv[4])
+    end),
+    uriEncode = fn(1, function(argv: {any}): any
+        return uriencode(argv[1])
+    end),
+    parseURL = fn(1, function(argv: {any}): any
+        return parseurl(argv[1])
+    end),
+    isValidHostLabel = fn(2, function(argv: {any}): any
+        return isvalidhostlabel(argv[1], argv[2])
+    end),
+}
+
+local function sortednames(entries: {[string]: EndpointFunction}): {string}
+    const names: {string} = {}
+    for name in pairs(entries) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    return names
+end
+
+-- The shared standard table; built on first call.
+local standardTable: any = nil
+
+--- Function names to implementations, frozen and sorted so a compiled program
+--- refers to functions by index. with is the only registration path, and
+--- nothing is process-global.
+export record FunctionTable
+    @readonly names: {string}
+    @readonly entries: {[string]: EndpointFunction}
+
+    function lookup(self, name: string): EndpointFunction?
+        return self.entries[name]
+    end
+
+    --- Returns the 1-based position of name in names, or nil.
+    function index(self, name: string): integer?
+        for position, entry in ipairs(self.names) do
+            if entry == name then
+                return position
+            end
+        end
+        return nil
+    end
+
+    --- Returns a new table extended by entries; the receiver is unchanged. An
+    --- entry that would replace a standard function is refused.
+    function with(self, additions: {[string]: EndpointFunction}): (FunctionTable?, EndpointError?)
+        const merged: {[string]: EndpointFunction} = {}
+        for name, entry in pairs(self.entries) do
+            merged[name] = entry
+        end
+        for _, name in ipairs(sortednames(additions)) do
+            if STANDARD[name] ~= nil then
+                return nil, EndpointError(kind = "UnknownFunction", message = `${name} is a standard function and cannot be replaced`, parameter = name)
+            end
+            merged[name] = additions[name] as EndpointFunction
+        end
+        return FunctionTable(names = sortednames(merged), entries = merged), nil
+    end
+
+    --- Returns the standard table; the same value on every call.
+    function standard(): FunctionTable
+        if standardTable == nil then
+            standardTable = FunctionTable(names = sortednames(STANDARD), entries = STANDARD)
+        end
+        return standardTable as FunctionTable
+    end
+end

@@ -1,0 +1,25 @@
+--[[
+The resolver contract and its parameter record.
+]]
+module smithy.endpoints.resolver
+
+const {type Endpoint, type EndpointError} = require("smithy.endpoints.endpoint")
+const {type OperationSchema} = require("smithy.schema")
+
+--- One attempt's inputs to resolution. staticContextParams carries the
+--- operation's smithy.rules#staticContextParams values, which the pipeline
+--- reads from the operation shape: OperationSchema holds no operation traits.
+export record EndpointResolverParams
+    @readonly operation: OperationSchema?
+    @readonly input: any
+    @readonly clientParameters: {[string]: any} = {}
+    @readonly builtIns: {[string]: any} = {}
+    @readonly staticContextParams: {[string]: any} = {}
+    @readonly overrides: {[string]: any} = {}
+end
+
+--- Resolves one Endpoint per attempt. Implementations are immutable, safe to
+--- share across tasks, and return an EndpointError rather than raise.
+export interface EndpointResolver
+    resolveEndpoint: function(self: EndpointResolver, params: EndpointResolverParams): (Endpoint?, EndpointError?)
+end
