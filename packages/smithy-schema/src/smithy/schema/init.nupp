@@ -1,0 +1,60 @@
+--[[
+smithy.schema: interned runtime schemas built from a Model or from generated
+descriptors, trait keys, typed extensions, Smithy-Java's serializer stack and
+Document, per-client type registries, and schema-backed values. It imports
+smithy.model and the standard library only.
+]]
+module smithy.schema
+
+const schema = require("smithy.schema.schema")
+const operation = require("smithy.schema.operation")
+const registry = require("smithy.schema.registry")
+const extension = require("smithy.schema.extension")
+const serialization = require("smithy.schema.serialization")
+const typeregistry = require("smithy.schema.typeregistry")
+const value = require("smithy.schema.value")
+const document = require("smithy.schema.document")
+const traits = require("smithy.schema.traits")
+
+export type Schema = schema.Schema
+export type MemberSchema = schema.MemberSchema
+export const MemberSchema = schema.MemberSchema
+export type OperationSchema = operation.OperationSchema
+export const OperationSchema = operation.OperationSchema
+export type SchemaRegistry = registry.SchemaRegistry
+export const SchemaRegistry = registry.SchemaRegistry
+export type SchemaDescriptor = registry.SchemaDescriptor
+export const SchemaDescriptor = registry.SchemaDescriptor
+export type MemberDescriptor = registry.MemberDescriptor
+export const MemberDescriptor = registry.MemberDescriptor
+export type OperationDescriptor = registry.OperationDescriptor
+export const OperationDescriptor = registry.OperationDescriptor
+export type RegistryError = registry.RegistryError
+export const RegistryError = registry.RegistryError
+export type SchemaExtensionKey<T> = extension.SchemaExtensionKey<T>
+export const SchemaExtensionKey = extension.SchemaExtensionKey
+export type SchemaExtensionProvider<T> = extension.SchemaExtensionProvider<T>
+export type ExtensionSlot = extension.ExtensionSlot
+export type ShapeSerializer = serialization.ShapeSerializer
+export type MapSerializer = serialization.MapSerializer
+export type ShapeDeserializer = serialization.ShapeDeserializer
+export type StructMemberConsumer<S> = serialization.StructMemberConsumer<S>
+export type ListMemberConsumer<S> = serialization.ListMemberConsumer<S>
+export type MapMemberConsumer<S> = serialization.MapMemberConsumer<S>
+export type SerializableShape = serialization.SerializableShape
+export type SerializableStruct = serialization.SerializableStruct
+export type ShapeBuilder<T> = serialization.ShapeBuilder<T>
+export type Document = document.Document
+export const Document = document.Documents
+export type TypeRegistry = typeregistry.TypeRegistry
+export const TypeRegistry = typeregistry.TypeRegistry
+export type TypeRegistryBuilder = typeregistry.TypeRegistryBuilder
+export type TraitKey<T> = traits.TraitKey<T>
+export const TraitKey = traits.TraitKey
+export const TraitKeys = traits.TraitKeys
+export type Value = value.Value
+export const Value = value.Value
+export type ValueLimits = value.ValueLimits
+export const ValueLimits = value.ValueLimits
+export type ValidationError = value.ValidationError
+export const ValidationError = value.ValidationError

@@ -1,0 +1,126 @@
+--[[
+TraitKey<T>, the predefined runtime trait keys, and the decode-once lookup
+behind Schema:getTrait. Every other trait stays a Document in the TraitMap.
+]]
+module smithy.schema.traits
+
+const model = require("smithy.model")
+const extensions = require("smithy.schema.extension")
+
+--- One trait: its absolute shape ID and the decoder from its Document value.
+--- Keys compare by reference, so two keys with one ID are distinct and a codec
+--- cannot shadow a predefined key. The decoder's argument is always a
+--- Document; it is typed any because Schema reads traits through this module
+--- and Document is declared above Schema.
+export record TraitKey<T>
+    @readonly id: model.ShapeId
+    @readonly decode: function(value: any): T
+end
+
+local function key<T>(text: string, decode: function(value: any): T): TraitKey<T>
+    return TraitKey<T>(id = model.ShapeId.parse(text) as model.ShapeId, decode = decode)
+end
+
+local function text(value: any): string
+    return value:asString()
+end
+
+-- An annotation trait's value is an empty object; its decoded form is true.
+local function present(value: any): boolean
+    const kind = value:type()
+    if kind ~= "map" and kind ~= "structure" and not (kind == "list" and value:size() == 0) then
+        error(`expected an annotation trait object, found ${kind}`)
+    end
+    return true
+end
+
+local function same(value: any): any
+    return value
+end
+
+--- The runtime-relevant trait keys, as a table of constants.
+export type TraitKeySet = {
+    @readonly jsonName: TraitKey<string>,
+    @readonly timestampFormat: TraitKey<string>,
+    @readonly httpLabel: TraitKey<boolean>,
+    @readonly httpQuery: TraitKey<string>,
+    @readonly httpHeader: TraitKey<string>,
+    @readonly httpPayload: TraitKey<boolean>,
+    @readonly required: TraitKey<boolean>,
+    --- Decodes to the default value's Document.
+    @readonly default: TraitKey<any>,
+    @readonly sensitive: TraitKey<boolean>,
+    @readonly streaming: TraitKey<boolean>,
+    @readonly error: TraitKey<string>,
+}
+
+--- The runtime-relevant traits, decoded once at registry construction.
+export const TraitKeys: TraitKeySet = {
+    jsonName = key("smithy.api#jsonName", text),
+    timestampFormat = key("smithy.api#timestampFormat", text),
+    httpLabel = key("smithy.api#httpLabel", present),
+    httpQuery = key("smithy.api#httpQuery", text),
+    httpHeader = key("smithy.api#httpHeader", text),
+    httpPayload = key("smithy.api#httpPayload", present),
+    required = key("smithy.api#required", present),
+    default = key("smithy.api#default", same),
+    sensitive = key("smithy.api#sensitive", present),
+    streaming = key("smithy.api#streaming", present),
+    error = key("smithy.api#error", text),
+}
+
+const PREDEFINED: {TraitKey<any>} = {
+    TraitKeys.jsonName, TraitKeys.timestampFormat, TraitKeys.httpLabel, TraitKeys.httpQuery,
+    TraitKeys.httpHeader, TraitKeys.httpPayload, TraitKeys.required, TraitKeys.default,
+    TraitKeys.sensitive, TraitKeys.streaming, TraitKeys.error,
+}
+
+const isPredefined: {[any]: boolean} = {}
+for _, predefined in ipairs(PREDEFINED) do
+    isPredefined[predefined] = true
+end
+
+--- What lookup reads: Document-valued traits and the slot table.
+export interface Traited is extensions.Slotted
+    @readonly traits: model.TraitMap
+end
+
+--- Decodes every predefined key the holder's traits carry into its slots.
+--- Returns the ID of the first trait whose value has the wrong type, or nil.
+export function decodeAll(holder: Traited): string?
+    for _, predefined in ipairs(PREDEFINED) do
+        const id = predefined.id:tostring()
+        const value = holder.traits:get(id)
+        if value ~= nil then
+            const ok, decoded = pcall(predefined.decode, value)
+            if not ok or decoded == nil then
+                return id
+            end
+            holder.slots[predefined] = extensions.ExtensionSlot(value = decoded)
+        end
+    end
+    return nil
+end
+
+--- Returns the holder's own decoded value for key, or nil. A predefined key
+--- was decoded at registry construction; any other key is decoded on first use
+--- and published once through the holder's slot. A decoder error publishes
+--- nothing. MemberSchema:getTrait falls back to the target when this is nil.
+export function lookup<T>(holder: Traited, key: TraitKey<T>): T?
+    const found = holder.slots[key]
+    if found ~= nil and found.value ~= nil then
+        return found.value as T
+    end
+    if isPredefined[key] then
+        return nil
+    end
+    const value = holder.traits:get(key.id:tostring())
+    if value == nil then
+        return nil
+    end
+    const ok, decoded = pcall(key.decode, value)
+    if not ok or decoded == nil then
+        return nil
+    end
+    return extensions.slot(holder, key):publish(decoded) as T
+end

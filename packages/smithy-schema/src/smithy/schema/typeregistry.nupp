@@ -1,0 +1,104 @@
+--[[
+TypeRegistry: shape IDs to generated ShapeBuilder factories, one registry per
+client instance, with compose and Document deserialization as in Smithy-Java.
+No registry is global.
+]]
+module smithy.schema.typeregistry
+
+const model = require("smithy.model")
+const {type Document} = require("smithy.schema.document")
+const {type ShapeBuilder, type SerializableStruct} = require("smithy.schema.serialization")
+
+--- Makes a new builder for one generated shape.
+export type Factory = function(): ShapeBuilder<SerializableStruct>
+
+--- Read-only after build. Built once per client instance and shared by that
+--- client's tasks; never stored in a module-level table.
+export record TypeRegistry
+    @readonly factories: {[string]: Factory}
+    --- The registries a composed registry asks, in order, after its own.
+    @readonly parts: {TypeRegistry}
+
+    --- Returns an empty builder.
+    function builder(): TypeRegistryBuilder
+        return TypeRegistryBuilder(factories = {}, built = false)
+    end
+
+    --- Returns a registry that asks first and then second; neither changes.
+    function compose(first: TypeRegistry, second: TypeRegistry): TypeRegistry
+        return TypeRegistry(factories = {}, parts = {first, second})
+    end
+
+    --- Returns a new builder for id, or nil so callers fall back to a generic
+    --- service error.
+    function createBuilder(self, id: model.ShapeId): ShapeBuilder<SerializableStruct>?
+        const factory = self.factories[id:tostring()]
+        if factory ~= nil then
+            return factory()
+        end
+        for _, part in ipairs(self.parts) do
+            const made = part:createBuilder(id)
+            if made ~= nil then
+                return made
+            end
+        end
+        return nil
+    end
+
+    --- Returns whether id has a factory here or in a composed registry.
+    function contains(self, id: model.ShapeId): boolean
+        if self.factories[id:tostring()] ~= nil then
+            return true
+        end
+        for _, part in ipairs(self.parts) do
+            if part:contains(id) then
+                return true
+            end
+        end
+        return false
+    end
+
+    --- Builds the generated shape document:discriminator() names, or returns
+    --- nil when it names nothing this registry knows.
+    function deserialize(self, document: Document): SerializableStruct?
+        const id = document:discriminator()
+        if id == nil then
+            return nil
+        end
+        const builder = self:createBuilder(id)
+        if builder == nil then
+            return nil
+        end
+        return document:asShape(builder)
+    end
+end
+
+--- Accumulates one factory per shape ID, then is consumed by build.
+export record TypeRegistryBuilder
+    factories: {[string]: Factory}
+    built: boolean
+
+    --- Adds factory for id.
+    --- @raises string when id is already registered (duplicate-id) or the builder was built.
+    function putType(self, id: model.ShapeId, factory: Factory): TypeRegistryBuilder
+        if self.built then
+            error("built: the registry was already built from this builder")
+        end
+        const key = id:tostring()
+        if self.factories[key] ~= nil then
+            error(`duplicate-id: ${key} is registered twice`)
+        end
+        self.factories[key] = factory
+        return self
+    end
+
+    --- Returns the read-only registry; the builder accepts no more types.
+    function build(self): TypeRegistry
+        self.built = true
+        const factories: {[string]: Factory} = {}
+        for key, factory in pairs(self.factories) do
+            factories[key] = factory
+        end
+        return TypeRegistry(factories = factories, parts = {})
+    end
+end

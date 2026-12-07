@@ -1,0 +1,72 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+local suite = {}
+
+const CATALOG = "tests/fixtures/catalog.json"
+
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`missing fixture: ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function registry(): schema.SchemaRegistry
+    const loaded = model.ModelAssembler.create(model.LoadOptions(declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("catalog.json", read(CATALOG)):assemble():unwrap()
+    const built, problem = schema.SchemaRegistry.fromModel(loaded)
+    if built == nil then
+        error(problem?.message ?? "no registry")
+    end
+    return built
+end
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+function suite.sameIdSameInstance(): nil
+    const one = registry()
+    const item = id("example.catalog#Item")
+    test.eq(rawequal(one:get(item), one:get(item)), true)
+    test.eq(rawequal(one:get(item), one:get(id("example.catalog#Item"))), true)
+    const two = registry()
+    test.eq(rawequal(one:get(item), two:get(item)), false)
+    test.eq(one:get(id("example.catalog#Missing")), nil)
+    test.eq(one:count(), two:count())
+end
+
+function suite.recursiveReferenceIdentity(): nil
+    const built = registry()
+    const item = built:get(id("example.catalog#Item")) as schema.Schema
+    const parent = item:member("parent") as schema.MemberSchema
+    test.eq(rawequal(parent.target, item), true)
+    test.eq(rawequal(parent.container, item), true)
+    -- Following the reference twice stays on the same instance.
+    test.eq(rawequal((parent.target:member("parent") as schema.MemberSchema).target, item), true)
+end
+
+function suite.memberIndexStableAcrossRuns(): nil
+    const first = registry()
+    const second = registry()
+    for _, shapeId in ipairs(first.order) do
+        const a = first:get(shapeId) as schema.Schema
+        const b = second:get(shapeId) as schema.Schema
+        test.eq(#a.members, #b.members)
+        for index, member in ipairs(a.members) do
+            test.eq(member.index, index - 1)
+            test.eq(b.members[index].name, member.name)
+            test.eq(b.members[index].index, member.index)
+            test.eq(rawequal(a:memberAt(member.index), a:member(member.name)), true)
+        end
+    end
+    const item = first:get(id("example.catalog#Item")) as schema.Schema
+    test.eq((item:member("id") as schema.MemberSchema).index, 0)
+    test.eq((item:member("token") as schema.MemberSchema).index, 9)
+end
+
+return suite

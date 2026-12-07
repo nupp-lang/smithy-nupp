@@ -1,0 +1,330 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+local suite = {}
+
+const D = schema.Document
+
+const CATALOG = "tests/fixtures/catalog.json"
+
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`missing fixture: ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function registry(): schema.SchemaRegistry
+    const loaded = model.ModelAssembler.create(model.LoadOptions(declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("catalog.json", read(CATALOG)):assemble():unwrap()
+    return schema.SchemaRegistry.fromModel(loaded) as schema.SchemaRegistry
+end
+
+local function get(built: schema.SchemaRegistry, text: string): schema.Schema
+    return built:get(model.ShapeId.parse(text) as model.ShapeId) as schema.Schema
+end
+
+local function member(value: schema.Document, name: string): schema.Document
+    return value:getMember(name) as schema.Document
+end
+
+-- Writes each map entry's key to the log and its value through the serializer.
+local record MapRecorder is schema.MapSerializer
+    log: {string}
+    serializer: schema.ShapeSerializer
+
+    function writeEntry(self, _: schema.Schema, key: string, write: function(serializer: schema.ShapeSerializer): nil): nil
+        self.log[#self.log + 1] = `key ${key}`
+        write(self.serializer)
+        return nil
+    end
+end
+
+-- Records each serializer call as one line, as a codec would make them.
+local record Recorder is schema.ShapeSerializer
+    log: {string}
+
+    function note(self, text: string): nil
+        self.log[#self.log + 1] = text
+        return nil
+    end
+
+    function writeStruct(self, s: schema.Schema, struct: schema.SerializableStruct): nil
+        self:note(`struct ${s.id:tostring()}`)
+        struct:serializeMembers(self)
+        return self:note("end")
+    end
+
+    function writeList(self, s: schema.Schema, size: integer, write: function(serializer: schema.ShapeSerializer): nil): nil
+        self:note(`list ${s.id:tostring()} ${size}`)
+        write(self)
+        return self:note("end")
+    end
+
+    function writeMap(self, s: schema.Schema, size: integer, write: function(serializer: schema.MapSerializer): nil): nil
+        self:note(`map ${s.id:tostring()} ${size}`)
+        write(MapRecorder(log = self.log, serializer = self))
+        return self:note("end")
+    end
+
+    function writeBoolean(self, s: schema.Schema, value: boolean): nil
+        return self:note(`boolean ${s.id:tostring()} ${tostring(value)}`)
+    end
+
+    function writeByte(self, s: schema.Schema, value: integer): nil
+        return self:note(`byte ${s.id:tostring()} ${value}`)
+    end
+
+    function writeShort(self, s: schema.Schema, value: integer): nil
+        return self:note(`short ${s.id:tostring()} ${value}`)
+    end
+
+    function writeInteger(self, s: schema.Schema, value: integer): nil
+        return self:note(`integer ${s.id:tostring()} ${value}`)
+    end
+
+    function writeLong(self, s: schema.Schema, value: integer): nil
+        return self:note(`long ${s.id:tostring()} ${value}`)
+    end
+
+    function writeFloat(self, s: schema.Schema, value: number): nil
+        return self:note(`float ${s.id:tostring()} ${value}`)
+    end
+
+    function writeDouble(self, s: schema.Schema, value: number): nil
+        return self:note(`double ${s.id:tostring()} ${value}`)
+    end
+
+    function writeBigInteger(self, s: schema.Schema, value: string): nil
+        return self:note(`bigInteger ${s.id:tostring()} ${value}`)
+    end
+
+    function writeBigDecimal(self, s: schema.Schema, value: string): nil
+        return self:note(`bigDecimal ${s.id:tostring()} ${value}`)
+    end
+
+    function writeString(self, s: schema.Schema, value: string): nil
+        return self:note(`string ${s.id:tostring()} ${value}`)
+    end
+
+    function writeBlob(self, s: schema.Schema, value: string): nil
+        return self:note(`blob ${s.id:tostring()} ${#value}`)
+    end
+
+    function writeTimestamp(self, s: schema.Schema, value: number): nil
+        return self:note(`timestamp ${s.id:tostring()} ${value}`)
+    end
+
+    function writeDocument(self, s: schema.Schema, value: schema.Document): nil
+        self:note(`document ${s.id:tostring()}`)
+        value:serializeContents(self)
+        return nil
+    end
+
+    function writeNull(self, s: schema.Schema): nil
+        return self:note(`null ${s.id:tostring()}`)
+    end
+end
+
+-- A record shaped the way generated code writes one.
+local record ItemRecord is schema.SerializableStruct
+    @readonly shape: schema.Schema
+    @readonly id: string
+    @readonly name: string?
+    @readonly count: integer?
+    @readonly tags: {string}?
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+
+    function serializeMembers(self, serializer: schema.ShapeSerializer): nil
+        const shape = self.shape
+        serializer:writeString(shape:member("id") as schema.MemberSchema, self.id)
+        const name = self.name
+        if name ~= nil then
+            serializer:writeString(shape:member("name") as schema.MemberSchema, name)
+        end
+        const count = self.count
+        if count ~= nil then
+            serializer:writeInteger(shape:member("count") as schema.MemberSchema, count)
+        end
+        const tags = self.tags
+        if tags ~= nil then
+            const tagsMember = shape:member("tags") as schema.MemberSchema
+            const element = tagsMember.members[1]
+            serializer:writeList(tagsMember, #tags, function(inner: schema.ShapeSerializer): nil
+                for _, tag in ipairs(tags) do
+                    inner:writeString(element, tag)
+                end
+                return nil
+            end)
+        end
+        return nil
+    end
+end
+
+local record TagReader is schema.ListMemberConsumer<{string}>
+    @readonly element: schema.Schema
+
+    function accept(self, state: {string}, deserializer: schema.ShapeDeserializer): nil
+        state[#state + 1] = deserializer:readString(self.element)
+        return nil
+    end
+end
+
+-- A builder shaped the way generated code writes one.
+local record ItemBuilder is schema.ShapeBuilder<ItemRecord>, schema.StructMemberConsumer<ItemBuilder>
+    shape: schema.Schema
+    id: string?
+    name: string?
+    count: integer?
+    tags: {string}?
+    unknown: {string}
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+
+    function deserialize(self, deserializer: schema.ShapeDeserializer): schema.ShapeBuilder<ItemRecord>
+        deserializer:readStruct(self.shape, self, self)
+        return self
+    end
+
+    function accept(self, state: ItemBuilder, m: schema.MemberSchema, deserializer: schema.ShapeDeserializer): nil
+        if m.name == "tags" then
+            const tags: {string} = {}
+            deserializer:readList(m, tags, TagReader(element = m.members[1]))
+            state.tags = tags
+        elseif m.name == "count" then
+            state.count = deserializer:readInteger(m)
+        else
+            state:setMemberValue(m, deserializer:readString(m))
+        end
+        return nil
+    end
+
+    function unknownMember(self, state: ItemBuilder, name: string): nil
+        state.unknown[#state.unknown + 1] = name
+        return nil
+    end
+
+    function setMemberValue(self, m: schema.MemberSchema, value: any): nil
+        if m.name == "id" then
+            self.id = value as string
+        elseif m.name == "name" then
+            self.name = value as string
+        end
+        return nil
+    end
+
+    function errorCorrection(self): schema.ShapeBuilder<ItemRecord>
+        if self.id == nil then
+            self.id = ""
+        end
+        return self
+    end
+
+    function build(self): ItemRecord
+        return ItemRecord(shape = self.shape, id = self.id ?? "", name = self.name, count = self.count, tags = self.tags)
+    end
+end
+
+local function calls(write: function(recorder: Recorder): nil): string
+    const recorder = Recorder(log = {})
+    write(recorder)
+    return table.concat(recorder.log, "\n")
+end
+
+function suite.documentHoldsSchemaAndAccessors(): nil
+    const built = registry()
+    const item = get(built, "example.catalog#Item")
+    const value = schema.Value.construct(item, D.of({
+        id = "ab", name = "n", tags = serde.json.asarray({"a", "b"}), notes = {k = "v"}, count = 3,
+    }), schema.ValueLimits()) as schema.Document
+    test.eq(rawequal(value:schema(), item), true)
+    test.eq(value:type(), "structure")
+    test.eq((value:discriminator() as model.ShapeId):tostring(), "example.catalog#Item")
+    test.eq(table.concat(value:getMemberNames(), ","), "id,name,count,tags,notes")
+    test.eq(value:size(), 5)
+    const tags = member(value, "tags")
+    test.eq(rawequal(tags:schema(), get(built, "example.catalog#Tags")), true)
+    test.eq(tags:size(), 2)
+    test.eq(tags:asList()[2]:asString(), "b")
+    test.eq((member(value, "notes"):asStringMap().k as schema.Document):asString(), "v")
+    test.eq(member(value, "count"):asNumber(), 3)
+    test.eq(member(value, "count"):type(), "integer")
+    const problem = test.raises(function(): nil
+        value:asString()
+    end)
+    test.eq(problem.trait, "type")
+
+    -- Untyped Documents take their kind from the value.
+    test.eq(D.of(true):type(), "boolean")
+    test.eq(D.of(1.5):type(), "double")
+    test.eq(D.of(2):type(), "long")
+    test.eq(D.of(serde.json.asarray({1})):type(), "list")
+    test.eq(D.of({a = 1}):type(), "map")
+    test.eq(D.of({a = 1}):schema(), nil)
+    test.eq(D.isNull(D.of(nil)), true)
+    test.eq((D.of({__type = "example.catalog#Item"}):discriminator() as model.ShapeId):tostring(), "example.catalog#Item")
+    test.eq(D.of("x"):discriminator(), nil)
+    -- An untyped Document writes itself through the prelude document schema.
+    test.eq(calls(function(r: Recorder): nil
+        D.of({a = true}):serialize(r)
+        return nil
+    end), "document smithy.api#Document\nmap smithy.api#Document 1\nkey a\ndocument smithy.api#Document\nboolean smithy.api#Boolean true\nend")
+end
+
+function suite.asShapeBuildsGeneratedRecord(): nil
+    const built = registry()
+    const item = get(built, "example.catalog#Item")
+    const record = ItemRecord(shape = item, id = "ab", name = "n", count = 3, tags = {"a", "b"})
+    const document = D.ofStruct(item, {
+        id = D.of("ab"), name = D.of("n"), count = D.of(3), tags = D.of(serde.json.asarray({"a", "b"})),
+    })
+    -- A generated record and the equivalent Document make the same calls.
+    const fromRecord = calls(function(r: Recorder): nil
+        record:serialize(r)
+        return nil
+    end)
+    test.eq(fromRecord, table.concat({
+        "struct example.catalog#Item",
+        "string example.catalog#Item$id ab",
+        "string example.catalog#Item$name n",
+        "integer example.catalog#Item$count 3",
+        "list example.catalog#Item$tags 2",
+        "string example.catalog#Tags$member a",
+        "string example.catalog#Tags$member b",
+        "end",
+        "end",
+    }, "\n"))
+    test.eq(calls(function(r: Recorder): nil
+        document:serializeContents(r)
+        return nil
+    end), fromRecord)
+    -- Capturing the record as a Document keeps its schema and its calls.
+    const captured = D.ofShape(record)
+    test.eq(rawequal(captured:schema(), item), true)
+    test.eq(calls(function(r: Recorder): nil
+        captured:serializeContents(r)
+        return nil
+    end), fromRecord)
+
+    -- asShape fills the generated builder through the deserializer path.
+    const rebuilt = document:asShape(ItemBuilder(shape = item, unknown = {}))
+    test.eq(rebuilt.id, "ab")
+    test.eq(rebuilt.name, "n")
+    test.eq(rebuilt.count, 3)
+    test.eq(table.concat(rebuilt.tags as {string}, ","), "a,b")
+    test.eq(rawequal(rebuilt:schema(), item), true)
+    const builder = ItemBuilder(shape = item, unknown = {})
+    D.of({id = "cd", extra = 1}):asShape(builder)
+    test.eq(table.concat(builder.unknown, ","), "extra")
+    test.eq(builder.id, "cd")
+end
+
+return suite

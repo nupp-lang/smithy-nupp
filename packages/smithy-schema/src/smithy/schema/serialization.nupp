@@ -1,0 +1,131 @@
+--[[
+Smithy-Java's serializer stack: ShapeSerializer, MapSerializer,
+ShapeDeserializer and its member consumers, SerializableShape,
+SerializableStruct and ShapeBuilder. Codecs, HTTP bindings, Documents and
+generated records meet only through these.
+]]
+module smithy.schema.serialization
+
+const {type Schema, type MemberSchema} = require("smithy.schema.schema")
+const model = require("smithy.model")
+
+--- Writes one shape's data by schema. Members arrive in declaration order with
+--- their member schemas; an absent member is never written and writeNull
+--- records an explicit null.
+export interface ShapeSerializer
+    writeStruct: function(self, schema: Schema, struct: SerializableStruct): nil
+    writeList: function(self, schema: Schema, size: integer, write: function(serializer: ShapeSerializer): nil): nil
+    writeMap: function(self, schema: Schema, size: integer, write: function(serializer: MapSerializer): nil): nil
+    writeBoolean: function(self, schema: Schema, value: boolean): nil
+    writeByte: function(self, schema: Schema, value: integer): nil
+    writeShort: function(self, schema: Schema, value: integer): nil
+    writeInteger: function(self, schema: Schema, value: integer): nil
+    writeLong: function(self, schema: Schema, value: integer): nil
+    writeFloat: function(self, schema: Schema, value: number): nil
+    writeDouble: function(self, schema: Schema, value: number): nil
+    writeBigInteger: function(self, schema: Schema, value: string): nil
+    writeBigDecimal: function(self, schema: Schema, value: string): nil
+    writeString: function(self, schema: Schema, value: string): nil
+    writeBlob: function(self, schema: Schema, value: string): nil
+    writeTimestamp: function(self, schema: Schema, value: number): nil
+    writeDocument: function(self, schema: Schema, value: Document): nil
+    writeNull: function(self, schema: Schema): nil
+end
+
+--- Writes one map entry's key and value. Passed only to the callback of
+--- ShapeSerializer:writeMap and not retained after it returns.
+export interface MapSerializer
+    writeEntry: function(self, keySchema: Schema, key: string, write: function(serializer: ShapeSerializer): nil): nil
+end
+
+--- Receives each present structure member; unknownMember receives a wire
+--- member the schema does not name.
+export interface StructMemberConsumer<S>
+    accept: function(self, state: S, member: MemberSchema, deserializer: ShapeDeserializer): nil
+    unknownMember: function(self, state: S, name: string): nil
+end
+
+--- Receives each list item in order; an explicit null item reaches accept with
+--- isNull true.
+export interface ListMemberConsumer<S>
+    accept: function(self, state: S, deserializer: ShapeDeserializer): nil
+end
+
+--- Receives each map entry in wire order.
+export interface MapMemberConsumer<S>
+    accept: function(self, state: S, key: string, deserializer: ShapeDeserializer): nil
+end
+
+--- Reads one shape's data by schema. readStruct calls the consumer once per
+--- present member, so absent, null and present stay distinct.
+export interface ShapeDeserializer
+    readStruct: function<S>(self, schema: Schema, state: S, consumer: StructMemberConsumer<S>): nil
+    readList: function<S>(self, schema: Schema, state: S, consumer: ListMemberConsumer<S>): nil
+    readStringMap: function<S>(self, schema: Schema, state: S, consumer: MapMemberConsumer<S>): nil
+    readBoolean: function(self, schema: Schema): boolean
+    readByte: function(self, schema: Schema): integer
+    readShort: function(self, schema: Schema): integer
+    readInteger: function(self, schema: Schema): integer
+    readLong: function(self, schema: Schema): integer
+    readFloat: function(self, schema: Schema): number
+    readDouble: function(self, schema: Schema): number
+    readBigInteger: function(self, schema: Schema): string
+    readBigDecimal: function(self, schema: Schema): string
+    readString: function(self, schema: Schema): string
+    readBlob: function(self, schema: Schema): string
+    readTimestamp: function(self, schema: Schema): number
+    readDocument: function(self): Document
+    isNull: function(self): boolean
+    readNull: function(self): nil
+end
+
+--- A value that writes itself through any ShapeSerializer.
+export interface SerializableShape
+    serialize: function(self, serializer: ShapeSerializer): nil
+end
+
+--- Implemented by every generated structure, union and error record:
+--- schema() returns its Schema and serializeMembers writes present members in
+--- declaration order.
+export interface SerializableStruct is SerializableShape
+    schema: function(self): Schema
+    serializeMembers: function(self, serializer: ShapeSerializer): nil
+
+    --- Writes the value as a structure, so a record and a Document of the same
+    --- shape make the same serializer calls.
+    function serialize(self, serializer: ShapeSerializer): nil
+        serializer:writeStruct(self:schema(), self)
+        return nil
+    end
+end
+
+--- Builds one generated shape from a ShapeDeserializer or, through
+--- Document:asShape, from a Document. Single-use.
+export interface ShapeBuilder<T>
+    schema: function(self): Schema
+    deserialize: function(self, deserializer: ShapeDeserializer): ShapeBuilder<T>
+    setMemberValue: function(self, member: MemberSchema, value: any): nil
+    errorCorrection: function(self): ShapeBuilder<T>
+    build: function(self): T
+end
+
+--- Untyped or schema-typed data with its Schema, with the method names and
+--- meanings of Smithy-Java's Document. smithy.schema.document re-exports it
+--- and holds one implementation per kind.
+export interface Document is SerializableShape
+    schema: function(self): Schema?
+    type: function(self): model.ShapeKind
+    asBoolean: function(self): boolean
+    asNumber: function(self): number
+    asString: function(self): string
+    asBlob: function(self): string
+    asTimestamp: function(self): number
+    asList: function(self): {Document}
+    asStringMap: function(self): {[string]: Document}
+    getMember: function(self, name: string): Document?
+    getMemberNames: function(self): {string}
+    size: function(self): integer
+    discriminator: function(self): model.ShapeId?
+    serializeContents: function(self, serializer: ShapeSerializer): nil
+    asShape: function<T>(self, builder: ShapeBuilder<T>): T
+end

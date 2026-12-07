@@ -1,0 +1,506 @@
+--[[
+Schema-backed values over Documents: validation, construction with defaults,
+copy-on-change, and redacted rendering. Absent, null and present stay
+distinct: an absent member has no Document, and an explicit null is the null
+Document.
+]]
+module smithy.schema.value
+
+const {type Schema, type MemberSchema} = require("smithy.schema.schema")
+const document = require("smithy.schema.document")
+const {type Document} = require("smithy.schema.document")
+const {TraitKeys} = require("smithy.schema.traits")
+
+const Documents = document.Documents
+const UNKNOWN = document.UNKNOWN
+
+--- One violation: the member path (for example Item.tags[2]), the failing
+--- trait or rule, and fixed text that never holds a member value.
+export record ValidationError
+    @readonly path: string
+    @readonly trait: string
+    @readonly message: string
+end
+
+--- Bounds for untrusted values, passed explicitly.
+export record ValueLimits
+    @readonly maxDepth: integer = 64
+    @readonly maxStringBytes: integer = 1048576
+    @readonly maxCollection: integer = 100000
+end
+
+const INTEGRAL: {[string]: boolean} = {byte = true, short = true, integer = true, long = true, intEnum = true}
+const NUMERIC: {[string]: boolean} = {byte = true, short = true, integer = true, long = true, float = true, double = true}
+
+-- Which Document family a value is: "struct", "list", "map", "null" or "scalar".
+local function family(value: Document): string
+    if Documents.isNull(value) then
+        return "null"
+    elseif value is document.StructDocument then
+        return "struct"
+    elseif value is document.ListDocument then
+        return "list"
+    elseif value is document.MapDocument then
+        return "map"
+    end
+    return "scalar"
+end
+
+local function objectlike(value: Document): boolean
+    const f = family(value)
+    return f == "struct" or f == "map"
+end
+
+-- shortcut: Smithy patterns are ECMA 262 regular expressions and the runtime
+-- has no regex engine, so this translates the common subset (anchors, classes,
+-- \d \w \s, single-item quantifiers) to a Lua pattern and skips the check for
+-- anything else; add a regex engine when a model needs more.
+local function luapattern(ecma: string): string?
+    const out: {string} = {}
+    local index: integer = 1
+    local inclass = false
+    while index <= #ecma do
+        const c = ecma:sub(index, index)
+        if c == "\\" then
+            const n = ecma:sub(index + 1, index + 1)
+            const map: {[string]: string} = {d = "%d", w = "[%w_]", s = "%s", D = "%D", S = "%S"}
+            const mapped = map[n]
+            if mapped ~= nil then
+                out[#out + 1] = mapped
+            elseif n:match("%p") ~= nil then
+                out[#out + 1] = "%" .. n
+            else
+                return nil
+            end
+            index += 2
+        elseif c == "{" or c == "|" or c == "(" or c == ")" then
+            return nil
+        elseif c == "%" or (c == "-" and not inclass) then
+            out[#out + 1] = "%" .. c
+            index += 1
+        else
+            if c == "[" then
+                inclass = true
+            elseif c == "]" then
+                inclass = false
+            end
+            out[#out + 1] = c
+            index += 1
+        end
+    end
+    return table.concat(out)
+end
+
+local record Walk
+    limits: ValueLimits
+    errors: {ValidationError}
+end
+
+local function report(walk: Walk, path: string, trait: string, message: string): nil
+    walk.errors[#walk.errors + 1] = ValidationError(path = path, trait = trait, message = message)
+end
+
+-- The trait's Document on the member, falling back to the shape.
+local function traitOf(member: MemberSchema?, schema: Schema, id: string): Document?
+    if member ~= nil then
+        const own = member.traits:get(id)
+        if own ~= nil then
+            return own as Document
+        end
+    end
+    return schema.traits:get(id) as Document?
+end
+
+local function bound(range: Document, name: string): number?
+    const item = range:getMember(name)
+    if item == nil then
+        return nil
+    end
+    const raw = Documents.scalar(item as Document)
+    return type(raw) == "number" ? raw as number : nil
+end
+
+-- A stable text form of a Document, for uniqueItems.
+local function fingerprint(value: Document): string
+    const f = family(value)
+    if f == "null" then
+        return "null"
+    elseif f == "list" then
+        const parts: {string} = {}
+        for index, item in ipairs(value:asList()) do
+            parts[index] = fingerprint(item)
+        end
+        return `[${table.concat(parts, ",")}]`
+    elseif f == "struct" or f == "map" then
+        const names: {string} = {}
+        for _, name in ipairs(value:getMemberNames()) do
+            names[#names + 1] = name
+        end
+        table.sort(names)
+        const parts: {string} = {}
+        for index, name in ipairs(names) do
+            parts[index] = `${string.format("%q", name)}:${fingerprint(value:getMember(name) as Document)}`
+        end
+        return `{${table.concat(parts, ",")}}`
+    end
+    const raw = Documents.scalar(value)
+    return type(raw) == "string" ? string.format("%q", raw) : tostring(raw)
+end
+
+local function constraints(walk: Walk, member: MemberSchema?, schema: Schema, value: Document, path: string): nil
+    const raw = Documents.scalar(value)
+    const length = traitOf(member, schema, "smithy.api#length")
+    if length ~= nil then
+        local size: integer? = nil
+        if type(raw) == "string" then
+            size = schema.kind == "blob" ? #(raw as string) : utf8.len(raw as string)
+        elseif family(value) ~= "scalar" and family(value) ~= "null" then
+            size = family(value) == "list" ? (#value:asList()) : (#value:getMemberNames())
+        end
+        if size ~= nil then
+            const min = bound(length, "min")
+            const max = bound(length, "max")
+            if (min ~= nil and size < min) or (max ~= nil and size > max) then
+                report(walk, path, "smithy.api#length", "The value's length is outside the allowed range")
+            end
+        end
+    end
+    const range = traitOf(member, schema, "smithy.api#range")
+    if range ~= nil and type(raw) == "number" then
+        const min = bound(range, "min")
+        const max = bound(range, "max")
+        if (min ~= nil and raw < min) or (max ~= nil and raw > max) then
+            report(walk, path, "smithy.api#range", "The value is outside the allowed range")
+        end
+    end
+    const pattern = traitOf(member, schema, "smithy.api#pattern")
+    if pattern ~= nil and type(raw) == "string" then
+        const ecma = Documents.scalar(pattern)
+        if type(ecma) == "string" then
+            const lua = luapattern(ecma as string)
+            if lua ~= nil and (raw as string):find(lua) == nil then
+                report(walk, path, "smithy.api#pattern", "The value does not match the required pattern")
+            end
+        end
+    end
+    if traitOf(member, schema, "smithy.api#uniqueItems") ~= nil and family(value) == "list" then
+        const seen: {[string]: boolean} = {}
+        for _, item in ipairs(value:asList()) do
+            const key = fingerprint(item)
+            if seen[key] then
+                report(walk, path, "smithy.api#uniqueItems", "The list holds a repeated item")
+                break
+            end
+            seen[key] = true
+        end
+    end
+    return nil
+end
+
+local function hasDefault(member: MemberSchema): boolean
+    const value = member:getTrait(TraitKeys.default)
+    return value ~= nil and not Documents.isNull(value)
+end
+
+local function check(walk: Walk, schema: Schema, member: MemberSchema?, value: Document, path: string, depth: integer): nil
+    if depth > walk.limits.maxDepth then
+        report(walk, path, "limits", "The value is nested deeper than allowed")
+        return nil
+    end
+    const kind = schema.kind
+    const raw = Documents.scalar(value)
+    if kind == "document" then
+        return nil
+    elseif kind == "structure" or kind == "union" then
+        if not objectlike(value) then
+            report(walk, path, "type", `Expected a ${kind}`)
+            return nil
+        end
+        const names = value:getMemberNames()
+        if kind == "union" and #names ~= 1 then
+            report(walk, path, "union", "A union value sets exactly one member")
+        end
+        for _, m in ipairs(schema.members) do
+            const v = value:getMember(m.name)
+            const at = `${path}.${m.name}`
+            if v == nil or Documents.isNull(v) then
+                if m.required and not hasDefault(m) then
+                    report(walk, at, "smithy.api#required", "The member is required")
+                end
+            else
+                check(walk, m.target, m, v, at, depth + 1)
+            end
+        end
+        for _, name in ipairs(names) do
+            if schema:member(name) == nil and not (kind == "union" and name == UNKNOWN) then
+                report(walk, `${path}.${name}`, "member", "The structure does not declare this member")
+            end
+        end
+    elseif kind == "list" then
+        if family(value) ~= "list" then
+            report(walk, path, "type", "Expected a list")
+            return nil
+        end
+        const items = value:asList()
+        if #items > walk.limits.maxCollection then
+            report(walk, path, "limits", "The list holds more items than allowed")
+            return nil
+        end
+        const element = schema.members[1]
+        for index, item in ipairs(items) do
+            const at = `${path}[${index - 1}]`
+            if Documents.isNull(item) then
+                if not element.sparse then
+                    report(walk, at, "smithy.api#sparse", "Only a sparse list holds null")
+                end
+            else
+                check(walk, element.target, element, item, at, depth + 1)
+            end
+        end
+    elseif kind == "map" then
+        if not objectlike(value) then
+            report(walk, path, "type", "Expected a map")
+            return nil
+        end
+        const names = value:getMemberNames()
+        if #names > walk.limits.maxCollection then
+            report(walk, path, "limits", "The map holds more entries than allowed")
+            return nil
+        end
+        const keyMember = schema.members[1]
+        const valueMember = schema.members[2]
+        for _, key in ipairs(names) do
+            const at = `${path}[${key}]`
+            constraints(walk, keyMember, keyMember.target, Documents.of(key), at)
+            const item = value:getMember(key) as Document
+            if Documents.isNull(item) then
+                if not valueMember.sparse then
+                    report(walk, at, "smithy.api#sparse", "Only a sparse map holds null")
+                end
+            else
+                check(walk, valueMember.target, valueMember, item, at, depth + 1)
+            end
+        end
+    elseif kind == "string" or kind == "blob" or kind == "enum" then
+        if type(raw) ~= "string" then
+            report(walk, path, "type", `Expected a ${kind}`)
+            return nil
+        end
+        if #(raw as string) > walk.limits.maxStringBytes then
+            report(walk, path, "limits", "The string is longer than allowed")
+            return nil
+        end
+    elseif kind == "boolean" then
+        if type(raw) ~= "boolean" then
+            report(walk, path, "type", "Expected a boolean")
+        end
+        return nil
+    elseif NUMERIC[kind] or kind == "intEnum" then
+        if type(raw) ~= "number" or (INTEGRAL[kind] and raw ~= math.floor(raw as number)) then
+            report(walk, path, "type", `Expected a ${kind}`)
+            return nil
+        end
+    elseif kind == "bigInteger" or kind == "bigDecimal" or kind == "timestamp" then
+        if type(raw) ~= "number" and type(raw) ~= "string" then
+            report(walk, path, "type", `Expected a ${kind}`)
+            return nil
+        end
+    end
+    constraints(walk, member, schema, value, path)
+    return nil
+end
+
+-- Returns a Document typed by schema with defaults applied to absent structure
+-- members and an undeclared union tag kept under $unknown with its raw Document.
+local function build(schema: Schema, input: Document, depth: integer, limits: ValueLimits): Document
+    if Documents.isNull(input) then
+        return Documents.of(nil, schema)
+    end
+    if depth > limits.maxDepth then
+        return input
+    end
+    const kind = schema.kind
+    const f = family(input)
+    if kind == "structure" and (f == "struct" or f == "map") then
+        const members: {[string]: Document} = {}
+        for _, name in ipairs(input:getMemberNames()) do
+            const m = schema:member(name)
+            const item = input:getMember(name) as Document
+            members[name] = m ~= nil ? build(m.target, item, depth + 1, limits) : item
+        end
+        for _, m in ipairs(schema.members) do
+            if input:getMember(m.name) == nil and hasDefault(m) then
+                members[m.name] = build(m.target, m:getTrait(TraitKeys.default) as Document, depth + 1, limits)
+            end
+        end
+        return Documents.ofStruct(schema, members)
+    elseif kind == "union" and (f == "struct" or f == "map") then
+        const members: {[string]: Document} = {}
+        for _, name in ipairs(input:getMemberNames()) do
+            const m = schema:member(name)
+            const item = input:getMember(name) as Document
+            if m ~= nil then
+                members[name] = build(m.target, item, depth + 1, limits)
+            elseif name == UNKNOWN then
+                members[UNKNOWN] = item
+            else
+                members[UNKNOWN] = Documents.of({tag = Documents.of(name), value = item})
+            end
+        end
+        return Documents.ofStruct(schema, members)
+    elseif kind == "list" and f == "list" then
+        const element = schema.members[1]
+        const items: {Document} = {}
+        for index, item in ipairs(input:asList()) do
+            items[index] = Documents.isNull(item) ? item : build(element.target, item, depth + 1, limits)
+        end
+        return document.ListDocument(schemaRef = schema, items = items)
+    elseif kind == "map" and (f == "map" or f == "struct") then
+        const valueMember = schema.members[2]
+        const entries: {[string]: Document} = {}
+        const order: {string} = {}
+        for _, key in ipairs(input:getMemberNames()) do
+            const item = input:getMember(key) as Document
+            order[#order + 1] = key
+            entries[key] = Documents.isNull(item) ? item : build(valueMember.target, item, depth + 1, limits)
+        end
+        return document.MapDocument(schemaRef = schema, entries = entries, order = order)
+    elseif f == "scalar" and kind ~= "document" then
+        return Documents.of(Documents.scalar(input), schema)
+    end
+    return input
+end
+
+local function root(schema: Schema): string
+    return schema.id.name
+end
+
+local function render(schema: Schema, member: MemberSchema?, value: Document, out: {string}, depth: integer): nil
+    if (member ~= nil and member:hasTrait(TraitKeys.sensitive)) or schema:hasTrait(TraitKeys.sensitive) then
+        out[#out + 1] = "***"
+        return nil
+    end
+    const f = family(value)
+    if f == "null" then
+        out[#out + 1] = "null"
+        return nil
+    end
+    if depth > 64 then
+        out[#out + 1] = "..."
+        return nil
+    end
+    const kind = schema.kind
+    if (kind == "structure" or kind == "union") and (f == "struct" or f == "map") then
+        out[#out + 1] = `${schema.id.name}{`
+        local first = true
+        for _, m in ipairs(schema.members) do
+            const v = value:getMember(m.name)
+            if v ~= nil then
+                out[#out + 1] = first ? "" : ", "
+                first = false
+                out[#out + 1] = `${m.name}=`
+                render(m.target, m, v as Document, out, depth + 1)
+            end
+        end
+        if value:getMember(UNKNOWN) ~= nil then
+            out[#out + 1] = first ? "" : ", "
+            out[#out + 1] = `${UNKNOWN}=***`
+        end
+        out[#out + 1] = "}"
+    elseif kind == "list" and f == "list" then
+        const element = schema.members[1]
+        out[#out + 1] = "["
+        for index, item in ipairs(value:asList()) do
+            out[#out + 1] = index > 1 ? ", " : ""
+            render(element.target, element, item, out, depth + 1)
+        end
+        out[#out + 1] = "]"
+    elseif kind == "map" and (f == "map" or f == "struct") then
+        const valueMember = schema.members[2]
+        const keys: {string} = {}
+        for _, key in ipairs(value:getMemberNames()) do
+            keys[#keys + 1] = key
+        end
+        table.sort(keys)
+        out[#out + 1] = "{"
+        for index, key in ipairs(keys) do
+            out[#out + 1] = index > 1 ? ", " : ""
+            out[#out + 1] = `${string.format("%q", key)}=`
+            render(valueMember.target, valueMember, value:getMember(key) as Document, out, depth + 1)
+        end
+        out[#out + 1] = "}"
+    elseif f == "scalar" then
+        const raw = Documents.scalar(value)
+        out[#out + 1] = type(raw) == "string" ? string.format("%q", raw) : tostring(raw)
+    else
+        out[#out + 1] = "{...}"
+    end
+    return nil
+end
+
+--- Validation, construction, copy-on-change and redacted rendering.
+export record Value
+    --- Returns every violation, walking members by index; never raises.
+    function validate(schema: Schema, value: Document, limits: ValueLimits): {ValidationError}
+        const walk = Walk(limits = limits, errors = {})
+        check(walk, schema, nil, value, root(schema), 1)
+        return walk.errors
+    end
+
+    --- Returns an immutable Document holding schema with defaults applied to
+    --- absent members, or the violations and no value. The result never
+    --- retains a mutable input table.
+    function construct(schema: Schema, input: Document, limits: ValueLimits): (Document?, {ValidationError})
+        const built = build(schema, input, 1, limits)
+        const errors = Value.validate(schema, built, limits)
+        if #errors > 0 then
+            return nil, errors
+        end
+        return built, errors
+    end
+
+    --- Returns a copy of a structure value with changes applied, validating the
+    --- changed members only; the original is unchanged. A change to the null
+    --- Document removes the member.
+    function withCopy(schema: Schema, value: Document, changes: {[string]: Document}): (Document?, {ValidationError})
+        const members: {[string]: Document} = {}
+        for _, name in ipairs(value:getMemberNames()) do
+            members[name] = value:getMember(name) as Document
+        end
+        const walk = Walk(limits = ValueLimits(), errors = {})
+        const names: {string} = {}
+        for name in pairs(changes) do
+            names[#names + 1] = name
+        end
+        table.sort(names)
+        for _, name in ipairs(names) do
+            const change = changes[name] as Document
+            const m = schema:member(name)
+            const at = `${root(schema)}.${name}`
+            if m == nil then
+                report(walk, at, "member", "The structure does not declare this member")
+            elseif Documents.isNull(change) then
+                members[name] = nil
+                if m.required and not hasDefault(m) then
+                    report(walk, at, "smithy.api#required", "The member is required")
+                end
+            else
+                const built = build(m.target, change, 2, walk.limits)
+                members[name] = built
+                check(walk, m.target, m, built, at, 2)
+            end
+        end
+        if #walk.errors > 0 then
+            return nil, walk.errors
+        end
+        return Documents.ofStruct(schema, members), walk.errors
+    end
+
+    --- Renders a value for logs with every sensitive member, or member of a
+    --- sensitive shape, written as ***. The only string form of a value.
+    function redact(schema: Schema, value: Document): string
+        const out: {string} = {}
+        render(schema, nil, value, out, 1)
+        return table.concat(out)
+    end
+end

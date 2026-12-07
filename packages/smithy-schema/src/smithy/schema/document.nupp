@@ -1,0 +1,850 @@
+--[[
+Smithy-Java's Document: untyped or schema-typed data, one implementation per
+kind, each holding its Schema directly. No table maps values to schemas.
+]]
+module smithy.schema.document
+
+const model = require("smithy.model")
+const shapes = require("smithy.schema.shapes")
+const schemas = require("smithy.schema.schema")
+const {type Schema, type MemberSchema} = require("smithy.schema.schema")
+const serialization = require("smithy.schema.serialization")
+const {
+    type ShapeSerializer, type MapSerializer, type ShapeDeserializer, type SerializableShape,
+    type SerializableStruct, type ShapeBuilder, type StructMemberConsumer, type ListMemberConsumer,
+    type MapMemberConsumer,
+} = require("smithy.schema.serialization")
+
+-- The sentinel model traits use for a JSON null.
+const NULL = serde.json.NULL
+--- The member under which a union keeps a tag its schema does not declare.
+export const UNKNOWN: string = "$unknown"
+
+const EMPTY_TRAITS = model.TraitMap(order = {}, values = {})
+
+local function prelude(name: string, kind: model.ShapeKind): Schema
+    return shapes.SimpleSchema(
+        id = model.ShapeId.parse(`smithy.api#${name}`) as model.ShapeId, kind = kind, traits = EMPTY_TRAITS,
+        members = {}, nameIndex = {}, slots = {}
+    )
+end
+
+-- The prelude schemas untyped Documents write with, as Smithy-Java's
+-- PreludeSchemas. Immutable constants, not a registry.
+const DOCUMENT_SCHEMA: Schema = prelude("Document", "document")
+const STRING_SCHEMA: Schema = prelude("String", "string")
+const PRELUDE: {[string]: Schema} = {
+    document = DOCUMENT_SCHEMA,
+    boolean = prelude("Boolean", "boolean"),
+    string = STRING_SCHEMA,
+    blob = prelude("Blob", "blob"),
+    timestamp = prelude("Timestamp", "timestamp"),
+    long = prelude("Long", "long"),
+    double = prelude("Double", "double"),
+}
+
+-- A member schema stands for its target wherever a Document holds a schema.
+local function targetOf(schema: Schema): Schema
+    if schema is schemas.MemberSchema then
+        return (schema as MemberSchema).target
+    end
+    return schema
+end
+
+-- Raises a value shaped as a ValidationError. smithy.schema.value, which
+-- declares that record, builds on this module, so the raised table carries the
+-- same fields without importing it.
+local function invalid(message: string): any
+    error({path = "", trait = "type", message = message})
+end
+
+local function mismatch(expected: string, actual: string): any
+    return invalid(`Expected a ${expected} document, found ${actual}`)
+end
+
+--- Untyped or schema-typed data with its Schema, with the method names and
+--- meanings of Smithy-Java's Document. Declared beside the serializer stack,
+--- which reads and writes it, so the two modules import in one direction.
+export type Document = serialization.Document
+
+local deserializerOf: function(document: Document): ShapeDeserializer
+
+-- Writes a Document as a document, as Smithy-Java's Document.serialize does;
+-- serializers that need its contents call serializeContents.
+local function serializeDocument(document: Document, serializer: ShapeSerializer): nil
+    serializer:writeDocument(document:schema() ?? DOCUMENT_SCHEMA, document)
+    return nil
+end
+
+local writeTyped: function(document: Document, schema: Schema, serializer: ShapeSerializer): nil
+local ofStruct: function(schema: Schema, members: {[string]: Document}): Document
+local capture: function(sink: function(schema: Schema, value: Document): nil): ShapeSerializer
+
+--- A structure, union or error Document: members by name, in the schema's
+--- declaration order.
+export record StructDocument is Document
+    @readonly schemaRef: Schema
+    @readonly members: {[string]: Document}
+    @readonly order: {string}
+
+    function schema(self): Schema
+        return self.schemaRef
+    end
+
+    function serialize(self, serializer: ShapeSerializer): nil
+        return serializeDocument(self, serializer)
+    end
+
+    function asShape<T>(self, builder: ShapeBuilder<T>): T
+        return builder:deserialize(deserializerOf(self)):build()
+    end
+
+    function type(self): model.ShapeKind
+        return self.schemaRef.kind
+    end
+
+    function asBoolean(self): boolean
+        return mismatch("boolean", self.schemaRef.kind)
+    end
+
+    function asNumber(self): number
+        return mismatch("number", self.schemaRef.kind)
+    end
+
+    function asString(self): string
+        return mismatch("string", self.schemaRef.kind)
+    end
+
+    function asBlob(self): string
+        return mismatch("blob", self.schemaRef.kind)
+    end
+
+    function asTimestamp(self): number
+        return mismatch("timestamp", self.schemaRef.kind)
+    end
+
+    function asList(self): {Document}
+        return mismatch("list", self.schemaRef.kind)
+    end
+
+    function asStringMap(self): {[string]: Document}
+        return self.members
+    end
+
+    function getMember(self, name: string): Document?
+        return self.members[name]
+    end
+
+    function getMemberNames(self): {string}
+        return self.order
+    end
+
+    function size(self): integer
+        return #self.order
+    end
+
+    function discriminator(self): model.ShapeId?
+        return self.schemaRef.id
+    end
+
+    function serializeContents(self, serializer: ShapeSerializer): nil
+        serializer:writeStruct(self.schemaRef, self)
+        return nil
+    end
+
+    --- Writes present members in declaration order with their member schemas.
+    function serializeMembers(self, serializer: ShapeSerializer): nil
+        for _, member in ipairs(self.schemaRef.members) do
+            const item = self.members[member.name]
+            if item ~= nil then
+                writeTyped(item, member, serializer)
+            end
+        end
+        return nil
+    end
+end
+
+--- A list or set Document; a sparse list keeps explicit null items.
+export record ListDocument is Document
+    @readonly schemaRef: Schema?
+    @readonly items: {Document}
+
+    function schema(self): Schema?
+        return self.schemaRef
+    end
+
+    function serialize(self, serializer: ShapeSerializer): nil
+        return serializeDocument(self, serializer)
+    end
+
+    function asShape<T>(self, builder: ShapeBuilder<T>): T
+        return builder:deserialize(deserializerOf(self)):build()
+    end
+
+    function type(self): model.ShapeKind
+        return "list"
+    end
+
+    function asBoolean(self): boolean
+        return mismatch("boolean", "list")
+    end
+
+    function asNumber(self): number
+        return mismatch("number", "list")
+    end
+
+    function asString(self): string
+        return mismatch("string", "list")
+    end
+
+    function asBlob(self): string
+        return mismatch("blob", "list")
+    end
+
+    function asTimestamp(self): number
+        return mismatch("timestamp", "list")
+    end
+
+    function asList(self): {Document}
+        return self.items
+    end
+
+    function asStringMap(self): {[string]: Document}
+        return mismatch("map", "list")
+    end
+
+    function getMember(self, _: string): Document?
+        return nil
+    end
+
+    function getMemberNames(self): {string}
+        return {}
+    end
+
+    function size(self): integer
+        return #self.items
+    end
+
+    function discriminator(self): model.ShapeId?
+        return nil
+    end
+
+    function serializeContents(self, serializer: ShapeSerializer): nil
+        const typed = self.schemaRef
+        if typed ~= nil then
+            return writeTyped(self, typed, serializer)
+        end
+        const items = self.items
+        serializer:writeList(DOCUMENT_SCHEMA, #items, function(inner: ShapeSerializer): nil
+            for _, item in ipairs(items) do
+                item:serialize(inner)
+            end
+            return nil
+        end)
+        return nil
+    end
+end
+
+--- A string-keyed map Document, in insertion order. An untyped map is also
+--- the form of an untyped structure, so its __type member is its discriminator.
+export record MapDocument is Document
+    @readonly schemaRef: Schema?
+    @readonly entries: {[string]: Document}
+    @readonly order: {string}
+
+    function schema(self): Schema?
+        return self.schemaRef
+    end
+
+    function serialize(self, serializer: ShapeSerializer): nil
+        return serializeDocument(self, serializer)
+    end
+
+    function asShape<T>(self, builder: ShapeBuilder<T>): T
+        return builder:deserialize(deserializerOf(self)):build()
+    end
+
+    function type(self): model.ShapeKind
+        return "map"
+    end
+
+    function asBoolean(self): boolean
+        return mismatch("boolean", "map")
+    end
+
+    function asNumber(self): number
+        return mismatch("number", "map")
+    end
+
+    function asString(self): string
+        return mismatch("string", "map")
+    end
+
+    function asBlob(self): string
+        return mismatch("blob", "map")
+    end
+
+    function asTimestamp(self): number
+        return mismatch("timestamp", "map")
+    end
+
+    function asList(self): {Document}
+        return mismatch("list", "map")
+    end
+
+    function asStringMap(self): {[string]: Document}
+        return self.entries
+    end
+
+    function getMember(self, name: string): Document?
+        return self.entries[name]
+    end
+
+    function getMemberNames(self): {string}
+        return self.order
+    end
+
+    function size(self): integer
+        return #self.order
+    end
+
+    function discriminator(self): model.ShapeId?
+        const tag = self.entries["__type"]
+        if tag is ScalarDocument and type(tag.value) == "string" then
+            return (model.ShapeId.parse(tag.value as string))
+        end
+        return nil
+    end
+
+    function serializeContents(self, serializer: ShapeSerializer): nil
+        const typed = self.schemaRef
+        if typed ~= nil then
+            return writeTyped(self, typed, serializer)
+        end
+        const entries = self.entries
+        const order = self.order
+        serializer:writeMap(DOCUMENT_SCHEMA, #order, function(inner: MapSerializer): nil
+            for _, key in ipairs(order) do
+                inner:writeEntry(STRING_SCHEMA, key, function(item: ShapeSerializer): nil
+                    const entry = entries[key] as Document
+                    entry:serialize(item)
+                    return nil
+                end)
+            end
+            return nil
+        end)
+        return nil
+    end
+end
+
+--- A boolean, number, string, blob, timestamp or null Document. Blobs are
+--- shared strings and never copied; timestamps are epoch seconds; a null
+--- Document holds no value.
+export record ScalarDocument is Document
+    @readonly schemaRef: Schema?
+    @readonly kind: model.ShapeKind
+    @readonly value: any
+
+    function schema(self): Schema?
+        return self.schemaRef
+    end
+
+    function serialize(self, serializer: ShapeSerializer): nil
+        return serializeDocument(self, serializer)
+    end
+
+    function asShape<T>(self, builder: ShapeBuilder<T>): T
+        return builder:deserialize(deserializerOf(self)):build()
+    end
+
+    function type(self): model.ShapeKind
+        return self.kind
+    end
+
+    function asBoolean(self): boolean
+        if type(self.value) ~= "boolean" then
+            return mismatch("boolean", self.kind)
+        end
+        return self.value as boolean
+    end
+
+    function asNumber(self): number
+        if type(self.value) ~= "number" then
+            return mismatch("number", self.kind)
+        end
+        return self.value as number
+    end
+
+    function asString(self): string
+        if type(self.value) ~= "string" then
+            return mismatch("string", self.kind)
+        end
+        return self.value as string
+    end
+
+    function asBlob(self): string
+        if type(self.value) ~= "string" then
+            return mismatch("blob", self.kind)
+        end
+        return self.value as string
+    end
+
+    function asTimestamp(self): number
+        if type(self.value) ~= "number" then
+            return mismatch("timestamp", self.kind)
+        end
+        return self.value as number
+    end
+
+    function asList(self): {Document}
+        return mismatch("list", self.kind)
+    end
+
+    function asStringMap(self): {[string]: Document}
+        return mismatch("map", self.kind)
+    end
+
+    function getMember(self, _: string): Document?
+        return nil
+    end
+
+    function getMemberNames(self): {string}
+        return {}
+    end
+
+    function size(self): integer
+        return 0
+    end
+
+    function discriminator(self): model.ShapeId?
+        return nil
+    end
+
+    function serializeContents(self, serializer: ShapeSerializer): nil
+        if self.value == nil then
+            serializer:writeNull(self.schemaRef ?? DOCUMENT_SCHEMA)
+            return nil
+        end
+        return writeTyped(self, self.schemaRef ?? PRELUDE[self.kind] ?? DOCUMENT_SCHEMA, serializer)
+    end
+end
+
+-- Returns whether document is the null Document.
+local function isnull(document: Document): boolean
+    return document is ScalarDocument and document.value == nil
+end
+
+-- Writes document by schema, so a Document and a generated record of the same
+-- shape make the same serializer calls.
+writeTyped = function(document: Document, schema: Schema, serializer: ShapeSerializer): nil
+    if isnull(document) then
+        serializer:writeNull(schema)
+        return nil
+    end
+    const kind = schema.kind
+    if kind == "structure" or kind == "union" then
+        if document is StructDocument then
+            serializer:writeStruct(schema, document)
+        else
+            serializer:writeStruct(schema, ofStruct(targetOf(schema), document:asStringMap()) as StructDocument)
+        end
+    elseif kind == "list" then
+        const items = document:asList()
+        const element = schema.members[1]
+        serializer:writeList(schema, #items, function(inner: ShapeSerializer): nil
+            for _, item in ipairs(items) do
+                writeTyped(item, element, inner)
+            end
+            return nil
+        end)
+    elseif kind == "map" then
+        const names = document:getMemberNames()
+        const keyMember = schema.members[1]
+        const valueMember = schema.members[2]
+        serializer:writeMap(schema, #names, function(inner: MapSerializer): nil
+            for _, name in ipairs(names) do
+                inner:writeEntry(keyMember, name, function(item: ShapeSerializer): nil
+                    return writeTyped(document:getMember(name) as Document, valueMember, item)
+                end)
+            end
+            return nil
+        end)
+    elseif kind == "document" then
+        serializer:writeDocument(schema, document)
+    elseif kind == "boolean" then
+        serializer:writeBoolean(schema, document:asBoolean())
+    elseif kind == "byte" then
+        serializer:writeByte(schema, document:asNumber() as integer)
+    elseif kind == "short" then
+        serializer:writeShort(schema, document:asNumber() as integer)
+    elseif kind == "integer" or kind == "intEnum" then
+        serializer:writeInteger(schema, document:asNumber() as integer)
+    elseif kind == "long" then
+        serializer:writeLong(schema, document:asNumber() as integer)
+    elseif kind == "float" then
+        serializer:writeFloat(schema, document:asNumber())
+    elseif kind == "double" then
+        serializer:writeDouble(schema, document:asNumber())
+    elseif kind == "bigInteger" then
+        serializer:writeBigInteger(schema, tostring((document as ScalarDocument).value))
+    elseif kind == "bigDecimal" then
+        serializer:writeBigDecimal(schema, tostring((document as ScalarDocument).value))
+    elseif kind == "blob" then
+        serializer:writeBlob(schema, document:asBlob())
+    elseif kind == "timestamp" then
+        serializer:writeTimestamp(schema, document:asTimestamp())
+    else
+        serializer:writeString(schema, document:asString())
+    end
+    return nil
+end
+
+local function isdocument(candidate: any): boolean
+    return candidate is StructDocument or candidate is ListDocument or candidate is MapDocument or candidate is ScalarDocument
+end
+
+local function islist(raw: any): boolean
+    return serde.json.isarray(raw) or #(raw as {any}) > 0
+end
+
+local function sortedkeys(raw: any): {string}
+    const keys: {string} = {}
+    for key in pairs(raw as {[any]: any}) do
+        if type(key) ~= "string" then
+            invalid(`A map key is a string, not a ${type(key)}`)
+        end
+        keys[#keys + 1] = key as string
+    end
+    table.sort(keys)
+    return keys
+end
+
+-- Collects map entries in the order they are written.
+local record EntryCapture is MapSerializer
+    entries: {[string]: Document}
+    order: {string}
+
+    function writeEntry(self, _: Schema, key: string, write: function(serializer: ShapeSerializer): nil): nil
+        write(capture(function(_: Schema, item: Document): nil
+            if self.entries[key] == nil then
+                self.order[#self.order + 1] = key
+            end
+            self.entries[key] = item
+            return nil
+        end))
+        return nil
+    end
+end
+
+-- Writes members it receives into a structure's member table.
+local record Capture is ShapeSerializer
+    sink: function(schema: Schema, value: Document): nil
+
+    function writeStruct(self, schema: Schema, struct: SerializableStruct): nil
+        const members: {[string]: Document} = {}
+        struct:serializeMembers(Capture(sink = function(member: Schema, item: Document): nil
+            members[member.id.member ?? member.id.name] = item
+            return nil
+        end))
+        self.sink(schema, ofStruct(targetOf(schema), members))
+        return nil
+    end
+
+    function writeList(self, schema: Schema, _: integer, write: function(serializer: ShapeSerializer): nil): nil
+        const items: {Document} = {}
+        write(Capture(sink = function(_: Schema, item: Document): nil
+            items[#items + 1] = item
+            return nil
+        end))
+        self.sink(schema, ListDocument(schemaRef = targetOf(schema), items = items))
+        return nil
+    end
+
+    function writeMap(self, schema: Schema, _: integer, write: function(serializer: MapSerializer): nil): nil
+        const entries = EntryCapture(entries = {}, order = {})
+        write(entries)
+        self.sink(schema, MapDocument(schemaRef = targetOf(schema), entries = entries.entries, order = entries.order))
+        return nil
+    end
+
+    function scalar(self, schema: Schema, raw: any): nil
+        const typed = targetOf(schema)
+        self.sink(schema, ScalarDocument(schemaRef = typed, kind = typed.kind, value = raw))
+        return nil
+    end
+
+    function writeBoolean(self, schema: Schema, raw: boolean): nil
+        return self:scalar(schema, raw)
+    end
+
+    function writeByte(self, schema: Schema, raw: integer): nil
+        return self:scalar(schema, raw)
+    end
+
+    function writeShort(self, schema: Schema, raw: integer): nil
+        return self:scalar(schema, raw)
+    end
+
+    function writeInteger(self, schema: Schema, raw: integer): nil
+        return self:scalar(schema, raw)
+    end
+
+    function writeLong(self, schema: Schema, raw: integer): nil
+        return self:scalar(schema, raw)
+    end
+
+    function writeFloat(self, schema: Schema, raw: number): nil
+        return self:scalar(schema, raw)
+    end
+
+    function writeDouble(self, schema: Schema, raw: number): nil
+        return self:scalar(schema, raw)
+    end
+
+    function writeBigInteger(self, schema: Schema, raw: string): nil
+        return self:scalar(schema, raw)
+    end
+
+    function writeBigDecimal(self, schema: Schema, raw: string): nil
+        return self:scalar(schema, raw)
+    end
+
+    function writeString(self, schema: Schema, raw: string): nil
+        return self:scalar(schema, raw)
+    end
+
+    function writeBlob(self, schema: Schema, raw: string): nil
+        return self:scalar(schema, raw)
+    end
+
+    function writeTimestamp(self, schema: Schema, raw: number): nil
+        return self:scalar(schema, raw)
+    end
+
+    function writeDocument(self, schema: Schema, item: Document): nil
+        self.sink(schema, item)
+        return nil
+    end
+
+    function writeNull(self, schema: Schema): nil
+        const typed = targetOf(schema)
+        self.sink(schema, ScalarDocument(schemaRef = typed, kind = typed.kind, value = nil))
+        return nil
+    end
+end
+
+capture = function(sink: function(schema: Schema, value: Document): nil): ShapeSerializer
+    return Capture(sink = sink)
+end
+
+-- Reads a Document by schema, so asShape fills a generated ShapeBuilder
+-- through the same deserialize path a codec uses.
+local record DocumentDeserializer is ShapeDeserializer
+    @readonly document: Document
+
+    function readStruct<S>(self, schema: Schema, state: S, consumer: StructMemberConsumer<S>): nil
+        const target = targetOf(schema)
+        const document = self.document
+        for _, name in ipairs(document:getMemberNames()) do
+            const member = target:member(name)
+            if member ~= nil then
+                consumer:accept(state, member, DocumentDeserializer(document = document:getMember(name) as Document))
+            else
+                consumer:unknownMember(state, name)
+            end
+        end
+        return nil
+    end
+
+    function readList<S>(self, _: Schema, state: S, consumer: ListMemberConsumer<S>): nil
+        for _, item in ipairs(self.document:asList()) do
+            consumer:accept(state, DocumentDeserializer(document = item))
+        end
+        return nil
+    end
+
+    function readStringMap<S>(self, _: Schema, state: S, consumer: MapMemberConsumer<S>): nil
+        const document = self.document
+        for _, name in ipairs(document:getMemberNames()) do
+            consumer:accept(state, name, DocumentDeserializer(document = document:getMember(name) as Document))
+        end
+        return nil
+    end
+
+    function readBoolean(self, _: Schema): boolean
+        return self.document:asBoolean()
+    end
+
+    function readByte(self, _: Schema): integer
+        return self.document:asNumber() as integer
+    end
+
+    function readShort(self, _: Schema): integer
+        return self.document:asNumber() as integer
+    end
+
+    function readInteger(self, _: Schema): integer
+        return self.document:asNumber() as integer
+    end
+
+    function readLong(self, _: Schema): integer
+        return self.document:asNumber() as integer
+    end
+
+    function readFloat(self, _: Schema): number
+        return self.document:asNumber()
+    end
+
+    function readDouble(self, _: Schema): number
+        return self.document:asNumber()
+    end
+
+    function readBigInteger(self, _: Schema): string
+        return tostring((self.document as ScalarDocument).value)
+    end
+
+    function readBigDecimal(self, _: Schema): string
+        return tostring((self.document as ScalarDocument).value)
+    end
+
+    function readString(self, _: Schema): string
+        return self.document:asString()
+    end
+
+    function readBlob(self, _: Schema): string
+        return self.document:asBlob()
+    end
+
+    function readTimestamp(self, _: Schema): number
+        return self.document:asTimestamp()
+    end
+
+    function readDocument(self): Document
+        return self.document
+    end
+
+    function isNull(self): boolean
+        return isnull(self.document)
+    end
+
+    function readNull(self): nil
+        return nil
+    end
+end
+
+--- Document constructors. Exported from smithy.schema as Document, so callers
+--- write Document.of(...).
+export record Documents
+    --- Wraps a scalar, list or string map as the Document of its kind, typed
+    --- by schema when one is given; a Document is returned unchanged, and nil
+    --- or serde.json.NULL is the null Document.
+    function of(raw: any, schema: Schema?): Document
+        if isdocument(raw) then
+            return raw as Document
+        end
+        const typed = schema ~= nil ? targetOf(schema) : nil
+        if raw == nil or raw == NULL then
+            return ScalarDocument(schemaRef = typed, kind = typed?.kind ?? "document", value = nil)
+        end
+        const luatype = type(raw)
+        if luatype == "boolean" or luatype == "string" or luatype == "number" then
+            local kind: model.ShapeKind = "string"
+            if typed ~= nil then
+                kind = typed.kind
+            elseif luatype == "boolean" then
+                kind = "boolean"
+            elseif luatype == "number" then
+                kind = math.type(raw) == "integer" ? "long" : "double"
+            end
+            return ScalarDocument(schemaRef = typed, kind = kind, value = raw)
+        end
+        if type(raw) ~= "table" then
+            return invalid(`A ${luatype} is not a document value`) as Document
+        end
+        if typed ~= nil and (typed.kind == "structure" or typed.kind == "union") then
+            const members: {[string]: Document} = {}
+            for _, key in ipairs(sortedkeys(raw)) do
+                const member = typed:member(key)
+                members[key] = Documents.of(raw[key], member ~= nil ? member.target : nil)
+            end
+            return Documents.ofStruct(typed, members)
+        end
+        if (typed ~= nil and typed.kind == "list") or (typed == nil and islist(raw)) then
+            const element = typed ~= nil ? typed.members[1]?.target : nil
+            const items: {Document} = {}
+            for index, item in ipairs(raw as {any}) do
+                items[index] = Documents.of(item, element)
+            end
+            return ListDocument(schemaRef = typed, items = items)
+        end
+        const entry = typed ~= nil and typed.kind == "map" ? typed.members[2]?.target : nil
+        const entries: {[string]: Document} = {}
+        const order = sortedkeys(raw)
+        for _, key in ipairs(order) do
+            entries[key] = Documents.of(raw[key], entry)
+        end
+        return MapDocument(schemaRef = typed, entries = entries, order = order)
+    end
+
+    --- Returns a structure Document holding schema and its members in
+    --- declaration order; absent members stay absent and an explicit null
+    --- stays a null Document. Names the schema does not declare, such as a
+    --- union's $unknown, follow in sorted order.
+    function ofStruct(schema: Schema, members: {[string]: Document}): Document
+        const typed = targetOf(schema)
+        const held: {[string]: Document} = {}
+        const order: {string} = {}
+        for _, member in ipairs(typed.members) do
+            const item = members[member.name]
+            if item ~= nil then
+                held[member.name] = item
+                order[#order + 1] = member.name
+            end
+        end
+        const extra: {string} = {}
+        for name, item in pairs(members) do
+            if typed:member(name) == nil then
+                held[name] = item
+                extra[#extra + 1] = name
+            end
+        end
+        table.sort(extra)
+        for _, name in ipairs(extra) do
+            order[#order + 1] = name
+        end
+        return StructDocument(schemaRef = typed, members = held, order = order)
+    end
+
+    --- Captures a generated record by running its serializer through a
+    --- Document-building ShapeSerializer.
+    function ofShape(shape: SerializableShape): Document
+        local result: Document? = nil
+        shape:serialize(Capture(sink = function(_: Schema, item: Document): nil
+            result = item
+            return nil
+        end))
+        return result ?? Documents.of(nil)
+    end
+
+    --- Returns a ShapeDeserializer that reads document by schema.
+    function deserializer(document: Document): ShapeDeserializer
+        return DocumentDeserializer(document = document)
+    end
+
+    --- Returns whether document is the null Document.
+    function isNull(document: Document): boolean
+        return isnull(document)
+    end
+
+    --- Returns the plain value of a scalar Document, or nil for any other kind
+    --- and for the null Document.
+    function scalar(document: Document): any
+        if document is ScalarDocument then
+            return document.value
+        end
+        return nil
+    end
+end
+
+ofStruct = Documents.ofStruct
+deserializerOf = Documents.deserializer

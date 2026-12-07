@@ -1,0 +1,83 @@
+--[[
+The Schema interface every loaded and generated schema satisfies, and
+MemberSchema. Codecs and bindings read schemas only through these.
+]]
+module smithy.schema.schema
+
+const model = require("smithy.model")
+const extensions = require("smithy.schema.extension")
+const traits = require("smithy.schema.traits")
+const {type TraitKey} = require("smithy.schema.traits")
+
+--- One interned shape schema. Within a registry, one ShapeId has one Schema,
+--- so schema identity is reference equality.
+export interface Schema is extensions.Slotted
+    @readonly id: model.ShapeId
+    @readonly kind: model.ShapeKind
+    --- Traits by ID, each value a Document.
+    @readonly traits: model.TraitMap
+    @readonly members: {MemberSchema}
+    @readonly nameIndex: {[string]: integer}
+    --- Extension values by key number and decoded traits by TraitKey.
+    @readonly slots: {[any]: extensions.ExtensionSlot}
+
+    --- Returns the member with this name, or nil.
+    function member(self, name: string): MemberSchema?
+        const index = self.nameIndex[name]
+        if index == nil then
+            return nil
+        end
+        return self.members[index + 1]
+    end
+
+    --- Returns the member at this zero-based declaration index, or nil.
+    function memberAt(self, index: integer): MemberSchema?
+        return self.members[index + 1]
+    end
+
+    --- Returns the trait's decoded value, or nil when the trait is absent.
+    function getTrait<T>(self, key: TraitKey<T>): T?
+        return traits.lookup(self, key)
+    end
+
+    --- Returns whether the trait applies.
+    function hasTrait<T>(self, key: TraitKey<T>): boolean
+        return self:getTrait(key) ~= nil
+    end
+
+    --- Returns this schema's value for an extension, computed on first use.
+    function extension<T>(self, key: extensions.SchemaExtensionKey<T>): (T?, string?)
+        return extensions.lookup(self, key)
+    end
+end
+
+--- One member: its stable zero-based index, its container and resolved target
+--- schemas, its own traits, and whether it is required or in a sparse
+--- collection. As in Smithy-Java, a member is itself a Schema: its ID is the
+--- member ID, and its kind, members and name index are its target's, so a
+--- serializer receives member schemas wherever it receives schemas.
+export record MemberSchema is Schema
+    @readonly id: model.ShapeId
+    @readonly kind: model.ShapeKind
+    @readonly name: string
+    @readonly index: integer
+    @readonly container: Schema
+    @readonly target: Schema
+    @readonly traits: model.TraitMap
+    @readonly required: boolean
+    @readonly sparse: boolean
+    @readonly members: {MemberSchema}
+    @readonly nameIndex: {[string]: integer}
+    @readonly slots: {[any]: extensions.ExtensionSlot}
+
+    --- Returns the member's own trait, falling back to the target shape's, so
+    --- the member's own trait wins.
+    @override
+    function getTrait<T>(self, key: TraitKey<T>): T?
+        const own = traits.lookup(self, key)
+        if own ~= nil then
+            return own
+        end
+        return self.target:getTrait(key)
+    end
+end
