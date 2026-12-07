@@ -47,7 +47,9 @@ end
 local function sequence(run: Run, offset: integer): (boolean, Endpoint?, EndpointError?)
     const code = run.program.code
     const constants = run.program.constants
-    local position = offset
+    -- A fresh binding: the native core refuses a loop that advances a copy
+    -- it can fold back into the parameter.
+    local position: integer = math.max(offset, 0)
     run.top = 0
     while true do
         run.steps += 1

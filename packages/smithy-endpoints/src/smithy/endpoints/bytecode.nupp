@@ -379,7 +379,9 @@ export record Bytecode
         -- Scan every sequence once: opcodes, operands, terminator and a
         -- statically bounded stack depth.
         local function scan(offset: integer, result: boolean): EndpointError?
-            local position = offset
+            -- A fresh binding: the native core refuses a loop that advances a
+            -- copy it can fold back into the parameter.
+            local position: integer = math.max(offset, 0)
             local depth: integer = 0
             while true do
                 if position >= #code then
