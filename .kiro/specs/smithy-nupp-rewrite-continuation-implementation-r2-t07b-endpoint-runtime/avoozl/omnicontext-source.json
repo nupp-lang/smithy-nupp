@@ -1,0 +1,118 @@
+{
+  "exporter_version": 9,
+  "source_id": "smithy-nupp",
+  "run_id": "rewrite-smithy-nupp-2026-11-29",
+  "plan_id": "implementation-plan-r2",
+  "plan_path": "planning/implementation-plan-r2/implementation-plan.json",
+  "plan_sha256": "af148cd932f6d47aaf8223ede678b19d078dab0945fb5384248470481b6cd4db",
+  "repository_id": "smithy-nupp",
+  "execution_review": "spec",
+  "task_id_map": {
+    "t07b-endpoint-runtime": "rw-ab5afae2-g2-t07b-endpoint-runtime"
+  },
+  "repository_checks": {
+    "plan-sh-81241b1090": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-endpoints",
+        "check"
+      ],
+      "paths": [
+        "packages/smithy-endpoints/src/smithy/endpoints/bytecode.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/bytecoderesolver.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/context.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/endpoint.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/evaluator.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/functions.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/init.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/resolver.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/ruleset.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/template.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/tree.nupp",
+        "packages/smithy-endpoints/tests/contexttest.nupp",
+        "packages/smithy-endpoints/tests/fixtures/vectors/slice.json",
+        "packages/smithy-endpoints/tests/fixtures/vectors/standard.json",
+        "packages/smithy-endpoints/tests/functionstest.nupp"
+      ]
+    },
+    "plan-sh-8129ce0522": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-endpoints",
+        "test"
+      ],
+      "paths": [
+        "packages/smithy-endpoint-compiler/bench/compile.bench.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/bdd.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/cfg.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/compiler.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/emit.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/init.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/reversal.nupp",
+        "packages/smithy-endpoint-compiler/src/smithy/endpointcompiler/sifting.nupp",
+        "packages/smithy-endpoint-compiler/tests/compiletest.nupp",
+        "packages/smithy-endpoint-compiler/tests/determinismtest.nupp",
+        "packages/smithy-endpoints/bench/resolve.bench.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/bytecode.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/bytecoderesolver.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/context.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/endpoint.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/evaluator.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/functions.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/init.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/resolver.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/ruleset.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/template.nupp",
+        "packages/smithy-endpoints/src/smithy/endpoints/tree.nupp",
+        "packages/smithy-endpoints/tests/contexttest.nupp",
+        "packages/smithy-endpoints/tests/differentialtest.nupp",
+        "packages/smithy-endpoints/tests/fixtures/vectors/slice.json",
+        "packages/smithy-endpoints/tests/fixtures/vectors/standard.json",
+        "packages/smithy-endpoints/tests/functionstest.nupp",
+        "packages/smithy-endpoints/tests/fuzztest.nupp",
+        "packages/smithy-endpoints/tests/vectorstest.nupp"
+      ]
+    }
+  },
+  "repository_check_tasks": {
+    "plan-sh-81241b1090": [
+      "t07b-endpoint-runtime"
+    ],
+    "plan-sh-8129ce0522": [
+      "t07b-endpoint-runtime",
+      "t14b-endpoint-compiler"
+    ]
+  },
+  "review_task_id_map": {},
+  "parent_spec": "smithy-nupp-rewrite-continuation-implementation-r2",
+  "plan_task_id": "t07b-endpoint-runtime",
+  "generation": "just-in-time",
+  "generated_by_task_id": "rw-ab5afae2-g2-prepare-3",
+  "depends_on_plan_tasks": [
+    "t06b-http-primitives"
+  ],
+  "governing_inputs": [
+    {
+      "kind": "Target architecture",
+      "path": "architecture/target-architecture-r2/architecture.json",
+      "sha256": "3edab5c742f2ad9409231b1a352a06dad64a9a9a558da76df112a28e598a07b8"
+    },
+    {
+      "kind": "Component design",
+      "path": "design/design-transport-r2/design.json",
+      "sha256": "aafd573401a3b49821be8435b9a0b64ccd0434ab96fa2eaa0f83698e02ef0ee8"
+    },
+    {
+      "kind": "Compatibility evidence",
+      "path": "diagnosis/diagnose-compatibility/result.json",
+      "sha256": "0064882555ffca2990004994b3bf00fc3f3cfeaf22fde91e04b0e28e3e835346"
+    },
+    {
+      "kind": "Compatibility evidence",
+      "path": "diagnosis/diagnose-behavior/result.json",
+      "sha256": "c4ba57e1da23eaf0d6713296bd6c973f08960c59f28416934a78039d3c84db14"
+    }
+  ]
+}
