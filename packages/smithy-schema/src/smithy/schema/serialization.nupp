@@ -109,32 +109,113 @@ export interface ShapeBuilder<T>
     build: function(self): T
 end
 
+-- Raises a value shaped as a ValidationError naming the expected and actual
+-- type. smithy.schema.value, which declares that record, builds on this
+-- module, so the raised table carries the same fields without importing it.
+local function mismatch(expected: string, actual: string): any
+    error({path = "", trait = "type", message = `Expected a ${expected} document, found ${actual}`})
+end
+
 --- Untyped or schema-typed data with its Schema, with the method names and
 --- meanings of Smithy-Java's Document. smithy.schema.document re-exports it
 --- and holds one record per type. A null is nil; asList may hold nil items,
 --- and getMemberNames lists a member whose value is an explicit null.
 export interface Document is SerializableShape
+    --- The schema the Document holds, or nil for an untyped Document.
     schema: function(self): Schema?
     type: function(self): model.ShapeKind
-    asBoolean: function(self): boolean
-    asNumber: function(self): number
-    asByte: function(self): integer
-    asShort: function(self): integer
-    asInteger: function(self): integer
-    asLong: function(self): integer
-    asFloat: function(self): number
-    asDouble: function(self): number
-    asBigInteger: function(self): string
-    asBigDecimal: function(self): string
-    asString: function(self): string
-    asBlob: function(self): string
-    asTimestamp: function(self): number
-    asList: function(self): {Document?}
-    asStringMap: function(self): {[string]: Document}
-    getMember: function(self, name: string): Document?
-    getMemberNames: function(self): {string}
-    size: function(self): integer
-    discriminator: function(self): model.ShapeId?
     serializeContents: function(self, serializer: ShapeSerializer): nil
     asShape: function<T>(self, builder: ShapeBuilder<T>): T
+    --- The item or member count of a list, map or structure; -1 otherwise.
+    size: function(self): integer
+    --- The shape ID of a typed structure, union or error, or of an untyped
+    --- map's __type member; nil otherwise.
+    discriminator: function(self): model.ShapeId?
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asBoolean(self): boolean
+        return mismatch("boolean", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asNumber(self): number
+        return mismatch("number", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asByte(self): integer
+        return mismatch("byte", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asShort(self): integer
+        return mismatch("short", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asInteger(self): integer
+        return mismatch("integer", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asLong(self): integer
+        return mismatch("long", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asFloat(self): number
+        return mismatch("float", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asDouble(self): number
+        return mismatch("double", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asBigInteger(self): string
+        return mismatch("bigInteger", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asBigDecimal(self): string
+        return mismatch("bigDecimal", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asString(self): string
+        return mismatch("string", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asBlob(self): string
+        return mismatch("blob", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asTimestamp(self): number
+        return mismatch("timestamp", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asList(self): {Document?}
+        return mismatch("list", self:type())
+    end
+
+    --- Fails unless the record's type supports it, as Smithy-Java's default.
+    function asStringMap(self): {[string]: Document}
+        return mismatch("map", self:type())
+    end
+
+    --- Fails unless the record is a map, structure or union, as Smithy-Java's default.
+    function getMember(self, name: string): Document?
+        return mismatch("map, structure, or union", self:type())
+    end
+
+    --- Fails unless the record is a map, structure or union, as Smithy-Java's default.
+    function getMemberNames(self): {string}
+        return mismatch("map, structure, or union", self:type())
+    end
+
 end
+
