@@ -1,0 +1,101 @@
+{
+  "exporter_version": 9,
+  "source_id": "smithy-nupp",
+  "run_id": "rewrite-smithy-nupp-2026-11-29",
+  "plan_id": "implementation-plan-r2",
+  "plan_path": "planning/implementation-plan-r2/implementation-plan.json",
+  "plan_sha256": "af148cd932f6d47aaf8223ede678b19d078dab0945fb5384248470481b6cd4db",
+  "repository_id": "smithy-nupp",
+  "execution_review": "spec",
+  "task_id_map": {
+    "t06b-http-primitives": "rw-ab5afae2-g2-t06b-http-primitives"
+  },
+  "repository_checks": {
+    "plan-sh-52bd823aee": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-http",
+        "test"
+      ],
+      "paths": [
+        "packages/smithy-http/src/smithy/http/body.nupp",
+        "packages/smithy-http/src/smithy/http/checksum.nupp",
+        "packages/smithy-http/src/smithy/http/eventstream.nupp",
+        "packages/smithy-http/src/smithy/http/headers.nupp",
+        "packages/smithy-http/src/smithy/http/init.nupp",
+        "packages/smithy-http/src/smithy/http/request.nupp",
+        "packages/smithy-http/src/smithy/http/response.nupp",
+        "packages/smithy-http/src/smithy/http/testing/memory.nupp",
+        "packages/smithy-http/src/smithy/http/transfer.nupp",
+        "packages/smithy-http/src/smithy/http/transport.nupp",
+        "packages/smithy-http/tests/bodytest.nupp",
+        "packages/smithy-http/tests/checksumtest.nupp",
+        "packages/smithy-http/tests/headerstest.nupp",
+        "packages/smithy-http/tests/memorytest.nupp"
+      ]
+    },
+    "plan-sh-d9e79de9c5": {
+      "run": [
+        "sh",
+        "scripts/pkg.sh",
+        "smithy-http",
+        "check"
+      ],
+      "paths": [
+        "packages/smithy-http/src/smithy/http/body.nupp",
+        "packages/smithy-http/src/smithy/http/checksum.nupp",
+        "packages/smithy-http/src/smithy/http/eventstream.nupp",
+        "packages/smithy-http/src/smithy/http/headers.nupp",
+        "packages/smithy-http/src/smithy/http/init.nupp",
+        "packages/smithy-http/src/smithy/http/request.nupp",
+        "packages/smithy-http/src/smithy/http/response.nupp",
+        "packages/smithy-http/src/smithy/http/testing/memory.nupp",
+        "packages/smithy-http/src/smithy/http/transfer.nupp",
+        "packages/smithy-http/src/smithy/http/transport.nupp",
+        "packages/smithy-http/tests/bodytest.nupp",
+        "packages/smithy-http/tests/checksumtest.nupp",
+        "packages/smithy-http/tests/headerstest.nupp",
+        "packages/smithy-http/tests/memorytest.nupp"
+      ]
+    }
+  },
+  "repository_check_tasks": {
+    "plan-sh-52bd823aee": [
+      "t06b-http-primitives"
+    ],
+    "plan-sh-d9e79de9c5": [
+      "t06b-http-primitives"
+    ]
+  },
+  "review_task_id_map": {},
+  "parent_spec": "smithy-nupp-rewrite-continuation-implementation-r2",
+  "plan_task_id": "t06b-http-primitives",
+  "generation": "just-in-time",
+  "generated_by_task_id": "rw-ab5afae2-g2-prepare-2",
+  "depends_on_plan_tasks": [
+    "t05b-runtime-schemas-values"
+  ],
+  "governing_inputs": [
+    {
+      "kind": "Target architecture",
+      "path": "architecture/target-architecture-r2/architecture.json",
+      "sha256": "3edab5c742f2ad9409231b1a352a06dad64a9a9a558da76df112a28e598a07b8"
+    },
+    {
+      "kind": "Component design",
+      "path": "design/design-transport-r2/design.json",
+      "sha256": "aafd573401a3b49821be8435b9a0b64ccd0434ab96fa2eaa0f83698e02ef0ee8"
+    },
+    {
+      "kind": "Compatibility evidence",
+      "path": "diagnosis/diagnose-compatibility/result.json",
+      "sha256": "0064882555ffca2990004994b3bf00fc3f3cfeaf22fde91e04b0e28e3e835346"
+    },
+    {
+      "kind": "Compatibility evidence",
+      "path": "diagnosis/diagnose-behavior/result.json",
+      "sha256": "c4ba57e1da23eaf0d6713296bd6c973f08960c59f28416934a78039d3c84db14"
+    }
+  ]
+}
