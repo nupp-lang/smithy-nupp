@@ -104,120 +104,6 @@ local function decode(holder: traits.Traited, shape: model.ShapeId): RegistryErr
     return nil
 end
 
---- Interned schemas by ID and operation schemas by ID. Immutable once built.
---- No table maps values to registries: a Document holds its Schema and a
---- generated record returns it from schema().
-export record SchemaRegistry
-    @readonly schemas: {[string]: Schema}
-    @readonly operations: {[string]: OperationSchema}
-    @readonly order: {model.ShapeId}
-
-    --- Returns the schema for id, or nil; never creates one.
-    function get(self, id: model.ShapeId): Schema?
-        return self.schemas[id:tostring()]
-    end
-
-    --- Returns the operation schema for id, or nil.
-    function operation(self, id: model.ShapeId): OperationSchema?
-        return self.operations[id:tostring()]
-    end
-
-    --- Returns the number of schemas.
-    function count(self): integer
-        return #self.order
-    end
-
-    --- Builds a registry: shells per ID, then members, traits and operations.
-    --- Returns no registry on any error.
-    function build(descriptors: {SchemaDescriptor}): (SchemaRegistry?, RegistryError?)
-        const byId: {[string]: Schema} = {}
-        const order: {model.ShapeId} = {}
-        for _, d in ipairs(descriptors) do
-            const key = d.id:tostring()
-            if byId[key] ~= nil then
-                return nil, fail("duplicate-id", d.id, `${key} is described twice`)
-            end
-            const made = shell(d, wrap(d.traits))
-            if made == nil then
-                return nil, fail("unsupported-kind", d.id, `${key} has unsupported kind ${d.kind}`)
-            end
-            const problem = decode(made as Schema, d.id)
-            if problem ~= nil then
-                return nil, problem
-            end
-            byId[key] = made as Schema
-            order[#order + 1] = d.id
-        end
-        const operations: {[string]: OperationSchema} = {}
-        for _, d in ipairs(descriptors) do
-            const schema = byId[d.id:tostring()] as Schema
-            if #d.members > MAX_MEMBERS then
-                return nil, fail("too-many-members", d.id, `${d.id:tostring()} has more than ${MAX_MEMBERS} members`)
-            end
-            for index, m in ipairs(d.members) do
-                const target = byId[m.target:tostring()]
-                const memberId = `${d.id:tostring()}$${m.name}`
-                if target == nil then
-                    return nil, fail("unknown-target", d.id, `${memberId} targets ${m.target:tostring()}, which is not in the registry`)
-                end
-                const memberTraits = wrap(m.traits)
-                if d.kind == "union" and (m.required or memberTraits:has("smithy.api#default")) then
-                    return nil, fail("invalid-trait", d.id, `${memberId} is a union member and cannot be required or have a default`)
-                end
-                const resolved = target as Schema
-                const made = MemberSchema(
-                    id = d.id:withmember(m.name) ?? d.id, kind = resolved.kind, name = m.name, index = index - 1,
-                    container = schema, target = resolved, traits = memberTraits, required = m.required,
-                    sparse = m.sparse, members = resolved.members, nameIndex = resolved.nameIndex, slots = {}
-                )
-                const memberProblem = decode(made, d.id)
-                if memberProblem ~= nil then
-                    return nil, memberProblem
-                end
-                schema.members[index] = made
-                schema.nameIndex[m.name] = index - 1
-                if d.kind == "enum" or d.kind == "intEnum" then
-                    (schema as EnumSchema).values[m.name] = memberTraits:get("smithy.api#enumValue") ?? Documents.of(m.name)
-                end
-            end
-            if d.kind == "operation" then
-                const o = d.operation
-                if o == nil then
-                    return nil, fail("unsupported-kind", d.id, `${d.id:tostring()} is an operation with no operation descriptor`)
-                end
-                const resolved: {Schema} = {}
-                for _, ref in ipairs({o.input, o.output}) do
-                    const found = byId[ref:tostring()]
-                    if found == nil then
-                        return nil, fail("unknown-target", d.id, `${d.id:tostring()} references ${ref:tostring()}, which is not in the registry`)
-                    end
-                    resolved[#resolved + 1] = found as Schema
-                end
-                const errors: {Schema} = {}
-                for _, ref in ipairs(o.errors) do
-                    const found = byId[ref:tostring()]
-                    if found == nil then
-                        return nil, fail("unknown-target", d.id, `${d.id:tostring()} references ${ref:tostring()}, which is not in the registry`)
-                    end
-                    errors[#errors + 1] = found as Schema
-                end
-                operations[d.id:tostring()] = OperationSchema(
-                    id = d.id, input = resolved[1], output = resolved[2], errors = errors,
-                    service = o.service, auth = o.auth,
-                    endpointRules = o.endpointRules ~= nil ? Documents.of(o.endpointRules) : nil
-                )
-            end
-        end
-        return SchemaRegistry(schemas = byId, operations = operations, order = order), nil
-    end
-
-    --- Lowers the model's closure (every shape when no service was selected)
-    --- to descriptors in model order, keeping member indexes, and builds.
-    function fromModel(loaded: model.Model): (SchemaRegistry?, RegistryError?)
-        return SchemaRegistry.build(describe(loaded))
-    end
-end
-
 -- Auth scheme traits a service can carry, in the order Smithy documents them.
 const AUTH_TRAITS: {[string]: boolean} = {
     ["aws.auth#sigv4"] = true, ["aws.auth#sigv4a"] = true, ["smithy.api#httpBasicAuth"] = true,
@@ -332,4 +218,118 @@ export function describe(loaded: model.Model): {SchemaDescriptor}
         out[#out + 1] = SchemaDescriptor(id = shape.id, kind = shape.kind, traits = shape.traits, members = members, operation = operation)
     end
     return out
+end
+
+--- Interned schemas by ID and operation schemas by ID. Immutable once built.
+--- No table maps values to registries: a Document holds its Schema and a
+--- generated record returns it from schema().
+export record SchemaRegistry
+    @readonly schemas: {[string]: Schema}
+    @readonly operations: {[string]: OperationSchema}
+    @readonly order: {model.ShapeId}
+
+    --- Returns the schema for id, or nil; never creates one.
+    function get(self, id: model.ShapeId): Schema?
+        return self.schemas[id:tostring()]
+    end
+
+    --- Returns the operation schema for id, or nil.
+    function operation(self, id: model.ShapeId): OperationSchema?
+        return self.operations[id:tostring()]
+    end
+
+    --- Returns the number of schemas.
+    function count(self): integer
+        return #self.order
+    end
+
+    --- Builds a registry: shells per ID, then members, traits and operations.
+    --- Returns no registry on any error.
+    function build(descriptors: {SchemaDescriptor}): (SchemaRegistry?, RegistryError?)
+        const byId: {[string]: Schema} = {}
+        const order: {model.ShapeId} = {}
+        for _, d in ipairs(descriptors) do
+            const key = d.id:tostring()
+            if byId[key] ~= nil then
+                return nil, fail("duplicate-id", d.id, `${key} is described twice`)
+            end
+            const made = shell(d, wrap(d.traits))
+            if made == nil then
+                return nil, fail("unsupported-kind", d.id, `${key} has unsupported kind ${d.kind}`)
+            end
+            const problem = decode(made as Schema, d.id)
+            if problem ~= nil then
+                return nil, problem
+            end
+            byId[key] = made as Schema
+            order[#order + 1] = d.id
+        end
+        const operations: {[string]: OperationSchema} = {}
+        for _, d in ipairs(descriptors) do
+            const schema = byId[d.id:tostring()] as Schema
+            if #d.members > MAX_MEMBERS then
+                return nil, fail("too-many-members", d.id, `${d.id:tostring()} has more than ${MAX_MEMBERS} members`)
+            end
+            for index, m in ipairs(d.members) do
+                const target = byId[m.target:tostring()]
+                const memberId = `${d.id:tostring()}$${m.name}`
+                if target == nil then
+                    return nil, fail("unknown-target", d.id, `${memberId} targets ${m.target:tostring()}, which is not in the registry`)
+                end
+                const memberTraits = wrap(m.traits)
+                if d.kind == "union" and (m.required or memberTraits:has("smithy.api#default")) then
+                    return nil, fail("invalid-trait", d.id, `${memberId} is a union member and cannot be required or have a default`)
+                end
+                const resolved = target as Schema
+                const made = MemberSchema(
+                    id = d.id:withmember(m.name) ?? d.id, kind = resolved.kind, name = m.name, index = index - 1,
+                    container = schema, target = resolved, traits = memberTraits, required = m.required,
+                    sparse = m.sparse, members = resolved.members, nameIndex = resolved.nameIndex, slots = {}
+                )
+                const memberProblem = decode(made, d.id)
+                if memberProblem ~= nil then
+                    return nil, memberProblem
+                end
+                schema.members[index] = made
+                schema.nameIndex[m.name] = index - 1
+                if d.kind == "enum" or d.kind == "intEnum" then
+                    (schema as EnumSchema).values[m.name] = memberTraits:get("smithy.api#enumValue") ?? Documents.of(m.name)
+                end
+            end
+            if d.kind == "operation" then
+                const o = d.operation
+                if o == nil then
+                    return nil, fail("unsupported-kind", d.id, `${d.id:tostring()} is an operation with no operation descriptor`)
+                end
+                const resolved: {Schema} = {}
+                for _, ref in ipairs({o.input, o.output}) do
+                    const found = byId[ref:tostring()]
+                    if found == nil then
+                        return nil, fail("unknown-target", d.id, `${d.id:tostring()} references ${ref:tostring()}, which is not in the registry`)
+                    end
+                    resolved[#resolved + 1] = found as Schema
+                end
+                const errors: {Schema} = {}
+                for _, ref in ipairs(o.errors) do
+                    const found = byId[ref:tostring()]
+                    if found == nil then
+                        return nil, fail("unknown-target", d.id, `${d.id:tostring()} references ${ref:tostring()}, which is not in the registry`)
+                    end
+                    errors[#errors + 1] = found as Schema
+                end
+                operations[d.id:tostring()] = OperationSchema(
+                    id = d.id, input = resolved[1], output = resolved[2], errors = errors,
+                    service = o.service, auth = o.auth,
+                    endpointRules = o.endpointRules ~= nil ? Documents.of(o.endpointRules) : nil
+                )
+            end
+        end
+        return SchemaRegistry(schemas = byId, operations = operations, order = order), nil
+    end
+
+    --- Lowers the model's closure (every shape when no service was selected)
+    --- to descriptors in model order, keeping member indexes, and builds.
+    function fromModel(loaded: model.Model): (SchemaRegistry?, RegistryError?)
+        return SchemaRegistry.build(describe(loaded))
+    end
 end

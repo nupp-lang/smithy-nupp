@@ -67,7 +67,6 @@ end
 --- which reads and writes it, so the two modules import in one direction.
 export type Document = serialization.Document
 
-local deserializerOf: function(document: Document): ShapeDeserializer
 
 -- Writes a Document as a document, as Smithy-Java's Document.serialize does;
 -- serializers that need its contents call serializeContents.
@@ -76,18 +75,34 @@ local function serializeDocument(document: Document, serializer: ShapeSerializer
     return nil
 end
 
-local writeTyped: function(document: Document, schema: Schema, serializer: ShapeSerializer): nil
-local ofStruct: function(schema: Schema, members: {[string]: Document}): Document
-local capture: function(sink: function(schema: Schema, value: Document): nil): ShapeSerializer
+-- Functions the records below call that are defined after them. Each starts
+-- as a stub so every captured binding is initialized, and is replaced once its
+-- definition is reached at module load.
+local function unset(): any
+    error("smithy.schema.document: used before module initialization finished")
+end
+local deserializerOf: function(document: Document): ShapeDeserializer = function(_: Document): ShapeDeserializer
+    return unset()
+end
+local writeTyped: function(document: Document, schema: Schema, serializer: ShapeSerializer): nil = function(_: Document, _: Schema, _: ShapeSerializer): nil
+    return unset()
+end
+local ofStruct: function(schema: Schema, members: {[string]: Document}): Document = function(_: Schema, _: {[string]: Document}): Document
+    return unset()
+end
+local capture: function(sink: function(schema: Schema, value: Document): nil): ShapeSerializer = function(_: function(schema: Schema, value: Document): nil): ShapeSerializer
+    return unset()
+end
 
---- A structure, union or error Document: members by name, in the schema's
---- declaration order.
-export record StructDocument is Document
-    @readonly schemaRef: Schema
-    @readonly members: {[string]: Document}
-    @readonly order: {string}
+--- A boolean, number, string, blob, timestamp or null Document. Blobs are
+--- shared strings and never copied; timestamps are epoch seconds; a null
+--- Document holds no value.
+export record ScalarDocument is Document
+    @readonly schemaRef: Schema?
+    @readonly kind: model.ShapeKind
+    @readonly value: any
 
-    function schema(self): Schema
+    function schema(self): Schema?
         return self.schemaRef
     end
 
@@ -100,67 +115,74 @@ export record StructDocument is Document
     end
 
     function type(self): model.ShapeKind
-        return self.schemaRef.kind
+        return self.kind
     end
 
     function asBoolean(self): boolean
-        return mismatch("boolean", self.schemaRef.kind)
+        if type(self.value) ~= "boolean" then
+            return mismatch("boolean", self.kind)
+        end
+        return self.value as boolean
     end
 
     function asNumber(self): number
-        return mismatch("number", self.schemaRef.kind)
+        if type(self.value) ~= "number" then
+            return mismatch("number", self.kind)
+        end
+        return self.value as number
     end
 
     function asString(self): string
-        return mismatch("string", self.schemaRef.kind)
+        if type(self.value) ~= "string" then
+            return mismatch("string", self.kind)
+        end
+        return self.value as string
     end
 
     function asBlob(self): string
-        return mismatch("blob", self.schemaRef.kind)
+        if type(self.value) ~= "string" then
+            return mismatch("blob", self.kind)
+        end
+        return self.value as string
     end
 
     function asTimestamp(self): number
-        return mismatch("timestamp", self.schemaRef.kind)
+        if type(self.value) ~= "number" then
+            return mismatch("timestamp", self.kind)
+        end
+        return self.value as number
     end
 
     function asList(self): {Document}
-        return mismatch("list", self.schemaRef.kind)
+        return mismatch("list", self.kind)
     end
 
     function asStringMap(self): {[string]: Document}
-        return self.members
+        return mismatch("map", self.kind)
     end
 
-    function getMember(self, name: string): Document?
-        return self.members[name]
+    function getMember(self, _: string): Document?
+        return nil
     end
 
     function getMemberNames(self): {string}
-        return self.order
+        return {}
     end
 
     function size(self): integer
-        return #self.order
+        return 0
     end
 
     function discriminator(self): model.ShapeId?
-        return self.schemaRef.id
+        return nil
     end
 
     function serializeContents(self, serializer: ShapeSerializer): nil
-        serializer:writeStruct(self.schemaRef, self)
-        return nil
-    end
-
-    --- Writes present members in declaration order with their member schemas.
-    function serializeMembers(self, serializer: ShapeSerializer): nil
-        for _, member in ipairs(self.schemaRef.members) do
-            const item = self.members[member.name]
-            if item ~= nil then
-                writeTyped(item, member, serializer)
-            end
+        if self.value == nil then
+            serializer:writeNull(self.schemaRef ?? DOCUMENT_SCHEMA)
+            return nil
         end
-        return nil
+        return writeTyped(self, self.schemaRef ?? PRELUDE[self.kind] ?? DOCUMENT_SCHEMA, serializer)
     end
 end
 
@@ -337,15 +359,14 @@ export record MapDocument is Document
     end
 end
 
---- A boolean, number, string, blob, timestamp or null Document. Blobs are
---- shared strings and never copied; timestamps are epoch seconds; a null
---- Document holds no value.
-export record ScalarDocument is Document
-    @readonly schemaRef: Schema?
-    @readonly kind: model.ShapeKind
-    @readonly value: any
+--- A structure, union or error Document: members by name, in the schema's
+--- declaration order.
+export record StructDocument is Document
+    @readonly schemaRef: Schema
+    @readonly members: {[string]: Document}
+    @readonly order: {string}
 
-    function schema(self): Schema?
+    function schema(self): Schema
         return self.schemaRef
     end
 
@@ -358,74 +379,67 @@ export record ScalarDocument is Document
     end
 
     function type(self): model.ShapeKind
-        return self.kind
+        return self.schemaRef.kind
     end
 
     function asBoolean(self): boolean
-        if type(self.value) ~= "boolean" then
-            return mismatch("boolean", self.kind)
-        end
-        return self.value as boolean
+        return mismatch("boolean", self.schemaRef.kind)
     end
 
     function asNumber(self): number
-        if type(self.value) ~= "number" then
-            return mismatch("number", self.kind)
-        end
-        return self.value as number
+        return mismatch("number", self.schemaRef.kind)
     end
 
     function asString(self): string
-        if type(self.value) ~= "string" then
-            return mismatch("string", self.kind)
-        end
-        return self.value as string
+        return mismatch("string", self.schemaRef.kind)
     end
 
     function asBlob(self): string
-        if type(self.value) ~= "string" then
-            return mismatch("blob", self.kind)
-        end
-        return self.value as string
+        return mismatch("blob", self.schemaRef.kind)
     end
 
     function asTimestamp(self): number
-        if type(self.value) ~= "number" then
-            return mismatch("timestamp", self.kind)
-        end
-        return self.value as number
+        return mismatch("timestamp", self.schemaRef.kind)
     end
 
     function asList(self): {Document}
-        return mismatch("list", self.kind)
+        return mismatch("list", self.schemaRef.kind)
     end
 
     function asStringMap(self): {[string]: Document}
-        return mismatch("map", self.kind)
+        return self.members
     end
 
-    function getMember(self, _: string): Document?
-        return nil
+    function getMember(self, name: string): Document?
+        return self.members[name]
     end
 
     function getMemberNames(self): {string}
-        return {}
+        return self.order
     end
 
     function size(self): integer
-        return 0
+        return #self.order
     end
 
     function discriminator(self): model.ShapeId?
-        return nil
+        return self.schemaRef.id
     end
 
     function serializeContents(self, serializer: ShapeSerializer): nil
-        if self.value == nil then
-            serializer:writeNull(self.schemaRef ?? DOCUMENT_SCHEMA)
-            return nil
+        serializer:writeStruct(self.schemaRef, self)
+        return nil
+    end
+
+    --- Writes present members in declaration order with their member schemas.
+    function serializeMembers(self, serializer: ShapeSerializer): nil
+        for _, member in ipairs(self.schemaRef.members) do
+            const item = self.members[member.name]
+            if item ~= nil then
+                writeTyped(item, member, serializer)
+            end
         end
-        return writeTyped(self, self.schemaRef ?? PRELUDE[self.kind] ?? DOCUMENT_SCHEMA, serializer)
+        return nil
     end
 end
 

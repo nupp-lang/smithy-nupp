@@ -12,6 +12,43 @@ const {type ShapeBuilder, type SerializableStruct} = require("smithy.schema.seri
 --- Makes a new builder for one generated shape.
 export type Factory = function(): ShapeBuilder<SerializableStruct>
 
+-- TypeRegistryBuilder.build makes a TypeRegistry, which is declared after it;
+-- this starts as a stub so the captured binding is initialized, and is set once
+-- TypeRegistry is declared.
+local newRegistry: function(factories: {[string]: Factory}): TypeRegistry = function(_: {[string]: Factory}): TypeRegistry
+    error("smithy.schema.typeregistry: used before module initialization finished")
+end
+
+--- Accumulates one factory per shape ID, then is consumed by build.
+export record TypeRegistryBuilder
+    factories: {[string]: Factory}
+    built: boolean
+
+    --- Adds factory for id.
+    --- @raises string when id is already registered (duplicate-id) or the builder was built.
+    function putType(self, id: model.ShapeId, factory: Factory): TypeRegistryBuilder
+        if self.built then
+            error("built: the registry was already built from this builder")
+        end
+        const key = id:tostring()
+        if self.factories[key] ~= nil then
+            error(`duplicate-id: ${key} is registered twice`)
+        end
+        self.factories[key] = factory
+        return self
+    end
+
+    --- Returns the read-only registry; the builder accepts no more types.
+    function build(self): TypeRegistry
+        self.built = true
+        const factories: {[string]: Factory} = {}
+        for key, factory in pairs(self.factories) do
+            factories[key] = factory
+        end
+        return newRegistry(factories)
+    end
+end
+
 --- Read-only after build. Built once per client instance and shared by that
 --- client's tasks; never stored in a module-level table.
 export record TypeRegistry
@@ -73,32 +110,6 @@ export record TypeRegistry
     end
 end
 
---- Accumulates one factory per shape ID, then is consumed by build.
-export record TypeRegistryBuilder
-    factories: {[string]: Factory}
-    built: boolean
-
-    --- Adds factory for id.
-    --- @raises string when id is already registered (duplicate-id) or the builder was built.
-    function putType(self, id: model.ShapeId, factory: Factory): TypeRegistryBuilder
-        if self.built then
-            error("built: the registry was already built from this builder")
-        end
-        const key = id:tostring()
-        if self.factories[key] ~= nil then
-            error(`duplicate-id: ${key} is registered twice`)
-        end
-        self.factories[key] = factory
-        return self
-    end
-
-    --- Returns the read-only registry; the builder accepts no more types.
-    function build(self): TypeRegistry
-        self.built = true
-        const factories: {[string]: Factory} = {}
-        for key, factory in pairs(self.factories) do
-            factories[key] = factory
-        end
-        return TypeRegistry(factories = factories, parts = {})
-    end
+newRegistry = function(factories: {[string]: Factory}): TypeRegistry
+    return TypeRegistry(factories = factories, parts = {})
 end
