@@ -1,0 +1,33 @@
+--[[
+TransferState: what the transport observed of one attempt, so retry knows
+whether a body was sent and whether it can be sent again.
+]]
+module smithy.http.transfer
+
+-- The shared state for a failure before any byte left; set once TransferState
+-- exists, and declared first so its method captures an initialized binding.
+local NOT_SENT: any = nil
+
+--- One attempt's transfer facts. bodyTransmissionStarted is true for every
+--- stage after before-send. Trailers are never sent in this milestone, so
+--- trailersReplayable is always true.
+export record TransferState
+    @readonly bodyTransmissionStarted: boolean
+    @readonly bodyReplayable: boolean
+    @readonly trailersReplayable: boolean = true
+    @readonly stage: "before-send" | "upload-started" | "head-received" | "body-reading"
+
+    --- Returns the state for a stage, deriving bodyTransmissionStarted from it.
+    function at(stage: "before-send" | "upload-started" | "head-received" | "body-reading", bodyReplayable: boolean): TransferState
+        return TransferState(
+            bodyTransmissionStarted = stage ~= "before-send", bodyReplayable = bodyReplayable, stage = stage
+        )
+    end
+
+    --- Returns the shared state for a failure before any byte left.
+    function notSent(): TransferState
+        return NOT_SENT as TransferState
+    end
+end
+
+NOT_SENT = TransferState(bodyTransmissionStarted = false, bodyReplayable = true, stage = "before-send")

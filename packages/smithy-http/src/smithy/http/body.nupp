@@ -1,0 +1,146 @@
+--[[
+HTTP body kinds: replayable bytes, a single-use stream, and the empty body.
+Each states its exact length and replayability and closes exactly once.
+]]
+module smithy.http.body
+
+--- Why a body read failed. It never carries body bytes.
+export record BodyError
+    @readonly kind: "Closed" | "AlreadyConsumed" | "LengthMismatch" | "ConcurrentRead"
+    @readonly expected: integer?
+    @readonly actual: integer?
+    metamethod __tostring: function(self): string
+end
+
+BodyError.__tostring = function(self: BodyError): string
+    if self.expected ~= nil or self.actual ~= nil then
+        return `${self.kind}: expected ${tostring(self.expected)} bytes, got ${tostring(self.actual)}`
+    end
+    return self.kind
+end
+
+--- Immutable bytes, replayable: every reader rereads the same bytes.
+export record ByteBody
+    --- The bytes, held as given: shared bytes are never copied, and a string
+    --- is already immutable.
+    @readonly bytes: bytes.SharedBytes | string
+
+    constructor(self, source: bytes.SharedBytes | string)
+        self.bytes = source
+    end
+
+    function length(self): integer
+        const held = self.bytes
+        if type(held) == "string" then
+            return #(held as string)
+        end
+        return (held as bytes.SharedBytes):len()
+    end
+
+    function replayable(self): boolean
+        return true
+    end
+
+    --- Returns a fresh reader over the same bytes.
+    function reader(self): io.Reader
+        const held = self.bytes
+        if type(held) == "string" then
+            return io.Reader.of(held as string)
+        end
+        return io.Reader.of(held as bytes.SharedBytes)
+    end
+
+    --- Owns no resource; closing is a no-op.
+    function close(self): nil
+        return nil
+    end
+end
+
+--- A body read once from an owned reader, with an exact length.
+export record StreamBody
+    -- The owned reader, released from static tracking: the body hands it out
+    -- once or closes it once, which this record checks at run time.
+    source: any
+    @readonly size: integer
+    @readonly contentType: string?
+    handed: boolean
+    closed: boolean
+
+    --- @raises string when length is negative or not an integer
+    constructor(self, takes reader: io.Reader, length: integer, contentType: string?)
+        if math.type(length) ~= "integer" or length < 0 then
+            error("StreamBody length must be a non-negative integer")
+        end
+        self.source = @unsafe own.release(reader)
+        self.size = length
+        self.contentType = contentType
+        self.handed = false
+        self.closed = false
+    end
+
+    function length(self): integer
+        return self.size
+    end
+
+    function replayable(self): boolean
+        return false
+    end
+
+    --- Hands out the owned reader once.
+    function reader(exclusive self): (io.Reader?, BodyError?)
+        if self.closed then
+            return nil, BodyError(kind = "Closed")
+        end
+        if self.handed then
+            return nil, BodyError(kind = "AlreadyConsumed")
+        end
+        self.handed = true
+        const source = self.source
+        self.source = nil
+        return @unsafe own.adopt<io.Reader>(source), nil
+    end
+
+    --- Closes the reader if it was not handed out; a second close is a no-op.
+    function close(self): nil
+        if self.closed then
+            return nil
+        end
+        self.closed = true
+        const source = self.source
+        self.source = nil
+        if source ~= nil then
+            own.drop(@unsafe own.adopt<io.Reader>(source))
+        end
+        return nil
+    end
+end
+
+-- The shared EmptyBody; set once EmptyBody exists, and declared first so its
+-- method captures an initialized binding.
+local INSTANCE: any = nil
+
+--- The body of a message without content.
+export record EmptyBody
+    function length(self): integer
+        return 0
+    end
+
+    function replayable(self): boolean
+        return true
+    end
+
+    --- Returns the one shared EmptyBody.
+    function instance(): EmptyBody
+        return INSTANCE as EmptyBody
+    end
+
+    --- Owns nothing; closing is a no-op.
+    function close(self): nil
+        return nil
+    end
+end
+
+INSTANCE = EmptyBody()
+
+--- The three body kinds, so callers switch over them exhaustively.
+export type HttpBody = ByteBody | StreamBody | EmptyBody

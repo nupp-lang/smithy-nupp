@@ -1,0 +1,180 @@
+--[[
+Ordered, case-insensitive, multi-value HTTP headers with RFC 9110 name and
+value validation and redaction of sensitive names.
+]]
+module smithy.http.headers
+
+-- Names whose values never reach string output.
+const SENSITIVE: {[string]: boolean} = {
+    authorization = true,
+    cookie = true,
+    ["set-cookie"] = true,
+    ["proxy-authorization"] = true,
+    ["x-amz-security-token"] = true,
+}
+
+-- RFC 9110 tchar punctuation; letters and digits are tokens too.
+const TOKEN_PUNCTUATION = "!#$%&'*+-.^_`|~"
+
+--- Why a header was refused: the header name (truncated to 64 bytes) and the
+--- first invalid byte offset, counted from 1. It never carries the value.
+export record HeaderError
+    @readonly kind: "InvalidName" | "InvalidValue"
+    @readonly name: string
+    @readonly offset: integer
+    metamethod __tostring: function(self): string
+end
+
+HeaderError.__tostring = function(self: HeaderError): string
+    return `${self.kind}: header ${self.name} at byte ${self.offset}`
+end
+
+local function refuse(kind: "InvalidName" | "InvalidValue", name: string, offset: integer): HeaderError
+    return HeaderError(kind = kind, name = name:sub(1, 64), offset = offset)
+end
+
+--- Returns the offset of the first byte of text that is not an RFC 9110 token
+--- character, 1 for an empty text, or nil when text is a token.
+export function invalidtoken(text: string): integer?
+    if #text == 0 then
+        return 1
+    end
+    for index = 1, #text do
+        const c = text:sub(index, index)
+        if not (c:match("%w") ~= nil or TOKEN_PUNCTUATION:find(c, 1, true) ~= nil) then
+            return index
+        end
+    end
+    return nil
+end
+
+-- Returns the offset of the first CR, LF or NUL in value, or nil.
+local function invalidvalue(value: string): integer?
+    return (value:find("[\r\n%z]"))
+end
+
+local function copylist(list: {string}): {string}
+    const out: {string} = {}
+    for index, item in ipairs(list) do
+        out[index] = item
+    end
+    return out
+end
+
+-- The one empty Headers value, shared by every message without headers. It is
+-- declared before Headers so its methods capture an initialized binding, and
+-- set once Headers exists.
+local EMPTY: any = nil
+
+--- An immutable header map. Names are lowercase in first-insertion order and
+--- each name keeps its values in insertion order.
+export record Headers
+    @readonly names: {string}
+    @readonly values: {[string]: {string}}
+    metamethod __tostring: function(self): string
+
+    --- Returns the first value of name, or nil.
+    function get(self, name: string): string?
+        const list = self.values[name:lower()]
+        if list == nil then
+            return nil
+        end
+        return list[1]
+    end
+
+    --- Returns every value of name in order, or an empty list.
+    function all(self, name: string): {string}
+        const list = self.values[name:lower()]
+        if list == nil then
+            return {}
+        end
+        return copylist(list)
+    end
+
+    --- Returns the values of name joined with ", ", or nil.
+    function joined(self, name: string): string?
+        const list = self.values[name:lower()]
+        if list == nil then
+            return nil
+        end
+        return table.concat(list, ", ")
+    end
+
+    --- Returns a new Headers with value appended to name; the receiver is
+    --- unchanged.
+    function with(self, name: string, value: string): (Headers?, HeaderError?)
+        const badName = invalidtoken(name)
+        if badName ~= nil then
+            return nil, refuse("InvalidName", name, badName)
+        end
+        const badValue = invalidvalue(value)
+        if badValue ~= nil then
+            return nil, refuse("InvalidValue", name, badValue)
+        end
+        const key = name:lower()
+        const names = copylist(self.names)
+        const values: {[string]: {string}} = {}
+        for _, existing in ipairs(self.names) do
+            values[existing] = self.values[existing] as {string}
+        end
+        const list = values[key]
+        if list == nil then
+            names[#names + 1] = key
+            values[key] = {value}
+        else
+            const grown = copylist(list)
+            grown[#grown + 1] = value
+            values[key] = grown
+        end
+        return Headers(names = names, values = values), nil
+    end
+
+    --- Returns a new Headers without name; the receiver is unchanged.
+    function without(self, name: string): Headers
+        const key = name:lower()
+        const names: {string} = {}
+        const values: {[string]: {string}} = {}
+        for _, existing in ipairs(self.names) do
+            if existing ~= key then
+                names[#names + 1] = existing
+                values[existing] = self.values[existing] as {string}
+            end
+        end
+        return Headers(names = names, values = values)
+    end
+
+    --- Returns the shared empty Headers value.
+    function empty(): Headers
+        return EMPTY as Headers
+    end
+
+    --- Builds Headers from ordered name-value pairs with the validation of
+    --- with; returns the first error in list order and no Headers.
+    function of(entries: {{string}}): (Headers?, HeaderError?)
+        local built: Headers = EMPTY as Headers
+        for _, entry in ipairs(entries) do
+            const next, problem = built:with(entry[1] ?? "", entry[2] ?? "")
+            if next == nil then
+                return nil, problem
+            end
+            built = next
+        end
+        return built, nil
+    end
+end
+
+Headers.__tostring = function(self: Headers): string
+    const parts: {string} = {}
+    for _, name in ipairs(self.names) do
+        const shown = SENSITIVE[name] and "***" or table.concat(self.values[name] as {string}, ", ")
+        parts[#parts + 1] = `${name}: ${shown}`
+    end
+    return `Headers{${table.concat(parts, "; ")}}`
+end
+
+EMPTY = Headers(names = {}, values = {})
+
+--- Returns whether name is one whose values are redacted.
+export function sensitive(name: string): boolean
+    return SENSITIVE[name:lower()] == true
+end

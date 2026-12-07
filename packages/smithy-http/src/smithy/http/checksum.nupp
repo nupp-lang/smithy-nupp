@@ -1,0 +1,170 @@
+--[[
+Request and response checksums over bytes.checksum and bytes.digest, written
+as x-amz-checksum-* headers for operations that require them.
+]]
+module smithy.http.checksum
+
+const {BodyError} = require("smithy.http.body")
+const {type BodyError, type ByteBody, type StreamBody} = require("smithy.http.body")
+const {type HttpRequest} = require("smithy.http.request")
+
+--- The milestone algorithms, named as Smithy httpChecksum and the Nupp bytes
+--- catalogs name them.
+export type ChecksumAlgorithm = "crc32" | "crc32c" | "crc64nvme" | "sha256"
+
+-- Bytes of the big-endian value of each CRC.
+const WIDTH: {[string]: integer} = {crc32 = 4, crc32c = 4, crc64nvme = 8}
+
+--- Returns the header that carries algorithm's checksum.
+export function headerName(algorithm: ChecksumAlgorithm): string
+    return `x-amz-checksum-${algorithm}`
+end
+
+-- Returns the width-byte big-endian encoding of a CRC value. A checksum value
+-- is an integer on this runtime, or a boxed uint64 whose decimal text is read.
+local function bigendian(value: any, width: integer): string
+    local n: integer = 0
+    if math.type(value) == "integer" then
+        n = value as integer
+    else
+        for digit in tostring(value):gmatch("%d") do
+            n = n * 10 + (tonumber(digit) as integer)
+        end
+    end
+    const out: {string} = {}
+    for index = width, 1, -1 do
+        out[index] = string.char(n & 0xff)
+        n = n >> 8
+    end
+    return table.concat(out)
+end
+
+-- Compares two strings in time that depends only on their lengths.
+local function constanteq(left: string, right: string): boolean
+    local diff = #left ~ #right
+    const count = math.max(#left, #right)
+    for index = 1, count do
+        diff = diff | ((left:byte(index) or 0) ~ (right:byte(index) or 0))
+    end
+    return diff == 0
+end
+
+--- A checksum writer: counts the bytes written and finishes to the base64 of
+--- the big-endian CRC value or the raw digest.
+export record ChecksumStream is io.Writer
+    @readonly algorithm: ChecksumAlgorithm
+    @readonly expectedLength: integer?
+    state: any
+    chunks: {string}
+    written: integer
+    done: boolean
+
+    constructor(self, algorithm: ChecksumAlgorithm, expectedLength: integer?): affine(ChecksumStream, ChecksumStream.close)
+        self.algorithm = algorithm
+        self.expectedLength = expectedLength
+        -- The digest or checksum state, released from static tracking: this
+        -- stream finishes or drops it exactly once.
+        -- shortcut: sha256 keeps its chunks and digests them once at finish,
+        -- because a released digest context loses its methods on this runtime;
+        -- stream it through bytes.digest when bodies outgrow memory.
+        if algorithm == "sha256" then
+            self.state = nil
+        else
+            self.state = @unsafe own.release(bytes.checksum(algorithm):create())
+        end
+        self.chunks = {}
+        self.written = 0
+        self.done = false
+    end
+
+    function write(exclusive self, chunk: string): (boolean, string?)
+        self:absorb(chunk)
+        self.written += #chunk
+        return true, nil
+    end
+
+    function writespan(exclusive self, borrows source: bytes.span.Span<uint8>): (integer?, string?)
+        -- shortcut: copies the span into a string a byte at a time, because
+        -- the released state cannot borrow the span; pass a typed state when
+        -- spans carry large bodies.
+        const parts: {string} = {}
+        for index = 1, #source do
+            parts[index] = string.char(source[index])
+        end
+        const chunk = table.concat(parts)
+        self:absorb(chunk)
+        self.written += #chunk
+        return #chunk, nil
+    end
+
+    function absorb(self, chunk: string): nil
+        if self.state == nil then
+            self.chunks[#self.chunks + 1] = chunk
+        else
+            self.state:write(chunk)
+        end
+        return nil
+    end
+
+    function flush(self): (boolean, string?)
+        return true, nil
+    end
+
+    --- Returns the base64 checksum, or LengthMismatch when expectedLength is
+    --- set and a different count was written.
+    function finish(takes self): (string?, BodyError?)
+        self.done = true
+        const expected = self.expectedLength
+        if expected ~= nil and expected ~= self.written then
+            return nil, BodyError(kind = "LengthMismatch", expected = expected, actual = self.written)
+        end
+        local raw: string = ""
+        if self.algorithm == "sha256" then
+            raw = bytes.digest("sha256"):compute(table.concat(self.chunks))
+        else
+            raw = bigendian(self.state:value(), WIDTH[self.algorithm] as integer)
+        end
+        return bytes.base64encode(raw), nil
+    end
+
+    --- Finishes and compares with an untrusted header value in constant time.
+    function matches(takes self, expected: string): boolean
+        const actual = self:finish()
+        if actual == nil then
+            return false
+        end
+        return constanteq(actual, expected)
+    end
+
+    function close(takes self): nil
+        self.done = true
+        return nil
+    end
+end
+
+--- When a request checksum applies and with which algorithm.
+export record RequestChecksumPolicy
+    @readonly when: "required" | "supported"
+    @readonly algorithm: ChecksumAlgorithm
+
+    --- Returns the request with the checksum header added, computed in one
+    --- pass over a byte body. A stream body is refused with AlreadyConsumed:
+    --- trailer checksums are outside the milestone and it cannot be read twice.
+    function apply(self, request: HttpRequest): (HttpRequest?, BodyError?)
+        const body = request.body
+        if body is StreamBody then
+            return nil, BodyError(kind = "AlreadyConsumed")
+        end
+        const stream = ChecksumStream(self.algorithm, nil)
+        if body is ByteBody then
+            const held = body.bytes
+            stream:write(type(held) == "string" and held as string or (held as bytes.SharedBytes):tostring())
+        end
+        const value, problem = stream:finish()
+        if value == nil then
+            return nil, problem
+        end
+        const updated = request.headers:with(headerName(self.algorithm), value as string)
+        return request:withHeaders(updated ?? request.headers), nil
+    end
+end

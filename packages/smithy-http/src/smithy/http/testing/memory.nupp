@@ -1,0 +1,109 @@
+--[[
+InMemoryTransport: a scripted HttpTransport that pipeline, protocol and
+conformance tests use in place of the network.
+]]
+module smithy.http.testing.memory
+
+const {Headers} = require("smithy.http.headers")
+const {ByteBody, EmptyBody} = require("smithy.http.body")
+const {type HttpBody} = require("smithy.http.body")
+const {type HttpRequest} = require("smithy.http.request")
+const {HttpResponse} = require("smithy.http.response")
+const {type HttpResponse} = require("smithy.http.response")
+const {TransferState} = require("smithy.http.transfer")
+const {TransportError} = require("smithy.http.transport")
+const {type TransportError, type TransportErrorKind, type TransportOptions, type HttpTransport} = require("smithy.http.transport")
+
+--- One scripted answer: a response with status, headers and body, or a
+--- failure of the given kind at the given stage.
+export record ScriptedExchange
+    @readonly status: integer? = nil
+    @readonly headers: {{string}} = {}
+    @readonly body: string = ""
+    @readonly error: TransportErrorKind? = nil
+    @readonly stage: "before-send" | "upload-started" | "head-received" = "head-received"
+end
+
+--- Returns each scripted response or error in order, records each request,
+--- and counts responses not yet disposed.
+export record InMemoryTransport is HttpTransport
+    @readonly script: {ScriptedExchange}
+    requests: {HttpRequest}
+    open: {HttpResponse}
+    live: integer
+    closed: boolean
+
+    constructor(self, script: {ScriptedExchange}): affine(InMemoryTransport, InMemoryTransport.close)
+        self.script = script
+        self.requests = {}
+        self.open = {}
+        self.live = 0
+        self.closed = false
+    end
+
+    function send(self, borrows request: HttpRequest, _: TransportOptions): (HttpResponse?, TransportError?)
+        const host = request.uri:host() ?? ""
+        if self.closed then
+            return nil, TransportError(kind = "Closed", transfer = TransferState.notSent(), host = host, cause = nil)
+        end
+        const index = #self.requests + 1
+        self.requests[index] = request:withHeaders(request.headers)
+        const exchange = self.script[index]
+        if exchange == nil then
+            return nil, TransportError(
+                kind = "InvalidRequest", transfer = TransferState.notSent(), host = host,
+                cause = `no scripted exchange for request ${index}`
+            )
+        end
+        const replayable = request.body:replayable()
+        const kind = exchange.error
+        if kind ~= nil then
+            return nil, TransportError(kind = kind, transfer = TransferState.at(exchange.stage, replayable), host = host, cause = nil)
+        end
+        const headers = Headers.of(exchange.headers) ?? Headers.empty()
+        local body: HttpBody = EmptyBody.instance()
+        if #exchange.body > 0 then
+            body = ByteBody(exchange.body)
+        end
+        self.live += 1
+        const response = HttpResponse(
+            status = exchange.status ?? 200, headers = headers, body = body,
+            transfer = TransferState.at("head-received", replayable),
+            onDispose = function(): nil
+                self.live -= 1
+                return nil
+            end
+        )
+        self.open[#self.open + 1] = response
+        return response, nil
+    end
+
+    --- Returns every request received, in order.
+    function sent(self): {HttpRequest}
+        const out: {HttpRequest} = {}
+        for index, request in ipairs(self.requests) do
+            out[index] = request
+        end
+        return out
+    end
+
+    --- Returns how many responses it handed out are not yet disposed.
+    function liveResponses(self): integer
+        return self.live
+    end
+
+    --- Closes every live response; a second close is a no-op.
+    function close(takes self): nil
+        if self.closed then
+            return nil
+        end
+        self.closed = true
+        for _, response in ipairs(self.open) do
+            if not response:isDisposed() then
+                response:close()
+            end
+        end
+        self.open = {}
+        return nil
+    end
+end

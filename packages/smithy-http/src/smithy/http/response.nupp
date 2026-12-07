@@ -1,0 +1,69 @@
+--[[
+HttpResponse, which owns its body, and the disposal rule every path applies so
+no call returns with transport capacity held.
+]]
+module smithy.http.response
+
+const {type Headers} = require("smithy.http.headers")
+const {type HttpBody, type StreamBody} = require("smithy.http.body")
+const {type TransferState} = require("smithy.http.transfer")
+
+--- close releases a fully read body; drain reads and drops at most the drain
+--- limit, then closes, so the connection can be reused; discard cancels the
+--- transfer without reading.
+export type ResponseDisposal = "close" | "drain" | "discard"
+
+-- TransportOptions.drainLimitBytes' default; drain reads no more than this.
+const DRAIN_LIMIT = 65536
+
+--- One HTTP response. It owns its body; dispose or close releases it exactly
+--- once, and a second call is a no-op.
+export record HttpResponse
+    @readonly status: integer
+    @readonly headers: Headers
+    body: HttpBody
+    @readonly transfer: TransferState
+    disposed: boolean = false
+    --- Called once when the response is disposed; transports count live
+    --- responses through it.
+    onDispose: (function(): nil)? = nil
+
+    --- Returns whether dispose or close has run.
+    function isDisposed(self): boolean
+        return self.disposed
+    end
+
+    function dispose(self, how: ResponseDisposal): nil
+        if self.disposed then
+            return nil
+        end
+        self.disposed = true
+        const body = self.body
+        if how == "drain" and body is StreamBody then
+            const reader = body:reader()
+            if reader ~= nil then
+                local left: integer = DRAIN_LIMIT
+                while left > 0 do
+                    const want: integer = left > 8192 and 8192 or left
+                    const chunk = reader:read(want)
+                    if chunk == nil or #chunk == 0 then
+                        break
+                    end
+                    left -= #chunk
+                end
+                reader:close()
+            end
+        end
+        body:close()
+        const notify = self.onDispose
+        if notify ~= nil then
+            notify()
+        end
+        return nil
+    end
+
+    --- Disposes the response by closing its body.
+    function close(self): nil
+        return self:dispose("close")
+    end
+end

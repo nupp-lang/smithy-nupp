@@ -1,0 +1,67 @@
+local test = require("assert")
+const http = require("smithy.http")
+const memory = require("smithy.http.testing.memory")
+local suite = {}
+
+const OPTIONS = http.TransportOptions()
+
+local function request(path: string, header: string): http.HttpRequest
+    const builder = http.HttpRequestBuilder("POST", io.URI.of("https://example.com/") as io.URI)
+    builder:setPath(path)
+    builder:addHeader("x-test", header)
+    builder:setBody(http.ByteBody("payload"))
+    return builder:build() as http.HttpRequest
+end
+
+function suite.returnsScriptInOrderAndRecordsRequests(): nil
+    const script: {memory.ScriptedExchange} = {
+        memory.ScriptedExchange(status = 200, body = "one"),
+        memory.ScriptedExchange(status = 503, headers = {{"Retry-After", "1"}}),
+        memory.ScriptedExchange(error = "Reset", stage = "upload-started"),
+    }
+    const transport = memory.InMemoryTransport(script)
+    const first = transport:send(request("/a", "1"), OPTIONS) as http.HttpResponse
+    test.eq(first.status, 200)
+    test.eq((first.body as http.ByteBody):reader():read(10), "one")
+    first:close()
+    const second = transport:send(request("/b", "2"), OPTIONS) as http.HttpResponse
+    test.eq(second.status, 503)
+    test.eq(second.headers:get("retry-after"), "1")
+    second:dispose("drain")
+    const sent = transport:sent()
+    test.eq(#sent, 2)
+    test.eq(sent[1].uri:path(), "/a")
+    test.eq(sent[2].headers:get("x-test"), "2")
+
+    const none, failure = transport:send(request("/c", "3"), OPTIONS)
+    test.eq(none, nil)
+    test.eq(failure?.kind, "Reset")
+    test.eq((failure as http.TransportError).transfer.bodyTransmissionStarted, true)
+    test.eq((failure as http.TransportError).transfer.bodyReplayable, true)
+    test.eq(failure?.host, "example.com")
+
+    const _, past = transport:send(request("/d", "4"), OPTIONS)
+    test.eq(past?.kind, "InvalidRequest")
+    test.contains(tostring(past?.cause), "request 4")
+    transport:close()
+end
+
+function suite.tracksLiveResponses(): nil
+    const script: {memory.ScriptedExchange} = {
+        memory.ScriptedExchange(status = 200, body = "x"),
+        memory.ScriptedExchange(status = 204),
+    }
+    const transport = memory.InMemoryTransport(script)
+    const first = transport:send(request("/a", "1"), OPTIONS) as http.HttpResponse
+    test.eq(transport:liveResponses(), 1)
+    first:dispose("close")
+    first:close()
+    test.eq(transport:liveResponses(), 0)
+    const open = transport:send(request("/b", "2"), OPTIONS) as http.HttpResponse
+    test.eq(transport:liveResponses(), 1)
+    -- Closing the transport closes the response still open.
+    transport:close()
+    test.eq(open:isDisposed(), true)
+end
+
+return suite

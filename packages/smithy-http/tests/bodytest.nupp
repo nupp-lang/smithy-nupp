@@ -1,0 +1,97 @@
+local test = require("assert")
+const http = require("smithy.http")
+local suite = {}
+
+-- A reader that counts how many times it is closed.
+local record CountingReader is io.Reader
+    closes: {integer}
+
+    function read(exclusive self, _: integer): (string?, string?)
+        return nil, nil
+    end
+
+    function readspan(exclusive self, exclusive _: bytes.span.ByteWriteSpan): (integer?, string?)
+        return 0, nil
+    end
+
+    function close(takes self): nil
+        self.closes[1] += 1
+        return nil
+    end
+end
+
+function suite.byteBodyIsReplayable(): nil
+    const body = http.ByteBody("payload")
+    test.eq(body:replayable(), true)
+    test.eq(body:length(), 7)
+    const first = body:reader()
+    const second = body:reader()
+    test.eq(first:read(100), "payload")
+    test.eq(second:read(100), "payload")
+    first:close()
+    second:close()
+    -- Shared bytes are held as given, never copied.
+    const ok, shared = pcall(bytes.SharedBytes.copy, "payload")
+    if ok then
+        const held = http.ByteBody(shared as bytes.SharedBytes)
+        test.eq(rawequal(held.bytes, shared), true)
+        test.eq(held:length(), 7)
+    end
+end
+
+function suite.streamBodyIsSingleUse(): nil
+    const body = http.StreamBody(io.Reader.of("abc"), 3, "text/plain")
+    test.eq(body:replayable(), false)
+    test.eq(body:length(), 3)
+    const reader, none = body:reader()
+    test.eq(none, nil)
+    test.eq(reader ~= nil, true)
+    if reader ~= nil then
+        test.eq(reader:read(10), "abc")
+        reader:close()
+    end
+    const again, problem = body:reader()
+    test.eq(again == nil, true)
+    test.eq(problem?.kind, "AlreadyConsumed")
+    test.raises(function(): nil
+        http.StreamBody(io.Reader.of(""), -1, nil)
+    end, "non%-negative")
+    test.raises(function(): nil
+        http.StreamBody(io.Reader.of(""), 1.5 as integer, nil)
+    end, "non%-negative")
+end
+
+function suite.closeIsExactlyOnce(): nil
+    const closes: {integer} = {0}
+    const body = http.StreamBody(CountingReader(closes = closes), 0, nil)
+    body:close()
+    body:close()
+    test.eq(closes[1], 1)
+    const _, problem = body:reader()
+    test.eq(problem?.kind, "Closed")
+
+    -- A handed-out reader is the caller's to close; the body does not close it again.
+    const handed: {integer} = {0}
+    const taken = http.StreamBody(CountingReader(closes = handed), 0, nil)
+    const reader = taken:reader()
+    taken:close()
+    test.eq(handed[1], 0)
+    if reader ~= nil then
+        reader:close()
+    end
+    test.eq(handed[1], 1)
+
+    -- A response body read after dispose fails with Closed, never stale bytes.
+    const responseBody = http.StreamBody(io.Reader.of("stale"), 5, nil)
+    const response = http.HttpResponse(
+        status = 200, headers = http.Headers.empty(), body = responseBody, transfer = http.TransferState.notSent()
+    )
+    response:dispose("discard")
+    response:close()
+    test.eq(response:isDisposed(), true)
+    const after, closed = responseBody:reader()
+    test.eq(after == nil, true)
+    test.eq(closed?.kind, "Closed")
+end
+
+return suite

@@ -1,0 +1,54 @@
+--[[
+smithy.http: HTTP messages, bodies, transfer state, the HttpTransport
+contract, checksums and the event-stream exclusion. Other packages import
+smithy.http and never a file below it. It imports only the standard library.
+]]
+module smithy.http
+
+const headers = require("smithy.http.headers")
+const body = require("smithy.http.body")
+const request = require("smithy.http.request")
+const response = require("smithy.http.response")
+const transfer = require("smithy.http.transfer")
+const transport = require("smithy.http.transport")
+const checksum = require("smithy.http.checksum")
+const eventstream = require("smithy.http.eventstream")
+
+export type HttpRequest = request.HttpRequest
+export const HttpRequest = request.HttpRequest
+export type HttpRequestBuilder = request.HttpRequestBuilder
+export const HttpRequestBuilder = request.HttpRequestBuilder
+export type HttpResponse = response.HttpResponse
+export const HttpResponse = response.HttpResponse
+export type Headers = headers.Headers
+export const Headers = headers.Headers
+export type HeaderError = headers.HeaderError
+export const HeaderError = headers.HeaderError
+export type HttpBody = body.HttpBody
+export type ByteBody = body.ByteBody
+export const ByteBody = body.ByteBody
+export type StreamBody = body.StreamBody
+export const StreamBody = body.StreamBody
+export type EmptyBody = body.EmptyBody
+export const EmptyBody = body.EmptyBody
+export type BodyError = body.BodyError
+export const BodyError = body.BodyError
+export type TransferState = transfer.TransferState
+export const TransferState = transfer.TransferState
+export type HttpTransport = transport.HttpTransport
+export type TransportOptions = transport.TransportOptions
+export const TransportOptions = transport.TransportOptions
+export type ProxySettings = transport.ProxySettings
+export const ProxySettings = transport.ProxySettings
+export type TransportError = transport.TransportError
+export const TransportError = transport.TransportError
+export type TransportErrorKind = transport.TransportErrorKind
+export type ResponseDisposal = response.ResponseDisposal
+export type ChecksumAlgorithm = checksum.ChecksumAlgorithm
+export const checksumHeader = checksum.headerName
+export type ChecksumStream = checksum.ChecksumStream
+export const ChecksumStream = checksum.ChecksumStream
+export type RequestChecksumPolicy = checksum.RequestChecksumPolicy
+export const RequestChecksumPolicy = checksum.RequestChecksumPolicy
+export type EventStreamUnsupported = eventstream.EventStreamUnsupported
+export const EventStreamUnsupported = eventstream.EventStreamUnsupported

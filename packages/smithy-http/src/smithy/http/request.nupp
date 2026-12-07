@@ -1,0 +1,121 @@
+--[[
+HttpRequest, one attempt's immutable request, and HttpRequestBuilder, the one
+mutable builder binding wrappers and signers write.
+]]
+module smithy.http.request
+
+const headers = require("smithy.http.headers")
+const {type Headers, type HeaderError} = require("smithy.http.headers")
+const {type HttpBody, EmptyBody} = require("smithy.http.body")
+
+--- One attempt's request. withHeaders and withUri return new values that
+--- share the body; nothing changes a request after build.
+export record HttpRequest
+    @readonly method: string
+    @readonly uri: io.URI
+    @readonly headers: Headers
+    @readonly body: HttpBody
+    metamethod __tostring: function(self): string
+
+    function withHeaders(self, replacement: Headers): HttpRequest
+        return HttpRequest(method = self.method, uri = self.uri, headers = replacement, body = self.body)
+    end
+
+    function withUri(self, replacement: io.URI): HttpRequest
+        return HttpRequest(method = self.method, uri = replacement, headers = self.headers, body = self.body)
+    end
+end
+
+-- Shows method, host, path and headers (sensitive values redacted); never the
+-- query, which can carry presigned credentials, or the body.
+HttpRequest.__tostring = function(self: HttpRequest): string
+    return `HttpRequest{${self.method} ${self.uri:host() ?? ""}${self.uri:path()} ${tostring(self.headers)}}`
+end
+
+-- RFC 3986 unreserved bytes stay; everything else is percent-encoded. A path
+-- also keeps its segment separators.
+local function encode(text: string, keep: string): string
+    return (text:gsub("[^%w%-%._~" .. keep .. "]", function(c: string): string
+        return string.format("%%%02X", c:byte())
+    end))
+end
+
+--- Accumulates path, ordered query pairs, headers and body, then builds one
+--- HttpRequest. Single owner; build spends it.
+export record HttpRequestBuilder
+    @readonly method: string
+    @readonly base: io.URI
+    path: string?
+    query: {string}
+    headers: Headers
+    body: HttpBody
+    problem: HeaderError?
+    spent: boolean
+
+    --- @raises string when method is not an RFC 9110 token
+    constructor(self, method: string, base: io.URI)
+        if headers.invalidtoken(method) ~= nil then
+            error(`HTTP method is not a token: ${method:sub(1, 32)}`)
+        end
+        self.method = method
+        self.base = base
+        self.path = nil
+        self.query = {}
+        self.headers = headers.Headers.empty()
+        self.body = EmptyBody.instance()
+        self.problem = nil
+        self.spent = false
+    end
+
+    --- Sets the path, percent-encoding each segment.
+    function setPath(self, path: string): nil
+        self.path = encode(path, "/")
+        return nil
+    end
+
+    --- Appends one query pair, percent-encoded, in call order.
+    function addQuery(self, name: string, value: string): nil
+        self.query[#self.query + 1] = `${encode(name, "")}=${encode(value, "")}`
+        return nil
+    end
+
+    --- Appends one header value; the first error is also returned by build.
+    function addHeader(self, name: string, value: string): HeaderError?
+        const next, problem = self.headers:with(name, value)
+        if next == nil then
+            if self.problem == nil then
+                self.problem = problem
+            end
+            return problem
+        end
+        self.headers = next
+        return nil
+    end
+
+    function setBody(self, body: HttpBody): nil
+        self.body = body
+        return nil
+    end
+
+    --- Freezes the accumulated parts into one HttpRequest and spends the
+    --- builder.
+    --- @raises string when the builder was already spent
+    function build(self): (HttpRequest?, HeaderError?)
+        if self.spent then
+            error("HttpRequestBuilder was already built")
+        end
+        self.spent = true
+        if self.problem ~= nil then
+            return nil, self.problem
+        end
+        local target = self.base
+        const path = self.path
+        if path ~= nil then
+            target = target:withpath(path)
+        end
+        if #self.query > 0 then
+            target = target:withquery(table.concat(self.query, "&"))
+        end
+        return HttpRequest(method = self.method, uri = target, headers = self.headers, body = self.body), nil
+    end
+end
