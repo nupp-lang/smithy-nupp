@@ -19,8 +19,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
-  # Decides whether the build is needed. A PR that changes only Markdown, specs
-  # or lens briefs skips it; the Smithy Nupp job below still reports.
+  # Decides whether the build is needed. A PR that changes only Markdown or .kiro files
+  # skips it; the Smithy Nupp job below still reports.
   changes:
     name: Classify the change
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -47,7 +47,7 @@ jobs:
             gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
               --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
             [ -s files.txt ]
-            if grep -Evq '^(.*\.md|\.kiro/.*|\.github/lenses/.*)$' files.txt; then
+            if grep -Evq '^(.*\.md|\.kiro/.*)$' files.txt; then
               build=true
             else
               build=false
