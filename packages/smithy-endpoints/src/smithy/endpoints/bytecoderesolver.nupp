@@ -1,0 +1,44 @@
+--[[
+BytecodeEndpointResolver: the resolver generated clients use, over a decoded
+program.
+]]
+module smithy.endpoints.bytecoderesolver
+
+const {type Endpoint, type EndpointError} = require("smithy.endpoints.endpoint")
+const {type Bytecode, BytecodeLimits} = require("smithy.endpoints.bytecode")
+const {type FunctionTable} = require("smithy.endpoints.functions")
+const {EndpointParameter} = require("smithy.endpoints.ruleset")
+const {type EndpointParameter} = require("smithy.endpoints.ruleset")
+const {ContextFiller} = require("smithy.endpoints.context")
+const {BytecodeEvaluator} = require("smithy.endpoints.evaluator")
+const {type BytecodeEvaluator} = require("smithy.endpoints.evaluator")
+const {type EndpointResolverParams, type EndpointResolver} = require("smithy.endpoints.resolver")
+
+--- Fills the context and runs the evaluator, so generated clients do no
+--- tree walking.
+export record BytecodeEndpointResolver is EndpointResolver
+    @readonly evaluator: BytecodeEvaluator
+    @readonly parameters: {EndpointParameter}
+
+    constructor(self, program: Bytecode, functions: FunctionTable)
+        self.evaluator = BytecodeEvaluator(program, functions, BytecodeLimits())
+        const parameters: {EndpointParameter} = {}
+        for _, register in ipairs(program.registers) do
+            if register.parameter then
+                parameters[#parameters + 1] = EndpointParameter(
+                    name = register.name, type = register.type, required = register.required,
+                    default = register.default, builtIn = register.builtIn
+                )
+            end
+        end
+        self.parameters = parameters
+    end
+
+    function resolveEndpoint(self, params: EndpointResolverParams): (Endpoint?, EndpointError?)
+        const context, problem = ContextFiller.fill(self.parameters, params)
+        if context == nil then
+            return nil, problem
+        end
+        return self.evaluator:evaluate(context)
+    end
+end

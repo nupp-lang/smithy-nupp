@@ -1,0 +1,79 @@
+--[[
+The immutable endpoint result and the endpoint error both resolvers return.
+]]
+module smithy.endpoints.endpoint
+
+const http = require("smithy.http")
+
+--- Why resolution failed. RuleError carries the rule's message;
+--- MissingParameter and InvalidParameter the parameter; CorruptProgram and
+--- UnsupportedVersion the section and byte offset.
+export record EndpointError
+    @readonly kind: "RuleError" | "MissingParameter" | "InvalidParameter" | "NoMatch" | "LimitExceeded" | "CorruptProgram" | "UnsupportedVersion" | "UnknownFunction"
+    @readonly message: string
+    @readonly parameter: string? = nil
+    @readonly section: string? = nil
+    @readonly offset: integer? = nil
+end
+
+-- Deep equality over decoded values: strings, booleans, numbers, lists, maps.
+local function deepequal(a: any, b: any): boolean
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return a == b
+    end
+    for key, value in pairs(a as {[any]: any}) do
+        if not deepequal(value, (b as {[any]: any})[key]) then
+            return false
+        end
+    end
+    for key in pairs(b as {[any]: any}) do
+        if (a as {[any]: any})[key] == nil then
+            return false
+        end
+    end
+    return true
+end
+
+--- One resolution: the URL, endpoint headers by name, and properties.
+export record Endpoint
+    @readonly url: string
+    @readonly headers: {[string]: {string}}
+    @readonly properties: {[string]: any}
+
+    --- Returns properties.authSchemes in order, or an empty list.
+    function authSchemes(self): {{[string]: any}}
+        const schemes = self.properties.authSchemes
+        if type(schemes) ~= "table" then
+            return {}
+        end
+        return schemes as {{[string]: any}}
+    end
+
+    --- Returns whether url, headers and properties are deeply equal.
+    function equals(self, other: Endpoint): boolean
+        return self.url == other.url and deepequal(self.headers, other.headers) and deepequal(self.properties, other.properties)
+    end
+end
+
+--- Builds the Endpoint of an endpoint rule; header names and values are
+--- validated as HTTP headers. Shared by both resolvers.
+export function endpointof(url: any, headers: {[string]: {any}}, properties: any): (Endpoint?, EndpointError?)
+    if type(url) ~= "string" then
+        return nil, EndpointError(kind = "RuleError", message = "endpoint url is not a string")
+    end
+    local checked = http.Headers.empty()
+    const out: {[string]: {string}} = {}
+    for name, values in pairs(headers) do
+        const list: {string} = {}
+        for index, value in ipairs(values) do
+            const next, problem = checked:with(name, tostring(value))
+            if next == nil then
+                return nil, EndpointError(kind = "RuleError", message = `invalid endpoint header ${(problem as http.HeaderError).name}`)
+            end
+            checked = next
+            list[index] = tostring(value)
+        end
+        out[name] = list
+    end
+    return Endpoint(url = url as string, headers = out, properties = (properties ?? {}) as {[string]: any}), nil
+end

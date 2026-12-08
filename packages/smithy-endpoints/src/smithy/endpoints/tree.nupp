@@ -1,0 +1,171 @@
+--[[
+DecisionTreeEndpointResolver: resolves directly over the parsed ruleset, for
+dynamic clients. It needs no compiler at run time.
+]]
+module smithy.endpoints.tree
+
+const {EndpointError, endpointof} = require("smithy.endpoints.endpoint")
+const {type Endpoint, type EndpointError} = require("smithy.endpoints.endpoint")
+const {type EndpointRuleSet, type EndpointRule} = require("smithy.endpoints.ruleset")
+const {type FunctionTable} = require("smithy.endpoints.functions")
+const {ContextFiller} = require("smithy.endpoints.context")
+const {type EndpointResolverParams, type EndpointResolver} = require("smithy.endpoints.resolver")
+const template = require("smithy.endpoints.template")
+
+const MAX_DEPTH = 64
+const MAX_STRING_BYTES = 8192
+
+-- The result of evaluating one expression: a value, or the error that
+-- stopped evaluation.
+local record Walk
+    functions: FunctionTable
+    scope: {[string]: any}
+end
+
+local function evaluate(walk: Walk, node: any): (any, EndpointError?)
+    const kind = node.kind
+    if kind == "literal" then
+        return node.value, nil
+    elseif kind == "ref" then
+        return walk.scope[node.name as string], nil
+    elseif kind == "template" then
+        return template.expand(node.parts as {any}, function(reference: string): any
+            return walk.scope[reference]
+        end, MAX_STRING_BYTES)
+    elseif kind == "list" then
+        const out: {any} = {}
+        for index, item in ipairs(node.items as {any}) do
+            const value, problem = evaluate(walk, item)
+            if problem ~= nil then
+                return nil, problem
+            end
+            out[index] = value
+        end
+        return out, nil
+    elseif kind == "map" then
+        const out: {[string]: any} = {}
+        for _, key in ipairs(node.order as {string}) do
+            const value, problem = evaluate(walk, (node.entries as {[string]: any})[key])
+            if problem ~= nil then
+                return nil, problem
+            end
+            out[key] = value
+        end
+        return out, nil
+    end
+    -- A call: every argument first, then the function.
+    const argv: {any} = {}
+    for index, item in ipairs(node.argv as {any}) do
+        const value, problem = evaluate(walk, item)
+        if problem ~= nil then
+            return nil, problem
+        end
+        argv[index] = value
+    end
+    const entry = walk.functions:lookup(node.fn as string)
+    if entry == nil then
+        return nil, EndpointError(kind = "UnknownFunction", message = `unknown function ${node.fn}`, parameter = node.fn as string)
+    end
+    return entry.call(argv), nil
+end
+
+local function holds(value: any): boolean
+    return value ~= nil and value ~= false
+end
+
+local function rules(walk: Walk, list: {EndpointRule}, depth: integer): (Endpoint?, EndpointError?, boolean)
+    if depth > MAX_DEPTH then
+        return nil, EndpointError(kind = "LimitExceeded", message = `rule depth exceeds ${MAX_DEPTH}`), true
+    end
+    for _, rule in ipairs(list) do
+        const saved: {[string]: any} = {}
+        const assigned: {string} = {}
+        local matched = true
+        for _, condition in ipairs(rule.conditions) do
+            const value, problem = evaluate(walk, {kind = "call", fn = condition.fn, argv = condition.argv})
+            if problem ~= nil then
+                return nil, problem, true
+            end
+            if not holds(value) then
+                matched = false
+                break
+            end
+            const assign = condition.assign
+            if assign ~= nil then
+                saved[assign] = walk.scope[assign]
+                assigned[#assigned + 1] = assign
+                walk.scope[assign] = value
+            end
+        end
+        if matched then
+            if rule.kind == "endpoint" then
+                const e = rule.endpoint as {[string]: any}
+                const url, urlProblem = evaluate(walk, e.url)
+                if urlProblem ~= nil then
+                    return nil, urlProblem, true
+                end
+                const headers: {[string]: {any}} = {}
+                for name, values in pairs(e.headers as {[string]: {any}}) do
+                    const list: {any} = {}
+                    for index, v in ipairs(values) do
+                        const value, problem = evaluate(walk, v)
+                        if problem ~= nil then
+                            return nil, problem, true
+                        end
+                        list[index] = value
+                    end
+                    headers[name] = list
+                end
+                const properties, propertiesProblem = evaluate(walk, e.properties)
+                if propertiesProblem ~= nil then
+                    return nil, propertiesProblem, true
+                end
+                const endpoint, problem = endpointof(url, headers, properties)
+                return endpoint, problem, true
+            elseif rule.kind == "error" then
+                const message, problem = evaluate(walk, rule.error)
+                if problem ~= nil then
+                    return nil, problem, true
+                end
+                return nil, EndpointError(kind = "RuleError", message = tostring(message)), true
+            else
+                const endpoint, problem, done = rules(walk, rule.rules as {EndpointRule}, depth + 1)
+                if done then
+                    return endpoint, problem, true
+                end
+            end
+        end
+        for _, name in ipairs(assigned) do
+            walk.scope[name] = saved[name]
+        end
+    end
+    return nil, nil, false
+end
+
+--- Walks the rule tree in model order and returns the first endpoint or
+--- error rule whose conditions all hold.
+export record DecisionTreeEndpointResolver is EndpointResolver
+    @readonly ruleset: EndpointRuleSet
+    @readonly functions: FunctionTable
+
+    constructor(self, ruleset: EndpointRuleSet, functions: FunctionTable)
+        self.ruleset = ruleset
+        self.functions = functions
+    end
+
+    function resolveEndpoint(self, params: EndpointResolverParams): (Endpoint?, EndpointError?)
+        const context, problem = ContextFiller.fill(self.ruleset.parameters, params)
+        if context == nil then
+            return nil, problem
+        end
+        const scope: {[string]: any} = {}
+        for name, value in pairs(context.values) do
+            scope[name] = value
+        end
+        const endpoint, failure, done = rules(Walk(functions = self.functions, scope = scope), self.ruleset.rules, 1)
+        if not done then
+            return nil, EndpointError(kind = "NoMatch", message = "no endpoint rule matched")
+        end
+        return endpoint, failure
+    end
+end

@@ -1,0 +1,100 @@
+local test = require("assert")
+const endpoints = require("smithy.endpoints")
+local suite = {}
+
+const NULL = serde.json.NULL
+
+local function read(path: string): any
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`missing fixture: ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    const value, reason = serde.json.decodevalue(text, NULL)
+    if reason ~= nil then
+        error(`cannot decode ${path}: ${reason}`)
+    end
+    return value
+end
+
+-- Deep equality over decoded JSON, with NULL and nil alike.
+local function same(a: any, b: any): boolean
+    if a == NULL then
+        a = nil
+    end
+    if b == NULL then
+        b = nil
+    end
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return a == b
+    end
+    for key, value in pairs(a as {[any]: any}) do
+        if not same(value, (b as {[any]: any})[key]) then
+            return false
+        end
+    end
+    for key, value in pairs(b as {[any]: any}) do
+        if (a as {[any]: any})[key] == nil and value ~= NULL then
+            return false
+        end
+    end
+    return true
+end
+
+local function params(raw: any): {[string]: any}
+    const out: {[string]: any} = {}
+    for key, value in pairs((raw ?? {}) as {[string]: any}) do
+        if value ~= NULL then
+            out[key] = value
+        end
+    end
+    return out
+end
+
+function suite.upstreamStandardVectorsPassForDecisionTree(): nil
+    const fixture = read("tests/fixtures/vectors/standard.json")
+    local count: integer = 0
+    for _, suiteCase in ipairs(fixture.suites as {any}) do
+        const where = tostring(suiteCase.source.path ?? "hand-written")
+        const ruleset, problem = endpoints.RuleSetParser.parse(suiteCase.ruleSet, endpoints.FunctionTable.standard())
+        test.eq(problem, nil, where)
+        const resolver = endpoints.DecisionTreeEndpointResolver(ruleset as endpoints.EndpointRuleSet, endpoints.FunctionTable.standard())
+        for _, case in ipairs(suiteCase.cases as {any}) do
+            count += 1
+            const label = `${where}: ${tostring(case.documentation)}`
+            const endpoint, failure = resolver:resolveEndpoint(endpoints.EndpointResolverParams(operation = nil, input = nil, overrides = params(case.params)))
+            const expect = case.expect
+            if expect.error ~= nil then
+                test.eq(endpoint, nil, label)
+                test.eq(failure?.message, expect.error, label)
+            else
+                test.eq(failure, nil, label)
+                const e = endpoint as endpoints.Endpoint
+                test.eq(e.url, expect.endpoint.url, label)
+                test.eq(same(e.headers, expect.endpoint.headers ?? {}), true, `${label} headers`)
+                test.eq(same(e.properties, expect.endpoint.properties ?? {}), true, `${label} properties`)
+            end
+        end
+    end
+    test.eq(count >= 24, true)
+end
+
+function suite.sliceRulesetParsesWithProviderFunctions(): nil
+    -- The slice ruleset calls aws.partition, which smithy.aws registers in a
+    -- later phase; here it only has to parse against an extended table.
+    const fixture = read("tests/fixtures/vectors/slice.json")
+    local _, unknown = endpoints.RuleSetParser.parse(fixture.ruleSet, endpoints.FunctionTable.standard())
+    test.eq(unknown?.kind, "UnknownFunction")
+    test.eq(unknown?.parameter, "aws.partition")
+    const stub = endpoints.EndpointFunction(arity = 1, call = function(_: {any}): any
+        return nil
+    end)
+    const table_ = endpoints.FunctionTable.standard():with({["aws.partition"] = stub}) as endpoints.FunctionTable
+    const ruleset, problem = endpoints.RuleSetParser.parse(fixture.ruleSet, table_)
+    test.eq(problem, nil)
+    test.eq(#(ruleset as endpoints.EndpointRuleSet).parameters, 4)
+    test.eq(#(fixture.cases as {any}) >= 16, true)
+end
+
+return suite

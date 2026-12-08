@@ -1,0 +1,86 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const endpoints = require("smithy.endpoints")
+local suite = {}
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+local function traits(values: {[string]: any}): model.TraitMap
+    const order: {string} = {}
+    for key in pairs(values) do
+        order[#order + 1] = key
+    end
+    table.sort(order)
+    return model.TraitMap(order = order, values = values)
+end
+
+-- An operation whose input member region carries contextParam Region.
+local function operation(): (schema.OperationSchema, schema.Schema)
+    const registry = schema.SchemaRegistry.build({
+        schema.SchemaDescriptor(id = id("smithy.api#Unit"), kind = "structure", traits = traits({}), members = {}, operation = nil),
+        schema.SchemaDescriptor(id = id("a#Str"), kind = "string", traits = traits({}), members = {}, operation = nil),
+        schema.SchemaDescriptor(id = id("a#Input"), kind = "structure", traits = traits({}), members = {
+            schema.MemberDescriptor(name = "region", target = id("a#Str"), traits = traits({["smithy.rules#contextParam"] = {name = "Region"}})),
+        }, operation = nil),
+        schema.SchemaDescriptor(id = id("a#Op"), kind = "operation", traits = traits({}), members = {}, operation = schema.OperationDescriptor(
+            input = id("a#Input"), output = id("smithy.api#Unit"), errors = {}, service = id("a#Service"), auth = {}, endpointRules = nil
+        )),
+    }) as schema.SchemaRegistry
+    return registry:operation(id("a#Op")) as schema.OperationSchema, registry:get(id("a#Input")) as schema.Schema
+end
+
+const REGION = endpoints.EndpointParameter(name = "Region", type = "string", required = true, default = "default-region", builtIn = "AWS::Region")
+
+local function region(params: endpoints.EndpointResolverParams): any
+    const context, problem = endpoints.ContextFiller.fill({REGION}, params)
+    test.eq(problem, nil)
+    return (context as endpoints.EndpointContext).values.Region
+end
+
+function suite.fillsFromFiveSourcesInPrecedence(): nil
+    const op, input = operation()
+    test.eq(region(endpoints.EndpointResolverParams(operation = op, input = {})), "default-region")
+    test.eq(region(endpoints.EndpointResolverParams(operation = op, input = {}, builtIns = {["AWS::Region"] = "built-in"})), "built-in")
+    test.eq(region(endpoints.EndpointResolverParams(
+        operation = op, input = {}, builtIns = {["AWS::Region"] = "built-in"}, clientParameters = {Region = "client"}
+    )), "client")
+    -- A staticContextParams value on the operation beats the client parameter.
+    test.eq(region(endpoints.EndpointResolverParams(
+        operation = op, input = {}, builtIns = {["AWS::Region"] = "built-in"}, clientParameters = {Region = "client"},
+        staticContextParams = {Region = "static"}
+    )), "static")
+    test.eq(region(endpoints.EndpointResolverParams(
+        operation = op, input = {region = "member"}, builtIns = {["AWS::Region"] = "built-in"}, clientParameters = {Region = "client"},
+        staticContextParams = {Region = "static"}
+    )), "member")
+    -- An explicit override beats every source.
+    test.eq(region(endpoints.EndpointResolverParams(
+        operation = op, input = {region = "member"}, builtIns = {["AWS::Region"] = "built-in"}, clientParameters = {Region = "client"},
+        staticContextParams = {Region = "static"}, overrides = {Region = "override"}
+    )), "override")
+    -- The member value is read from a Document input too.
+    const document = schema.Document.ofStruct(input, {region = schema.Document.of("document-member")})
+    test.eq(region(endpoints.EndpointResolverParams(operation = op, input = document, clientParameters = {Region = "client"})), "document-member")
+    const context = endpoints.ContextFiller.fill({REGION}, endpoints.EndpointResolverParams(operation = op, input = {})) as endpoints.EndpointContext
+    test.eq(context.operation, "a#Op")
+end
+
+function suite.rejectsMissingAndMistypedParameters(): nil
+    const bucket = endpoints.EndpointParameter(name = "Bucket", type = "string", required = true, default = nil, builtIn = nil)
+    local _, missing = endpoints.ContextFiller.fill({bucket}, endpoints.EndpointResolverParams(operation = nil, input = nil))
+    test.eq(missing?.kind, "MissingParameter")
+    test.eq(missing?.parameter, "Bucket")
+    const fips = endpoints.EndpointParameter(name = "UseFIPS", type = "boolean", required = false, default = false, builtIn = "AWS::UseFIPS")
+    local _, mistyped = endpoints.ContextFiller.fill({fips}, endpoints.EndpointResolverParams(operation = nil, input = nil, clientParameters = {UseFIPS = "true"}))
+    test.eq(mistyped?.kind, "InvalidParameter")
+    test.eq(mistyped?.parameter, "UseFIPS")
+    test.contains((mistyped as endpoints.EndpointError).message, "boolean")
+    const list = endpoints.EndpointParameter(name = "Names", type = "stringArray", required = false, default = nil, builtIn = nil)
+    local _, badList = endpoints.ContextFiller.fill({list}, endpoints.EndpointResolverParams(operation = nil, input = nil, overrides = {Names = {"a", 1}}))
+    test.eq(badList?.kind, "InvalidParameter")
+end
+
+return suite

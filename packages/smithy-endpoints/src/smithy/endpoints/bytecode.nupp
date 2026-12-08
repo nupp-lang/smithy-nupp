@@ -1,0 +1,488 @@
+--[[
+The versioned binary endpoint program, its opcodes, limits, and the decoder
+that validates a program before anything runs it.
+
+Format version 1, all integers big-endian, offsets 0-based:
+
+    "SNBC" u16 version u16 sectionCount
+    sectionCount x (u8 id, u32 offset, u32 length)    ids 1..7, each once
+
+    1 registers   u16 n; n x (u8 flags [1 parameter, 2 required],
+                  u8 type [0 string, 1 boolean, 2 stringArray],
+                  u16 name constant, u16 default constant, u16 builtIn constant)
+    2 constants   u16 n; n x value, where value is u8 tag: 0 nil, 1 false,
+                  2 true, 3 string (u32 length, bytes), 4 integer (i32),
+                  5 list (u16 n, values), 6 map (u16 n, n x (u16 length,
+                  key bytes, value))
+    3 functions   u16 n; n x u16 name constant
+    4 conditions  u16 n; n x u32 code offset
+    5 results     u16 n; n x u32 code offset
+    6 bdd         i32 root; u16 n; n x (u16 condition, i32 high, i32 low)
+    7 code        instruction bytes
+
+A constant index of 0xFFFF means none. A BDD reference is 1 (true
+terminal), -1 (false terminal), 2..n+1 (node ref - 2, 0-based), or
+100000000..100000000+results-1 (a result). Every node reference points
+forward of its node, which rules out cycles.
+]]
+module smithy.endpoints.bytecode
+
+const {EndpointError} = require("smithy.endpoints.endpoint")
+const {type EndpointError} = require("smithy.endpoints.endpoint")
+
+--- The opcodes. Operands are u16: LOAD_REGISTER r, LOAD_CONSTANT c,
+--- CALL f argc, GET_ATTR c (a path constant), STORE_REGISTER r,
+--- TEMPLATE c argc (c is a list of argc+1 literal strings), LIST n, MAP n.
+--- A condition ends with TEST; a result with RETURN_ENDPOINT (url, headers,
+--- properties) or RETURN_ERROR (message).
+export const Opcodes: {[string]: integer} = {
+    LOAD_REGISTER = 0x01, LOAD_CONSTANT = 0x02, LOAD_NIL = 0x03, CALL = 0x04,
+    IS_SET = 0x05, NOT = 0x06, STRING_EQUALS = 0x07, BOOLEAN_EQUALS = 0x08,
+    GET_ATTR = 0x09, STORE_REGISTER = 0x0A, TEMPLATE = 0x0B, LIST = 0x0C, MAP = 0x0D,
+    TEST = 0x10, RETURN_ENDPOINT = 0x11, RETURN_ERROR = 0x12,
+}
+
+-- Operand count of each opcode.
+const OPERANDS: {[integer]: integer} = {
+    [0x01] = 1, [0x02] = 1, [0x03] = 0, [0x04] = 2, [0x05] = 0, [0x06] = 0, [0x07] = 0, [0x08] = 0,
+    [0x09] = 1, [0x0A] = 1, [0x0B] = 2, [0x0C] = 1, [0x0D] = 1, [0x10] = 0, [0x11] = 0, [0x12] = 0,
+}
+
+--- The first result reference.
+export const RESULT_BASE: integer = 100000000
+const NONE = 0xFFFF
+const SECTIONS: {string} = {"registers", "constants", "functions", "conditions", "results", "bdd", "code"}
+
+--- Bounds for one program and one resolution.
+export record BytecodeLimits
+    @readonly maxProgramBytes: integer = 4194304
+    @readonly maxStack: integer = 64
+    @readonly maxRegisters: integer = 256
+    @readonly maxSteps: integer = 100000
+    @readonly maxStringBytes: integer = 8192
+end
+
+--- One register: parameter registers fill from the EndpointContext, assigned
+--- registers start nil every evaluation.
+export record RegisterDef
+    @readonly name: string
+    @readonly parameter: boolean
+    @readonly required: boolean
+    @readonly type: "string" | "boolean" | "stringArray"
+    @readonly default: any
+    @readonly builtIn: string?
+end
+
+local record Reader
+    @readonly bytes: string
+    position: integer
+    limit: integer
+    section: string
+end
+
+local function corrupt(section: string, offset: integer, message: string): EndpointError
+    return EndpointError(kind = "CorruptProgram", message = `${section}: ${message}`, section = section, offset = offset)
+end
+
+-- Reads an unsigned big-endian integer of width bytes, or nil past the limit.
+local function unsigned(reader: Reader, width: integer): integer?
+    if reader.position + width > reader.limit then
+        return nil
+    end
+    local value: integer = 0
+    for index = 1, width do
+        value = value * 256 + (reader.bytes:byte(reader.position + index) as integer)
+    end
+    reader.position += width
+    return value
+end
+
+local function signed32(reader: Reader): integer?
+    const value = unsigned(reader, 4)
+    if value == nil then
+        return nil
+    end
+    return value >= 0x80000000 and value - 0x100000000 or value
+end
+
+local function text(reader: Reader, length: integer): string?
+    if reader.position + length > reader.limit then
+        return nil
+    end
+    const out = reader.bytes:sub(reader.position + 1, reader.position + length)
+    reader.position += length
+    return out
+end
+
+-- Decodes one constant; returns found=false on truncation or a bad tag.
+local function constant(reader: Reader, depth: integer): (any, boolean)
+    if depth > 32 then
+        return nil, false
+    end
+    const tag = unsigned(reader, 1)
+    if tag == 0 then
+        return nil, true
+    elseif tag == 1 then
+        return false, true
+    elseif tag == 2 then
+        return true, true
+    elseif tag == 3 then
+        const length = unsigned(reader, 4)
+        if length == nil then
+            return nil, false
+        end
+        const value = text(reader, length as integer)
+        return value, value ~= nil
+    elseif tag == 4 then
+        const value = signed32(reader)
+        return value, value ~= nil
+    elseif tag == 5 then
+        const count = unsigned(reader, 2)
+        if count == nil then
+            return nil, false
+        end
+        const out: {any} = {}
+        for index = 1, count as integer do
+            const item, ok = constant(reader, depth + 1)
+            if not ok then
+                return nil, false
+            end
+            out[index] = item
+        end
+        return out, true
+    elseif tag == 6 then
+        const count = unsigned(reader, 2)
+        if count == nil then
+            return nil, false
+        end
+        const out: {[string]: any} = {}
+        for _ = 1, count as integer do
+            const length = unsigned(reader, 2)
+            const key = length ~= nil and text(reader, length as integer) or nil
+            if key == nil then
+                return nil, false
+            end
+            const item, ok = constant(reader, depth + 1)
+            if not ok then
+                return nil, false
+            end
+            out[key as string] = item
+        end
+        return out, true
+    end
+    return nil, false
+end
+
+--- A decoded, validated program.
+export record Bytecode
+    @readonly version: integer
+    @readonly conditionOffsets: {integer}
+    @readonly resultOffsets: {integer}
+    @readonly registers: {RegisterDef}
+    @readonly constants: {any}
+    @readonly functions: {string}
+    @readonly bddNodes: {integer}
+    @readonly bddRoot: integer
+    @readonly code: string
+
+    --- Validates bytes before returning a program; the evaluator never runs
+    --- an unvalidated one. The code section shares the input string.
+    function decode(bytes: string, limits: BytecodeLimits): (Bytecode?, EndpointError?)
+        if #bytes > limits.maxProgramBytes then
+            return nil, EndpointError(kind = "LimitExceeded", message = "program exceeds maxProgramBytes", section = "header", offset = 0)
+        end
+        if bytes:sub(1, 4) ~= "SNBC" then
+            return nil, corrupt("header", 0, "missing SNBC magic")
+        end
+        const header = Reader(bytes = bytes, position = 4, limit = #bytes, section = "header")
+        const version = unsigned(header, 2)
+        if version ~= 1 then
+            return nil, EndpointError(kind = "UnsupportedVersion", message = `unsupported program version ${tostring(version)}`, section = "header", offset = 4)
+        end
+        const count = unsigned(header, 2)
+        if count == nil then
+            return nil, corrupt("header", 6, "truncated section table")
+        end
+        const spans: {[integer]: {integer}} = {}
+        for entry = 1, count as integer do
+            const at = header.position
+            const id = unsigned(header, 1)
+            const offset = unsigned(header, 4)
+            const length = unsigned(header, 4)
+            if id == nil or offset == nil or length == nil then
+                return nil, corrupt("header", at, "truncated section entry")
+            end
+            if (id as integer) < 1 or (id as integer) > 7 or spans[id as integer] ~= nil then
+                return nil, corrupt("header", at, "section id is unknown or repeated")
+            end
+            if (offset as integer) < header.position or (offset as integer) + (length as integer) > #bytes then
+                return nil, corrupt("header", at, "section lies outside the program")
+            end
+            spans[id as integer] = {offset as integer, length as integer}
+            _ = entry
+        end
+        for id = 1, 7 do
+            if spans[id] == nil then
+                return nil, corrupt("header", 6, `missing section ${SECTIONS[id]}`)
+            end
+        end
+        for a = 1, 7 do
+            for b = a + 1, 7 do
+                const x = spans[a] as {integer}
+                const y = spans[b] as {integer}
+                if x[1] < y[1] + y[2] and y[1] < x[1] + x[2] then
+                    return nil, corrupt("header", 6, `sections ${SECTIONS[a]} and ${SECTIONS[b]} overlap`)
+                end
+            end
+        end
+        local function open(id: integer): Reader
+            const span = spans[id] as {integer}
+            return Reader(bytes = bytes, position = span[1], limit = span[1] + span[2], section = SECTIONS[id])
+        end
+
+        -- Constants first: registers and functions name them.
+        const constantsReader = open(2)
+        const constants: {any} = {}
+        const constantCount = unsigned(constantsReader, 2)
+        if constantCount == nil then
+            return nil, corrupt("constants", constantsReader.position, "truncated")
+        end
+        for index = 1, constantCount as integer do
+            const at = constantsReader.position
+            const value, ok = constant(constantsReader, 1)
+            if not ok then
+                return nil, corrupt("constants", at, "bad constant")
+            end
+            constants[index] = value
+        end
+        local function stringconstant(reader: Reader, optional: boolean): (string?, boolean)
+            const index = unsigned(reader, 2)
+            if index == nil then
+                return nil, false
+            end
+            if index == NONE and optional then
+                return nil, true
+            end
+            const value = constants[(index as integer) + 1]
+            if (index as integer) >= #constants or type(value) ~= "string" then
+                return nil, false
+            end
+            return value as string, true
+        end
+
+        const registersReader = open(1)
+        const registers: {RegisterDef} = {}
+        const registerCount = unsigned(registersReader, 2)
+        if registerCount == nil or (registerCount as integer) > limits.maxRegisters then
+            return nil, corrupt("registers", registersReader.position, "missing or too many registers")
+        end
+        for index = 1, registerCount as integer do
+            const at = registersReader.position
+            const flags = unsigned(registersReader, 1)
+            const kind = unsigned(registersReader, 1)
+            const name, nameOk = stringconstant(registersReader, false)
+            const defaultIndex = unsigned(registersReader, 2)
+            const builtIn, builtInOk = stringconstant(registersReader, true)
+            if flags == nil or kind == nil or (kind as integer) > 2 or not nameOk or defaultIndex == nil or not builtInOk then
+                return nil, corrupt("registers", at, "bad register")
+            end
+            if defaultIndex ~= NONE and (defaultIndex as integer) >= #constants then
+                return nil, corrupt("registers", at, "default constant out of range")
+            end
+            registers[index] = RegisterDef(
+                name = name as string, parameter = ((flags as integer) & 1) ~= 0, required = ((flags as integer) & 2) ~= 0,
+                type = kind == 1 and "boolean" or (kind == 2 and "stringArray" or "string"), default = defaultIndex ~= NONE and constants[(defaultIndex as integer) + 1] or nil,
+                builtIn = builtIn
+            )
+        end
+
+        const functionsReader = open(3)
+        const functions: {string} = {}
+        const functionCount = unsigned(functionsReader, 2)
+        if functionCount == nil then
+            return nil, corrupt("functions", functionsReader.position, "truncated")
+        end
+        for index = 1, functionCount as integer do
+            const at = functionsReader.position
+            const name, ok = stringconstant(functionsReader, false)
+            if not ok then
+                return nil, corrupt("functions", at, "bad function name")
+            end
+            functions[index] = name as string
+        end
+
+        const codeSpan = spans[7] as {integer}
+        const code = bytes:sub(codeSpan[1] + 1, codeSpan[1] + codeSpan[2])
+        local function offsets(id: integer): ({integer}?, EndpointError?)
+            const reader = open(id)
+            const n = unsigned(reader, 2)
+            if n == nil then
+                return nil, corrupt(SECTIONS[id], reader.position, "truncated")
+            end
+            const out: {integer} = {}
+            for index = 1, n as integer do
+                const at = reader.position
+                const offset = unsigned(reader, 4)
+                if offset == nil or (offset as integer) >= #code then
+                    return nil, corrupt(SECTIONS[id], at, "code offset out of range")
+                end
+                out[index] = offset as integer
+            end
+            return out, nil
+        end
+        const conditionOffsets, conditionProblem = offsets(4)
+        if conditionOffsets == nil then
+            return nil, conditionProblem
+        end
+        const resultOffsets, resultProblem = offsets(5)
+        if resultOffsets == nil then
+            return nil, resultProblem
+        end
+
+        const bddReader = open(6)
+        const root = signed32(bddReader)
+        const nodeCount = unsigned(bddReader, 2)
+        if root == nil or nodeCount == nil then
+            return nil, corrupt("bdd", bddReader.position, "truncated")
+        end
+        const nodes = nodeCount as integer
+        local function validref(ref: integer, self_: integer): boolean
+            if ref == 1 or ref == -1 then
+                return true
+            end
+            if ref >= 2 and ref <= nodes + 1 then
+                return ref > self_
+            end
+            return ref >= RESULT_BASE and ref < RESULT_BASE + #(resultOffsets as {integer})
+        end
+        if not validref(root as integer, 1) then
+            return nil, corrupt("bdd", 0, "root reference out of range")
+        end
+        const bddNodes: {integer} = {}
+        for index = 1, nodes do
+            const at = bddReader.position
+            const condition = unsigned(bddReader, 2)
+            const high = signed32(bddReader)
+            const low = signed32(bddReader)
+            if condition == nil or high == nil or low == nil then
+                return nil, corrupt("bdd", at, "truncated node")
+            end
+            const ref = index + 1
+            if (condition as integer) >= #(conditionOffsets as {integer}) or not validref(high as integer, ref) or not validref(low as integer, ref) then
+                return nil, corrupt("bdd", at, "node index or reference out of range")
+            end
+            bddNodes[#bddNodes + 1] = condition as integer
+            bddNodes[#bddNodes + 1] = high as integer
+            bddNodes[#bddNodes + 1] = low as integer
+        end
+
+        -- Scan every sequence once: opcodes, operands, terminator and a
+        -- statically bounded stack depth.
+        local function scan(offset: integer, result: boolean): EndpointError?
+            -- A fresh binding: the native core refuses a loop that advances a
+            -- copy it can fold back into the parameter.
+            local position: integer = math.max(offset, 0)
+            local depth: integer = 0
+            while true do
+                if position >= #code then
+                    return corrupt("code", position, "sequence runs past the end of the code")
+                end
+                const op = code:byte(position + 1) as integer
+                const operandCount = OPERANDS[op]
+                if operandCount == nil then
+                    return corrupt("code", position, "unknown opcode")
+                end
+                if position + 1 + 2 * operandCount > #code then
+                    return corrupt("code", position, "truncated operands")
+                end
+                const operands: {integer} = {}
+                for k = 1, operandCount do
+                    const at = position + 1 + 2 * (k - 1)
+                    operands[k] = (code:byte(at + 1) as integer) * 256 + (code:byte(at + 2) as integer)
+                end
+                local pops: integer = 0
+                local pushes: integer = 0
+                if op == 0x01 or op == 0x0A then
+                    if operands[1] >= #registers then
+                        return corrupt("code", position, "register index out of range")
+                    end
+                    pushes = op == 0x01 and 1 or 0
+                    pops = 0
+                    if op == 0x0A and depth < 1 then
+                        return corrupt("code", position, "stack underflow")
+                    end
+                elseif op == 0x02 or op == 0x09 then
+                    if operands[1] >= #constants or (op == 0x09 and type(constants[operands[1] + 1]) ~= "string") then
+                        return corrupt("code", position, "constant index out of range")
+                    end
+                    pops = op == 0x09 and 1 or 0
+                    pushes = 1
+                elseif op == 0x03 then
+                    pushes = 1
+                elseif op == 0x04 then
+                    if operands[1] >= #functions then
+                        return corrupt("code", position, "function index out of range")
+                    end
+                    pops = operands[2]
+                    pushes = 1
+                elseif op == 0x05 or op == 0x06 then
+                    pops = 1
+                    pushes = 1
+                elseif op == 0x07 or op == 0x08 then
+                    pops = 2
+                    pushes = 1
+                elseif op == 0x0B then
+                    const pieces = constants[operands[1] + 1]
+                    if operands[1] >= #constants or type(pieces) ~= "table" or #(pieces as {any}) ~= operands[2] + 1 then
+                        return corrupt("code", position, "template constant does not fit")
+                    end
+                    pops = operands[2]
+                    pushes = 1
+                elseif op == 0x0C then
+                    pops = operands[1]
+                    pushes = 1
+                elseif op == 0x0D then
+                    pops = 2 * operands[1]
+                    pushes = 1
+                elseif op == 0x10 then
+                    pops = 1
+                elseif op == 0x11 then
+                    pops = 3
+                elseif op == 0x12 then
+                    pops = 1
+                end
+                if depth < pops then
+                    return corrupt("code", position, "stack underflow")
+                end
+                depth = depth - pops + pushes
+                if depth > limits.maxStack then
+                    return EndpointError(kind = "LimitExceeded", message = "stack depth exceeds maxStack", section = "code", offset = position)
+                end
+                position += 1 + 2 * operandCount
+                if op == 0x10 or op == 0x11 or op == 0x12 then
+                    if (op == 0x10) == result then
+                        return corrupt("code", position, "sequence ends with the wrong terminator")
+                    end
+                    return nil
+                end
+            end
+        end
+        for _, offset in ipairs(conditionOffsets as {integer}) do
+            const problem = scan(offset, false)
+            if problem ~= nil then
+                return nil, problem
+            end
+        end
+        for _, offset in ipairs(resultOffsets as {integer}) do
+            const problem = scan(offset, true)
+            if problem ~= nil then
+                return nil, problem
+            end
+        end
+        return Bytecode(
+            version = 1, conditionOffsets = conditionOffsets as {integer}, resultOffsets = resultOffsets as {integer},
+            registers = registers, constants = constants, functions = functions, bddNodes = bddNodes,
+            bddRoot = root as integer, code = code
+        ), nil
+    end
+end

@@ -1,0 +1,122 @@
+--[[
+Context-parameter filling from the five sources in precedence order.
+]]
+module smithy.endpoints.context
+
+const schema = require("smithy.schema")
+const model = require("smithy.model")
+const {EndpointError} = require("smithy.endpoints.endpoint")
+const {type EndpointError} = require("smithy.endpoints.endpoint")
+const {type EndpointParameter} = require("smithy.endpoints.ruleset")
+const {type EndpointResolverParams} = require("smithy.endpoints.resolver")
+
+const NULL = serde.json.NULL
+
+-- The member trait naming the ruleset parameter a member fills.
+const CONTEXT_PARAM = schema.TraitKey<string>(
+    id = model.ShapeId.parse("smithy.rules#contextParam") as model.ShapeId,
+    decode = function(value: any): string
+        return ((value as schema.Document):getMember("name") as schema.Document):asString()
+    end
+)
+
+--- The filled parameters of one resolution, by name, and the operation's
+--- shape ID for error text.
+export record EndpointContext
+    @readonly values: {[string]: any}
+    @readonly operation: string
+end
+
+-- Converts a Document member value to a plain value: a scalar, or a list of
+-- scalars for a stringArray parameter.
+local function plain(value: any): any
+    if type(value) ~= "table" or type(value.type) ~= "function" then
+        return value
+    end
+    const document = value as schema.Document
+    if document:type() == "list" then
+        const out: {any} = {}
+        const items = document:asList()
+        for index = 1, document:size() do
+            out[index] = schema.Document.scalar(items[index])
+        end
+        return out
+    end
+    return schema.Document.scalar(document)
+end
+
+-- Reads one input member: from a Document by name, or a record field.
+local function member(input: any, name: string): any
+    if input == nil then
+        return nil
+    end
+    if type(input.getMember) == "function" then
+        return plain(input:getMember(name))
+    end
+    return plain(input[name])
+end
+
+local function fits(kind: string, value: any): boolean
+    if kind == "string" then
+        return type(value) == "string"
+    elseif kind == "boolean" then
+        return type(value) == "boolean"
+    end
+    if type(value) ~= "table" then
+        return false
+    end
+    for _, item in ipairs(value as {any}) do
+        if type(item) ~= "string" then
+            return false
+        end
+    end
+    return true
+end
+
+local function present(value: any): boolean
+    return value ~= nil and value ~= NULL
+end
+
+--- Fills ruleset parameters from params.
+export record ContextFiller
+    --- For each parameter, the last present source wins, lowest first: the
+    --- default, the built-in, the client parameter, the operation's
+    --- staticContextParams, the input member carrying contextParam, then the
+    --- override. A mistyped value is InvalidParameter; a required parameter
+    --- left without a value is MissingParameter.
+    function fill(parameters: {EndpointParameter}, params: EndpointResolverParams): (EndpointContext?, EndpointError?)
+        const fromMembers: {[string]: any} = {}
+        const operation = params.operation
+        if operation ~= nil then
+            for _, m in ipairs(operation.input.members) do
+                const name = m:getTrait(CONTEXT_PARAM)
+                if name ~= nil then
+                    fromMembers[name] = member(params.input, m.name)
+                end
+            end
+        end
+        const values: {[string]: any} = {}
+        for _, p in ipairs(parameters) do
+            local value: any = p.default
+            const builtIn = p.builtIn
+            if builtIn ~= nil and present(params.builtIns[builtIn]) then
+                value = params.builtIns[builtIn]
+            end
+            for _, source in ipairs({params.clientParameters, params.staticContextParams, fromMembers, params.overrides}) do
+                const candidate = source[p.name]
+                if present(candidate) then
+                    value = candidate
+                end
+            end
+            if value ~= nil and not fits(p.type, value) then
+                return nil, EndpointError(kind = "InvalidParameter", message = `parameter ${p.name} must be a ${p.type}`, parameter = p.name)
+            end
+            if value == nil and p.required then
+                return nil, EndpointError(kind = "MissingParameter", message = `parameter ${p.name} is required`, parameter = p.name)
+            end
+            values[p.name] = value
+        end
+        const id = operation ~= nil and operation.id:tostring() or ""
+        return EndpointContext(values = values, operation = id), nil
+    end
+end

@@ -1,0 +1,105 @@
+local test = require("assert")
+const endpoints = require("smithy.endpoints")
+local suite = {}
+
+local function u16(n: integer): string
+    return string.char((n >> 8) & 0xff, n & 0xff)
+end
+
+local function u32(n: integer): string
+    return string.char((n >> 24) & 0xff, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff)
+end
+
+local function i32(n: integer): string
+    return u32(n < 0 and n + 0x100000000 or n)
+end
+
+local function str(s: string): string
+    return "\3" .. u32(#s) .. s
+end
+
+-- Assembles a program from section bodies in id order 1..7.
+local function program(sections: {string}): string
+    local headerSize = 4 + 2 + 2 + 9 * #sections
+    local offset = headerSize
+    local table_ = ""
+    local body = ""
+    for index, section in ipairs(sections) do
+        table_ = table_ .. string.char(index) .. u32(offset) .. u32(#section)
+        offset += #section
+        body = body .. section
+    end
+    return "SNBC" .. u16(1) .. u16(#sections) .. table_ .. body
+end
+
+-- if isSet(Region) then https://{Region}.example.com else error.
+local function regionProgram(root: integer, node: string?): string
+    const constants = u16(4) .. str("Region") .. "\5" .. u16(2) .. str("https://") .. str(".example.com") .. str("Region is required") .. "\0"
+    const registers = u16(1) .. "\1\0" .. u16(0) .. u16(0xFFFF) .. u16(0xFFFF)
+    const functions = u16(0)
+    -- condition 0 at 0: LOAD_REGISTER 0, IS_SET, TEST
+    const condition = "\1" .. u16(0) .. "\5\16"
+    -- result 0 at 5: LOAD_REGISTER 0, TEMPLATE 1 1, MAP 0, MAP 0, RETURN_ENDPOINT
+    const result0 = "\1" .. u16(0) .. "\11" .. u16(1) .. u16(1) .. "\13" .. u16(0) .. "\13" .. u16(0) .. "\17"
+    -- result 1: LOAD_CONSTANT 2, RETURN_ERROR
+    const result1 = "\2" .. u16(2) .. "\18"
+    const code = condition .. result0 .. result1
+    const conditions = u16(1) .. u32(0)
+    const results = u16(2) .. u32(#condition) .. u32(#condition + #result0)
+    const bdd = i32(root) .. u16(1) .. (node ?? (u16(0) .. i32(100000000) .. i32(100000001)))
+    return program({registers, constants, functions, conditions, results, bdd, code})
+end
+
+local function resolve(bytes: string, region: string?): (endpoints.Endpoint?, endpoints.EndpointError?)
+    const decoded, problem = endpoints.Bytecode.decode(bytes, endpoints.BytecodeLimits())
+    test.eq(problem, nil)
+    const resolver = endpoints.BytecodeEndpointResolver(decoded as endpoints.Bytecode, endpoints.FunctionTable.standard())
+    return resolver:resolveEndpoint(endpoints.EndpointResolverParams(operation = nil, input = nil, overrides = {Region = region}))
+end
+
+function suite.evaluatesAValidatedProgram(): nil
+    const bytes = regionProgram(2, nil)
+    const endpoint = resolve(bytes, "us-east-1") as endpoints.Endpoint
+    test.eq(endpoint.url, "https://us-east-1.example.com")
+    local _, problem = resolve(bytes, nil)
+    test.eq(problem?.kind, "RuleError")
+    test.eq(problem?.message, "Region is required")
+    -- The decision tree over the same rules gives the same Endpoint.
+    const ruleset = endpoints.RuleSetParser.parse({
+        version = "1.0",
+        parameters = {Region = {type = "String", required = false}},
+        rules = {
+            {type = "endpoint", conditions = {{fn = "isSet", argv = {{ref = "Region"}}}}, endpoint = {url = "https://{Region}.example.com"}},
+            {type = "error", conditions = {}, error = "Region is required"},
+        },
+    }, endpoints.FunctionTable.standard()) as endpoints.EndpointRuleSet
+    const tree = endpoints.DecisionTreeEndpointResolver(ruleset, endpoints.FunctionTable.standard())
+    const viaTree = tree:resolveEndpoint(endpoints.EndpointResolverParams(operation = nil, input = nil, overrides = {Region = "us-east-1"})) as endpoints.Endpoint
+    test.eq(viaTree:equals(endpoint), true)
+    -- A step limit stops evaluation.
+    const decoded = endpoints.Bytecode.decode(bytes, endpoints.BytecodeLimits()) as endpoints.Bytecode
+    const tight = endpoints.BytecodeEvaluator(decoded, endpoints.FunctionTable.standard(), endpoints.BytecodeLimits(maxSteps = 2))
+    local _, limited = tight:evaluate(endpoints.EndpointContext(values = {Region = "x"}, operation = ""))
+    test.eq(limited?.kind, "LimitExceeded")
+end
+
+function suite.rejectsCorruptPrograms(): nil
+    const good = regionProgram(2, nil)
+    local function kind(bytes: string): string?
+        local _, problem = endpoints.Bytecode.decode(bytes, endpoints.BytecodeLimits())
+        return problem?.kind
+    end
+    test.eq(kind("XXXX" .. good:sub(5)), "CorruptProgram")
+    test.eq(kind("SNBC" .. u16(2) .. good:sub(7)), "UnsupportedVersion")
+    test.eq(kind(good:sub(1, #good - 1)), "CorruptProgram")
+    -- A node pointing back at itself would loop; it is refused.
+    test.eq(kind(regionProgram(2, u16(0) .. i32(2) .. i32(100000001))), "CorruptProgram")
+    test.eq(kind(regionProgram(5, nil)), "CorruptProgram")
+    -- An unknown opcode in the code section is refused before any run.
+    local patched = good:sub(1, #good - 1) .. "\99"
+    test.eq(kind(patched), "CorruptProgram")
+    local _, tooBig = endpoints.Bytecode.decode(good, endpoints.BytecodeLimits(maxProgramBytes = 8))
+    test.eq(tooBig?.kind, "LimitExceeded")
+end
+
+return suite
