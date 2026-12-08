@@ -1,0 +1,228 @@
+--[[
+The generic Smithy restJson1 protocol: the JSON codec, HTTP bindings through
+HttpBindingFactory, and the restJson1 error-code rules.
+]]
+module smithy.protocol.restjson1
+
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const {type Codec} = require("smithy.codec")
+const {ProtocolError, ProtocolFailure} = require("smithy.protocol.protocol")
+const {type ProtocolError, type ProtocolFailure, type ClientProtocol, type HttpBindingFactory} = require("smithy.protocol.protocol")
+
+const NULL = serde.json.NULL
+const ID = model.ShapeId.parse("aws.protocols#restJson1") as model.ShapeId
+-- Bounds the error body read on a failure status.
+const MAX_ERROR_BODY = 16777216
+
+-- Drops anything after ':' and anything before '#'.
+local function sanitize(code: string): string
+    local out = code
+    const colon = out:find(":", 1, true)
+    if colon ~= nil then
+        out = out:sub(1, colon - 1)
+    end
+    const hash = out:find("#", 1, true)
+    if hash ~= nil then
+        out = out:sub(hash + 1)
+    end
+    return out
+end
+
+local function member(body: schema.Document?, name: string): string?
+    if body == nil or (body:type() ~= "map" and body:type() ~= "structure") then
+        return nil
+    end
+    const value = body:getMember(name)
+    if value == nil or value:type() ~= "string" then
+        return nil
+    end
+    return value:asString()
+end
+
+-- Reads a body in full, bounded, and returns its text or nil past the bound.
+local function readall(body: http.HttpBody): string?
+    if body is http.ByteBody then
+        const reader = body:reader()
+        const text = reader:read(MAX_ERROR_BODY + 1) ?? ""
+        reader:close()
+        return #text > MAX_ERROR_BODY and nil or text
+    elseif body is http.StreamBody then
+        const reader = body:reader()
+        if reader == nil then
+            return ""
+        end
+        const parts: {string} = {}
+        local size: integer = 0
+        while true do
+            const chunk = reader:read(65536)
+            if chunk == nil or #chunk == 0 then
+                break
+            end
+            size += #chunk
+            if size > MAX_ERROR_BODY then
+                reader:close()
+                return nil
+            end
+            parts[#parts + 1] = chunk
+        end
+        reader:close()
+        return table.concat(parts)
+    end
+    return ""
+end
+
+local function joinpath(base: string, path: string): string
+    local prefix = base
+    while prefix:sub(-1) == "/" do
+        prefix = prefix:sub(1, -2)
+    end
+    if path == "" then
+        return prefix == "" and "/" or prefix
+    end
+    return prefix .. (path:sub(1, 1) == "/" and path or "/" .. path)
+end
+
+--- restJson1 over a codec and a binding factory.
+export record RestJson1Protocol is ClientProtocol
+    @readonly id: model.ShapeId
+    @readonly codec: Codec
+    @readonly bindings: HttpBindingFactory
+    @readonly requestIdHeader: string
+    --- Modeled success codes by operation ID, from each operation's
+    --- smithy.api#http trait; an operation absent here treats any 2xx as
+    --- success.
+    @readonly successCodes: {[string]: integer}
+
+    constructor(self, codec: Codec, bindings: HttpBindingFactory, requestIdHeader: string?, successCodes: {[string]: integer}?)
+        self.id = ID
+        self.codec = codec
+        self.bindings = bindings
+        self.requestIdHeader = requestIdHeader ?? "x-amzn-requestid"
+        self.successCodes = successCodes ?? {}
+    end
+
+    --- Returns the success code of every operation in registry that carries
+    --- smithy.api#http with a code, by operation ID.
+    function successCodesOf(registry: schema.SchemaRegistry): {[string]: integer}
+        const out: {[string]: integer} = {}
+        for _, id in ipairs(registry.order) do
+            const shape = registry:get(id)
+            if shape ~= nil and shape.kind == "operation" then
+                const trait = shape.traits:get("smithy.api#http") as schema.Document?
+                local code: integer = 200
+                if trait ~= nil then
+                    const value = trait:getMember("code")
+                    if value ~= nil then
+                        code = value:asInteger()
+                    end
+                    out[id:tostring()] = code
+                end
+            end
+        end
+        return out
+    end
+
+    --- Returns the error code from X-Amzn-Errortype, then body __type, then
+    --- body code, sanitized; nil when none is present.
+    function errorCode(headers: http.Headers, body: schema.Document?): string?
+        const raw = headers:get("x-amzn-errortype") ?? member(body, "__type") ?? member(body, "code")
+        if raw == nil then
+            return nil
+        end
+        return sanitize(raw)
+    end
+
+    --- Serializes through the bindings with this protocol's codec, and sets
+    --- Content-Type application/json only when a body is present.
+    function createRequest(self, operation: schema.OperationSchema, input: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
+        const request, problem = self.bindings:serializeRequest(operation, input, self.codec, endpoint)
+        if request == nil then
+            return nil, problem
+        end
+        if request.body:length() > 0 and request.headers:get("content-type") == nil then
+            const headers = request.headers:with("Content-Type", self.codec.mediaType)
+            if headers ~= nil then
+                return request:withHeaders(headers), nil
+            end
+        end
+        return request, nil
+    end
+
+    --- Applies the endpoint's scheme, host, port, base path and headers to a
+    --- copy of the request; the request itself is unchanged.
+    function setServiceEndpoint(self, request: http.HttpRequest, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
+        const base = io.URI.of(endpoint.url)
+        if base == nil then
+            return nil, ProtocolError(reason = "endpoint URL does not parse")
+        end
+        const target = (base as io.URI):withpath(joinpath((base as io.URI):path(), request.uri:path())):withquery(request.uri:query())
+        local headers = request.headers
+        for name, values in pairs(endpoint.headers) do
+            for _, value in ipairs(values) do
+                const next, problem = headers:with(name, value)
+                if next == nil then
+                    return nil, ProtocolError(reason = "invalid endpoint header", member = (problem as http.HeaderError).name)
+                end
+                headers = next
+            end
+        end
+        return request:withUri(target):withHeaders(headers), nil
+    end
+
+    --- A modeled success code, or any 2xx when unmodeled, is read through the
+    --- bindings into builder (generated client) or a Document (dynamic
+    --- client). Anything else is a ProtocolFailure whose body was read in
+    --- full and closed.
+    function deserializeResponse(self, operation: schema.OperationSchema, response: http.HttpResponse, builder: schema.ShapeBuilder<any>?): (any?, ProtocolFailure?)
+        const modeled = self.successCodes[operation.id:tostring()]
+        const status = response.status
+        const requestId = response.headers:get(self.requestIdHeader)
+        if (modeled ~= nil and status == modeled) or (modeled == nil and status >= 200 and status < 300) then
+            const value, problem = self.bindings:deserializeResponse(operation.output, response, self.codec, builder)
+            if problem ~= nil then
+                response:close()
+                return nil, ProtocolFailure(httpStatus = status, code = nil, schema = nil, document = nil, requestId = requestId, parseError = problem)
+            end
+            return value, nil
+        end
+        const text = readall(response.body)
+        response:close()
+        local body: schema.Document? = nil
+        local parseError: ProtocolError? = nil
+        if text == nil then
+            parseError = ProtocolError(reason = "error body exceeds the size bound")
+        elseif #(text as string) > 0 then
+            const decoded, reason = serde.json.decodevalue(text as string, NULL)
+            if reason ~= nil or decoded == NULL or type(decoded) ~= "table" then
+                parseError = ProtocolError(reason = "error body is not a JSON object")
+            else
+                body = schema.Document.of(decoded)
+            end
+        end
+        const code = RestJson1Protocol.errorCode(response.headers, body)
+        local matched: schema.Schema? = nil
+        for _, candidate in ipairs(operation.errors) do
+            if candidate.id.name == code then
+                matched = candidate
+                break
+            end
+        end
+        local document: schema.Document? = nil
+        if matched ~= nil and parseError == nil then
+            const buffered = http.HttpResponse(
+                status = status, headers = response.headers, body = http.ByteBody(text ?? ""), transfer = response.transfer
+            )
+            const value, problem = self.bindings:deserializeResponse(matched, buffered, self.codec, nil)
+            buffered:close()
+            if problem ~= nil then
+                parseError = problem
+            elseif value ~= nil then
+                document = value as schema.Document
+            end
+        end
+        return nil, ProtocolFailure(httpStatus = status, code = code, schema = matched, document = document, requestId = requestId, parseError = parseError)
+    end
+end

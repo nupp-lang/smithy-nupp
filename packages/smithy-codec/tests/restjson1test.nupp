@@ -1,0 +1,213 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const codec = require("smithy.codec")
+const protocol = require("smithy.protocol")
+local suite = {}
+
+const NULL = serde.json.NULL
+const FIXTURE = "tests/fixtures/restjson1.json"
+
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`missing fixture: ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function fixture(): any
+    return (serde.json.decodevalue(read(FIXTURE), NULL))
+end
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+local function traits(values: {[string]: any}): model.TraitMap
+    const order: {string} = {}
+    for key in pairs(values) do
+        order[#order + 1] = key
+    end
+    table.sort(order)
+    return model.TraitMap(order = order, values = values)
+end
+
+-- An operation a#Op: input {name, X-Token header}, output {result}, and one
+-- error a#ItemNotFound {message}. Its http trait gives success code 201.
+local function registry(): schema.SchemaRegistry
+    return schema.SchemaRegistry.build({
+        schema.SchemaDescriptor(id = id("smithy.api#Unit"), kind = "structure", traits = traits({}), members = {}, operation = nil),
+        schema.SchemaDescriptor(id = id("a#Str"), kind = "string", traits = traits({}), members = {}, operation = nil),
+        schema.SchemaDescriptor(id = id("a#Input"), kind = "structure", traits = traits({}), members = {
+            schema.MemberDescriptor(name = "name", target = id("a#Str"), traits = traits({})),
+            schema.MemberDescriptor(name = "token", target = id("a#Str"), traits = traits({["smithy.api#httpHeader"] = "X-Token"})),
+        }, operation = nil),
+        schema.SchemaDescriptor(id = id("a#Output"), kind = "structure", traits = traits({}), members = {
+            schema.MemberDescriptor(name = "result", target = id("a#Str"), traits = traits({})),
+        }, operation = nil),
+        schema.SchemaDescriptor(id = id("a#ItemNotFound"), kind = "structure", traits = traits({["smithy.api#error"] = "client"}), members = {
+            schema.MemberDescriptor(name = "message", target = id("a#Str"), traits = traits({})),
+        }, operation = nil),
+        schema.SchemaDescriptor(id = id("a#Op"), kind = "operation", traits = traits({["smithy.api#http"] = {method = "POST", uri = "/items", code = 201}}), members = {}, operation = schema.OperationDescriptor(
+            input = id("a#Input"), output = id("a#Output"), errors = {id("a#ItemNotFound")}, service = id("a#Service"), auth = {}, endpointRules = nil
+        )),
+    }) as schema.SchemaRegistry
+end
+
+-- Reads a whole body as text.
+local function text(body: http.HttpBody): string
+    if body is http.ByteBody then
+        return body:reader():read(1 << 20) ?? ""
+    end
+    return ""
+end
+
+-- A stand-in for smithy.binding: body members go to the codec; members with
+-- an HTTP location do not.
+local record Bindings is protocol.HttpBindingFactory
+    function serializeRequest(self, operation: schema.OperationSchema, input: schema.SerializableShape, json: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, protocol.ProtocolError?)
+        const value = input as schema.Document
+        const body: {[string]: schema.Document} = {}
+        local present = false
+        for _, name in ipairs(value:getMemberNames()) do
+            const member = operation.input:member(name) as schema.MemberSchema
+            if not member.traits:has("smithy.api#httpHeader") then
+                body[name] = value:getMember(name) as schema.Document
+                present = true
+            end
+        end
+        const builder = http.HttpRequestBuilder("POST", io.URI.of("https://relative.invalid") as io.URI)
+        builder:setPath("/items")
+        if present then
+            const serializer = json:createSerializer()
+            schema.Document.ofStruct(operation.input, body):serializeContents(serializer)
+            builder:setBody(http.ByteBody(serializer:output()))
+        end
+        return builder:build(), nil
+    end
+
+    function deserializeResponse(self, target: schema.Schema, response: http.HttpResponse, json: codec.Codec, _: schema.ShapeBuilder<any>?): (any?, protocol.ProtocolError?)
+        const body = text(response.body)
+        if body == "" then
+            -- An empty body has no members, as a binding treats it.
+            return schema.Document.ofStruct(target, {}), nil
+        end
+        const d = json:createDeserializer(body)
+        const raw = d:readDocument()
+        if d:failure() ~= nil then
+            return nil, protocol.ProtocolError(reason = "body does not parse", cause = d:failure())
+        end
+        return schema.Value.construct(target, raw, schema.ValueLimits()), nil
+    end
+end
+
+local function restjson1(): (protocol.RestJson1Protocol, schema.SchemaRegistry)
+    const built = registry()
+    return protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonPolicy()), Bindings(), nil, protocol.RestJson1Protocol.successCodesOf(built)), built
+end
+
+local function response(status: integer, headers: {{string}}, body: string): http.HttpResponse
+    return http.HttpResponse(
+        status = status, headers = http.Headers.of(headers) as http.Headers,
+        body = #body > 0 and http.ByteBody(body) or http.EmptyBody.instance(), transfer = http.TransferState.notSent()
+    )
+end
+
+local function endpoint(url: string, headers: {[string]: {string}}?): endpoints.Endpoint
+    return endpoints.Endpoint(url = url, headers = headers ?? {}, properties = {})
+end
+
+function suite.testErrorCodeSanitization(): nil
+    -- Upstream smithy-aws-protocol-tests restJson1 errors.smithy FooError cases.
+    const data = fixture()
+    for _, case in ipairs(data.errors as {any}) do
+        const pairs_: {{string}} = {}
+        for name, value in pairs(case.headers as {[string]: string}) do
+            pairs_[#pairs_ + 1] = {name, value}
+        end
+        local body: schema.Document? = nil
+        if #(case.body as string) > 0 then
+            const parsed = serde.json.decodevalue(case.body as string, NULL)
+            body = schema.Document.of(parsed)
+        end
+        test.eq(protocol.RestJson1Protocol.errorCode(http.Headers.of(pairs_) as http.Headers, body), case.expect, case.id)
+    end
+    -- From the design: the spec's slice values, and the header wins.
+    const headers = http.Headers.of({{"X-Amzn-Errortype", "aws.slice#ItemNotFound:http://internal/"}}) as http.Headers
+    test.eq(protocol.RestJson1Protocol.errorCode(headers, nil), "ItemNotFound")
+    const body = schema.Document.of({__type = "aws.slice#Other"})
+    test.eq(protocol.RestJson1Protocol.errorCode(http.Headers.empty(), schema.Document.of({__type = "aws.slice#ItemNotFound"})), "ItemNotFound")
+    test.eq(protocol.RestJson1Protocol.errorCode(headers, body), "ItemNotFound")
+    test.eq(protocol.RestJson1Protocol.errorCode(http.Headers.empty(), nil), nil)
+end
+
+function suite.testSuccessStatusAndContentType(): nil
+    const rj, built = restjson1()
+    const operation = built:operation(id("a#Op")) as schema.OperationSchema
+    test.eq(rj.id:tostring(), "aws.protocols#restJson1")
+    -- Content-Type only when a body member is present.
+    const withBody = rj:createRequest(operation, schema.Document.ofStruct(operation.input, {name = schema.Document.of("n")}), endpoint("https://x")) as http.HttpRequest
+    test.eq(withBody.headers:get("content-type"), "application/json")
+    test.eq(text(withBody.body), `{"name":"n"}`)
+    const headerOnly = rj:createRequest(operation, schema.Document.ofStruct(operation.input, {token = schema.Document.of("t")}), endpoint("https://x")) as http.HttpRequest
+    test.eq(headerOnly.headers:get("content-type"), nil)
+    -- The modeled code 201 is success; 200 is not, for this operation.
+    const value = rj:deserializeResponse(operation, response(201, {}, `{"result":"ok"}`), nil) as schema.Document
+    test.eq((value:getMember("result") as schema.Document):asString(), "ok")
+    local _, failure = rj:deserializeResponse(operation, response(200, {}, `{"result":"ok"}`), nil)
+    test.eq(failure?.httpStatus, 200)
+    -- A modeled error is matched by code and read through the bindings.
+    local _, notFound = rj:deserializeResponse(operation, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}, {"x-amzn-requestid", "req-1"}}, `{"message":"gone"}`), nil)
+    test.eq(notFound?.code, "ItemNotFound")
+    test.eq((notFound?.schema as schema.Schema).id:tostring(), "a#ItemNotFound")
+    test.eq(notFound?.requestId, "req-1")
+    test.eq(((notFound?.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
+    -- An unmodeled operation treats any 2xx as success.
+    const unmodeled = protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonPolicy()), Bindings())
+    test.eq(unmodeled:deserializeResponse(operation, response(204, {}, ""), nil) ~= nil, true)
+end
+
+function suite.testErrorBodyParseFailure(): nil
+    const rj, built = restjson1()
+    const operation = built:operation(id("a#Op")) as schema.OperationSchema
+    const reply = response(500, {{"x-amzn-requestid", "req-500"}}, "<html>oops</html>")
+    const value, failure = rj:deserializeResponse(operation, reply, nil)
+    test.eq(value, nil)
+    test.eq(failure?.httpStatus, 500)
+    test.eq(failure?.requestId, "req-500")
+    test.eq(failure?.parseError?.reason, "error body is not a JSON object")
+    -- The response body was closed by the protocol.
+    test.eq(reply:isDisposed(), true)
+end
+
+function suite.testSetServiceEndpointMergesBasePath(): nil
+    const data = fixture()
+    const rj = restjson1()
+    -- Upstream RestJsonHostWithPath (endpoint-paths.smithy).
+    for _, case in ipairs(data.endpoints as {any}) do
+        const builder = http.HttpRequestBuilder("GET", io.URI.of("https://relative.invalid") as io.URI)
+        builder:setPath(case.operationUri as string)
+        const request = builder:build() as http.HttpRequest
+        const applied = rj:setServiceEndpoint(request, endpoint(`https://${case.host}`)) as http.HttpRequest
+        test.eq(applied.uri:path(), case.expectUri, case.id)
+    end
+    -- From the design: a base path merges in front of the template path.
+    const builder = http.HttpRequestBuilder("GET", io.URI.of("https://relative.invalid") as io.URI)
+    builder:setPath("/items/abc")
+    builder:addQuery("x", "1")
+    const template = builder:build() as http.HttpRequest
+    const applied = rj:setServiceEndpoint(template, endpoint("https://slice.example.com/base", {["x-amz-endpoint"] = {"yes"}})) as http.HttpRequest
+    test.eq(applied.uri:tostring(), "https://slice.example.com/base/items/abc?x=1")
+    test.eq(applied.headers:get("x-amz-endpoint"), "yes")
+    test.eq(template.uri:host(), "relative.invalid")
+    test.eq(template.headers:get("x-amz-endpoint"), nil)
+    const _, bad = rj:setServiceEndpoint(template, endpoint("not a url"))
+    test.eq(bad?.reason, "endpoint URL does not parse")
+end
+
+return suite

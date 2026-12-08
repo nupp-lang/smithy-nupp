@@ -1,0 +1,1491 @@
+{
+  "source": {
+    "repository": "smithy-lang/smithy",
+    "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62",
+    "note": "Shapes transcribed from the listed files and shared-types.smithy; cases copied from their httpRequestTests and httpResponseTests."
+  },
+  "model": {
+    "smithy": "2.0",
+    "shapes": {
+      "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput": {
+        "type": "structure",
+        "members": {
+          "foo": {
+            "target": "smithy.api#String",
+            "traits": {
+              "smithy.api#httpHeader": "X-Foo"
+            }
+          },
+          "stringValue": {
+            "target": "smithy.api#String"
+          },
+          "trueBooleanValue": {
+            "target": "smithy.api#Boolean"
+          },
+          "falseBooleanValue": {
+            "target": "smithy.api#Boolean"
+          },
+          "byteValue": {
+            "target": "smithy.api#Byte"
+          },
+          "shortValue": {
+            "target": "smithy.api#Short"
+          },
+          "integerValue": {
+            "target": "smithy.api#Integer"
+          },
+          "longValue": {
+            "target": "smithy.api#Long"
+          },
+          "floatValue": {
+            "target": "smithy.api#Float"
+          },
+          "doubleValue": {
+            "target": "smithy.api#Double",
+            "traits": {
+              "smithy.api#jsonName": "DoubleDribble"
+            }
+          }
+        }
+      },
+      "aws.protocoltests.restjson#JsonBlobsInputOutput": {
+        "type": "structure",
+        "members": {
+          "data": {
+            "target": "smithy.api#Blob"
+          }
+        }
+      },
+      "aws.protocoltests.restjson#JsonTimestampsInputOutput": {
+        "type": "structure",
+        "members": {
+          "normal": {
+            "target": "smithy.api#Timestamp"
+          },
+          "dateTime": {
+            "target": "smithy.api#Timestamp",
+            "traits": {
+              "smithy.api#timestampFormat": "date-time"
+            }
+          },
+          "dateTimeOnTarget": {
+            "target": "aws.protocoltests.shared#DateTime"
+          },
+          "epochSeconds": {
+            "target": "smithy.api#Timestamp",
+            "traits": {
+              "smithy.api#timestampFormat": "epoch-seconds"
+            }
+          },
+          "epochSecondsOnTarget": {
+            "target": "aws.protocoltests.shared#EpochSeconds"
+          },
+          "httpDate": {
+            "target": "smithy.api#Timestamp",
+            "traits": {
+              "smithy.api#timestampFormat": "http-date"
+            }
+          },
+          "httpDateOnTarget": {
+            "target": "aws.protocoltests.shared#HttpDate"
+          }
+        }
+      },
+      "aws.protocoltests.shared#DateTime": {
+        "type": "timestamp",
+        "traits": {
+          "smithy.api#timestampFormat": "date-time"
+        }
+      },
+      "aws.protocoltests.shared#EpochSeconds": {
+        "type": "timestamp",
+        "traits": {
+          "smithy.api#timestampFormat": "epoch-seconds"
+        }
+      },
+      "aws.protocoltests.shared#HttpDate": {
+        "type": "timestamp",
+        "traits": {
+          "smithy.api#timestampFormat": "http-date"
+        }
+      },
+      "aws.protocoltests.shared#FooEnum": {
+        "type": "enum",
+        "members": {
+          "FOO": {
+            "target": "smithy.api#Unit",
+            "traits": {
+              "smithy.api#enumValue": "Foo"
+            }
+          },
+          "BAZ": {
+            "target": "smithy.api#Unit",
+            "traits": {
+              "smithy.api#enumValue": "Baz"
+            }
+          },
+          "BAR": {
+            "target": "smithy.api#Unit",
+            "traits": {
+              "smithy.api#enumValue": "Bar"
+            }
+          },
+          "ONE": {
+            "target": "smithy.api#Unit",
+            "traits": {
+              "smithy.api#enumValue": "1"
+            }
+          },
+          "ZERO": {
+            "target": "smithy.api#Unit",
+            "traits": {
+              "smithy.api#enumValue": "0"
+            }
+          }
+        }
+      },
+      "aws.protocoltests.shared#StringList": {
+        "type": "list",
+        "member": {
+          "target": "smithy.api#String"
+        }
+      },
+      "aws.protocoltests.shared#StringMap": {
+        "type": "map",
+        "key": {
+          "target": "smithy.api#String"
+        },
+        "value": {
+          "target": "smithy.api#String"
+        }
+      },
+      "aws.protocoltests.shared#GreetingStruct": {
+        "type": "structure",
+        "members": {
+          "hi": {
+            "target": "smithy.api#String"
+          }
+        }
+      },
+      "aws.protocoltests.restjson#UnionInputOutput": {
+        "type": "structure",
+        "members": {
+          "contents": {
+            "target": "aws.protocoltests.restjson#MyUnion"
+          }
+        }
+      },
+      "aws.protocoltests.restjson#MyUnion": {
+        "type": "union",
+        "members": {
+          "stringValue": {
+            "target": "smithy.api#String"
+          },
+          "booleanValue": {
+            "target": "smithy.api#Boolean"
+          },
+          "numberValue": {
+            "target": "smithy.api#Integer"
+          },
+          "blobValue": {
+            "target": "smithy.api#Blob"
+          },
+          "timestampValue": {
+            "target": "smithy.api#Timestamp"
+          },
+          "enumValue": {
+            "target": "aws.protocoltests.shared#FooEnum"
+          },
+          "listValue": {
+            "target": "aws.protocoltests.shared#StringList"
+          },
+          "mapValue": {
+            "target": "aws.protocoltests.shared#StringMap"
+          },
+          "structureValue": {
+            "target": "aws.protocoltests.shared#GreetingStruct"
+          },
+          "unionValue": {
+            "target": "aws.protocoltests.restjson#NestedUnion"
+          }
+        }
+      },
+      "aws.protocoltests.restjson#NestedUnion": {
+        "type": "union",
+        "members": {
+          "stringValue": {
+            "target": "smithy.api#String"
+          }
+        }
+      },
+      "aws.protocoltests.restjson#PostUnionWithJsonNameInput": {
+        "type": "structure",
+        "members": {
+          "value": {
+            "target": "aws.protocoltests.restjson#UnionWithJsonName"
+          }
+        }
+      },
+      "aws.protocoltests.restjson#UnionWithJsonName": {
+        "type": "union",
+        "members": {
+          "foo": {
+            "target": "smithy.api#String",
+            "traits": {
+              "smithy.api#jsonName": "FOO"
+            }
+          },
+          "bar": {
+            "target": "smithy.api#String"
+          },
+          "baz": {
+            "target": "smithy.api#String",
+            "traits": {
+              "smithy.api#jsonName": "_baz"
+            }
+          }
+        }
+      }
+    }
+  },
+  "requests": [
+    {
+      "id": "RestJsonSimpleScalarProperties",
+      "documentation": "Serializes simple scalar properties",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput",
+      "params": {
+        "stringValue": "string",
+        "trueBooleanValue": true,
+        "falseBooleanValue": false,
+        "byteValue": 1,
+        "shortValue": 2,
+        "integerValue": 3,
+        "longValue": 4,
+        "floatValue": 5.5,
+        "doubleValue": 6.5
+      },
+      "body": "{\n    \"stringValue\": \"string\",\n    \"trueBooleanValue\": true,\n    \"falseBooleanValue\": false,\n    \"byteValue\": 1,\n    \"shortValue\": 2,\n    \"integerValue\": 3,\n    \"longValue\": 4,\n    \"floatValue\": 5.5,\n    \"DoubleDribble\": 6.5\n}",
+      "code": null,
+      "note": "params.foo is an @httpHeader member; header routing is the binding's job (t09b), so it is left out of this body-only case"
+    },
+    {
+      "id": "RestJsonDoesntSerializeNullStructureValues",
+      "documentation": "Rest Json should not serialize null structure values",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput",
+      "params": {
+        "stringValue": null
+      },
+      "body": "{}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSupportsNaNFloatInputs",
+      "documentation": "Supports handling NaN float values.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput",
+      "params": {
+        "floatValue": "NaN",
+        "doubleValue": "NaN"
+      },
+      "body": "{\n    \"floatValue\": \"NaN\",\n    \"DoubleDribble\": \"NaN\"\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSupportsInfinityFloatInputs",
+      "documentation": "Supports handling Infinity float values.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput",
+      "params": {
+        "floatValue": "Infinity",
+        "doubleValue": "Infinity"
+      },
+      "body": "{\n    \"floatValue\": \"Infinity\",\n    \"DoubleDribble\": \"Infinity\"\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSupportsNegativeInfinityFloatInputs",
+      "documentation": "Supports handling -Infinity float values.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput",
+      "params": {
+        "floatValue": "-Infinity",
+        "doubleValue": "-Infinity"
+      },
+      "body": "{\n    \"floatValue\": \"-Infinity\",\n    \"DoubleDribble\": \"-Infinity\"\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonJsonBlobs",
+      "documentation": "Blobs are base64 encoded",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonBlobsInputOutput",
+      "params": {
+        "data": "value"
+      },
+      "body": "{\n    \"data\": \"dmFsdWU=\"\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonJsonTimestamps",
+      "documentation": "Tests how normal timestamps are serialized",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "normal": 1398796238
+      },
+      "body": "{\n    \"normal\": 1398796238\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonJsonTimestampsWithDateTimeFormat",
+      "documentation": "Ensures that the timestampFormat of date-time works like normal timestamps",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "dateTime": 1398796238
+      },
+      "body": "{\n    \"dateTime\": \"2014-04-29T18:30:38Z\"\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonJsonTimestampsWithDateTimeOnTargetFormat",
+      "documentation": "Ensures that the timestampFormat of date-time on the target shape works like normal timestamps",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "dateTimeOnTarget": 1398796238
+      },
+      "body": "{\n    \"dateTimeOnTarget\": \"2014-04-29T18:30:38Z\"\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonJsonTimestampsWithEpochSecondsFormat",
+      "documentation": "Ensures that the timestampFormat of epoch-seconds works",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "epochSeconds": 1398796238
+      },
+      "body": "{\n    \"epochSeconds\": 1398796238\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonJsonTimestampsWithEpochSecondsOnTargetFormat",
+      "documentation": "Ensures that the timestampFormat of epoch-seconds on the target shape works",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "epochSecondsOnTarget": 1398796238
+      },
+      "body": "{\n    \"epochSecondsOnTarget\": 1398796238\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonJsonTimestampsWithHttpDateFormat",
+      "documentation": "Ensures that the timestampFormat of http-date works",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "httpDate": 1398796238
+      },
+      "body": "{\n    \"httpDate\": \"Tue, 29 Apr 2014 18:30:38 GMT\"\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonJsonTimestampsWithHttpDateOnTargetFormat",
+      "documentation": "Ensures that the timestampFormat of http-date on the target shape works",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "httpDateOnTarget": 1398796238
+      },
+      "body": "{\n    \"httpDateOnTarget\": \"Tue, 29 Apr 2014 18:30:38 GMT\"\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSerializeStringUnionValue",
+      "documentation": "Serializes a string union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "stringValue": "foo"
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"stringValue\": \"foo\"\n    }\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSerializeBooleanUnionValue",
+      "documentation": "Serializes a boolean union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "booleanValue": true
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"booleanValue\": true\n    }\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSerializeNumberUnionValue",
+      "documentation": "Serializes a number union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "numberValue": 1
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"numberValue\": 1\n    }\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSerializeBlobUnionValue",
+      "documentation": "Serializes a blob union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "blobValue": "foo"
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"blobValue\": \"Zm9v\"\n    }\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSerializeTimestampUnionValue",
+      "documentation": "Serializes a timestamp union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "timestampValue": 1398796238
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"timestampValue\": 1398796238\n    }\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSerializeEnumUnionValue",
+      "documentation": "Serializes an enum union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "enumValue": "Foo"
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"enumValue\": \"Foo\"\n    }\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSerializeListUnionValue",
+      "documentation": "Serializes a list union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "listValue": [
+            "foo",
+            "bar"
+          ]
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"listValue\": [\"foo\", \"bar\"]\n    }\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSerializeMapUnionValue",
+      "documentation": "Serializes a map union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "mapValue": {
+            "foo": "bar",
+            "spam": "eggs"
+          }
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"mapValue\": {\n            \"foo\": \"bar\",\n            \"spam\": \"eggs\"\n        }\n    }\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSerializeStructureUnionValue",
+      "documentation": "Serializes a structure union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "structureValue": {
+            "hi": "hello"
+          }
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"structureValue\": {\n            \"hi\": \"hello\"\n        }\n    }\n}",
+      "code": null
+    },
+    {
+      "id": "RestJsonSerializeNestedUnionValue",
+      "documentation": "Serializes a nested union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "unionValue": {
+            "stringValue": "foo"
+          }
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"unionValue\": {\n            \"stringValue\": \"foo\"\n        }\n    }\n}",
+      "code": null
+    },
+    {
+      "id": "PostUnionWithJsonNameRequest1",
+      "documentation": "Tests that jsonName works with union members.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#PostUnionWithJsonNameInput",
+      "params": {
+        "value": {
+          "foo": "hi"
+        }
+      },
+      "body": "{\n    \"value\": {\n        \"FOO\": \"hi\"\n    }\n}",
+      "code": null
+    },
+    {
+      "id": "PostUnionWithJsonNameRequest2",
+      "documentation": "Tests that jsonName works with union members.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#PostUnionWithJsonNameInput",
+      "params": {
+        "value": {
+          "baz": "hi"
+        }
+      },
+      "body": "{\n    \"value\": {\n        \"_baz\": \"hi\"\n    }\n}",
+      "code": null
+    },
+    {
+      "id": "PostUnionWithJsonNameRequest3",
+      "documentation": "Tests that jsonName works with union members.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#PostUnionWithJsonNameInput",
+      "params": {
+        "value": {
+          "bar": "hi"
+        }
+      },
+      "body": "{\n    \"value\": {\n        \"bar\": \"hi\"\n    }\n}",
+      "code": null
+    }
+  ],
+  "responses": [
+    {
+      "id": "RestJsonSimpleScalarProperties",
+      "documentation": "Serializes simple scalar properties",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput",
+      "params": {
+        "stringValue": "string",
+        "trueBooleanValue": true,
+        "falseBooleanValue": false,
+        "byteValue": 1,
+        "shortValue": 2,
+        "integerValue": 3,
+        "longValue": 4,
+        "floatValue": 5.5,
+        "doubleValue": 6.5
+      },
+      "body": "{\n    \"stringValue\": \"string\",\n    \"trueBooleanValue\": true,\n    \"falseBooleanValue\": false,\n    \"byteValue\": 1,\n    \"shortValue\": 2,\n    \"integerValue\": 3,\n    \"longValue\": 4,\n    \"floatValue\": 5.5,\n    \"DoubleDribble\": 6.5\n}",
+      "code": 200,
+      "note": "params.foo is an @httpHeader member; header routing is the binding's job (t09b), so it is left out of this body-only case"
+    },
+    {
+      "id": "RestJsonDoesntDeserializeNullStructureValues",
+      "documentation": "Rest Json should not deserialize null structure values",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput",
+      "params": {},
+      "body": "{\n    \"stringValue\": null\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonSupportsNaNFloatInputs",
+      "documentation": "Supports handling NaN float values.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput",
+      "params": {
+        "floatValue": "NaN",
+        "doubleValue": "NaN"
+      },
+      "body": "{\n    \"floatValue\": \"NaN\",\n    \"DoubleDribble\": \"NaN\"\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonSupportsInfinityFloatInputs",
+      "documentation": "Supports handling Infinity float values.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput",
+      "params": {
+        "floatValue": "Infinity",
+        "doubleValue": "Infinity"
+      },
+      "body": "{\n    \"floatValue\": \"Infinity\",\n    \"DoubleDribble\": \"Infinity\"\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonSupportsNegativeInfinityFloatInputs",
+      "documentation": "Supports handling -Infinity float values.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput",
+      "params": {
+        "floatValue": "-Infinity",
+        "doubleValue": "-Infinity"
+      },
+      "body": "{\n    \"floatValue\": \"-Infinity\",\n    \"DoubleDribble\": \"-Infinity\"\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonJsonBlobs",
+      "documentation": "Blobs are base64 encoded",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonBlobsInputOutput",
+      "params": {
+        "data": "value"
+      },
+      "body": "{\n    \"data\": \"dmFsdWU=\"\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonJsonTimestamps",
+      "documentation": "Tests how normal timestamps are serialized",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "normal": 1398796238
+      },
+      "body": "{\n    \"normal\": 1398796238\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonJsonTimestampsWithDateTimeFormat",
+      "documentation": "Ensures that the timestampFormat of date-time works like normal timestamps",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "dateTime": 1398796238
+      },
+      "body": "{\n    \"dateTime\": \"2014-04-29T18:30:38Z\"\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonJsonTimestampsWithDateTimeOnTargetFormat",
+      "documentation": "Ensures that the timestampFormat of date-time on the target shape works like normal timestamps",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "dateTimeOnTarget": 1398796238
+      },
+      "body": "{\n    \"dateTimeOnTarget\": \"2014-04-29T18:30:38Z\"\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonJsonTimestampsWithEpochSecondsFormat",
+      "documentation": "Ensures that the timestampFormat of epoch-seconds works",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "epochSeconds": 1398796238
+      },
+      "body": "{\n    \"epochSeconds\": 1398796238\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonJsonTimestampsWithEpochSecondsOnTargetFormat",
+      "documentation": "Ensures that the timestampFormat of epoch-seconds on the target shape works",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "epochSecondsOnTarget": 1398796238
+      },
+      "body": "{\n    \"epochSecondsOnTarget\": 1398796238\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonJsonTimestampsWithHttpDateFormat",
+      "documentation": "Ensures that the timestampFormat of http-date works",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "httpDate": 1398796238
+      },
+      "body": "{\n    \"httpDate\": \"Tue, 29 Apr 2014 18:30:38 GMT\"\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonJsonTimestampsWithHttpDateOnTargetFormat",
+      "documentation": "Ensures that the timestampFormat of http-date on the target shape works",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#JsonTimestampsInputOutput",
+      "params": {
+        "httpDateOnTarget": 1398796238
+      },
+      "body": "{\n    \"httpDateOnTarget\": \"Tue, 29 Apr 2014 18:30:38 GMT\"\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonDeserializeStringUnionValue",
+      "documentation": "Deserializes a string union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "stringValue": "foo"
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"stringValue\": \"foo\"\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonDeserializeBooleanUnionValue",
+      "documentation": "Deserializes a boolean union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "booleanValue": true
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"booleanValue\": true\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonDeserializeNumberUnionValue",
+      "documentation": "Deserializes a number union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "numberValue": 1
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"numberValue\": 1\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonDeserializeBlobUnionValue",
+      "documentation": "Deserializes a blob union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "blobValue": "foo"
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"blobValue\": \"Zm9v\"\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonDeserializeTimestampUnionValue",
+      "documentation": "Deserializes a timestamp union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "timestampValue": 1398796238
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"timestampValue\": 1398796238\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonDeserializeEnumUnionValue",
+      "documentation": "Deserializes an enum union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "enumValue": "Foo"
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"enumValue\": \"Foo\"\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonDeserializeListUnionValue",
+      "documentation": "Deserializes a list union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "listValue": [
+            "foo",
+            "bar"
+          ]
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"listValue\": [\"foo\", \"bar\"]\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonDeserializeMapUnionValue",
+      "documentation": "Deserializes a map union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "mapValue": {
+            "foo": "bar",
+            "spam": "eggs"
+          }
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"mapValue\": {\n            \"foo\": \"bar\",\n            \"spam\": \"eggs\"\n        }\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonDeserializeStructureUnionValue",
+      "documentation": "Deserializes a structure union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "structureValue": {
+            "hi": "hello"
+          }
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"structureValue\": {\n            \"hi\": \"hello\"\n        }\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonDeserializeNestedUnionValue",
+      "documentation": "Deserializes a nested union value",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "unionValue": {
+            "stringValue": "foo"
+          }
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"unionValue\": {\n            \"stringValue\": \"foo\"\n        }\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "RestJsonDeserializeIgnoreType",
+      "documentation": "Ignores an unrecognized __type property",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#UnionInputOutput",
+      "params": {
+        "contents": {
+          "structureValue": {
+            "hi": "hello"
+          }
+        }
+      },
+      "body": "{\n    \"contents\": {\n        \"__type\": \"aws.protocoltests.json10#MyUnion\",\n        \"structureValue\": {\n            \"hi\": \"hello\"\n        }\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "PostUnionWithJsonNameResponse1",
+      "documentation": "Tests that jsonName works with union members.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#PostUnionWithJsonNameInput",
+      "params": {
+        "value": {
+          "foo": "hi"
+        }
+      },
+      "body": "{\n    \"value\": {\n        \"FOO\": \"hi\"\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "PostUnionWithJsonNameResponse2",
+      "documentation": "Tests that jsonName works with union members.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#PostUnionWithJsonNameInput",
+      "params": {
+        "value": {
+          "baz": "hi"
+        }
+      },
+      "body": "{\n    \"value\": {\n        \"_baz\": \"hi\"\n    }\n}",
+      "code": 200
+    },
+    {
+      "id": "PostUnionWithJsonNameResponse3",
+      "documentation": "Tests that jsonName works with union members.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "shape": "aws.protocoltests.restjson#PostUnionWithJsonNameInput",
+      "params": {
+        "value": {
+          "bar": "hi"
+        }
+      },
+      "body": "{\n    \"value\": {\n        \"bar\": \"hi\"\n    }\n}",
+      "code": 200
+    }
+  ],
+  "errors": [
+    {
+      "id": "RestJsonFooErrorUsingXAmznErrorType",
+      "documentation": "Serializes the X-Amzn-ErrorType header. For an example service, see Amazon EKS.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "status": 500,
+      "headers": {
+        "X-Amzn-Errortype": "FooError"
+      },
+      "body": "",
+      "expect": "FooError"
+    },
+    {
+      "id": "RestJsonFooErrorUsingXAmznErrorTypeWithUri",
+      "documentation": "Some X-Amzn-Errortype headers contain URLs. Clients need to split the URL on ':' and take only the first half of the string. For example, 'ValidationException:http://internal.amazon.com/coral/com.amazon.coral.validate/'\nis to be interpreted as 'ValidationException'.\n\nFor an example service see Amazon Polly.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "status": 500,
+      "headers": {
+        "X-Amzn-Errortype": "FooError:http://internal.amazon.com/coral/com.amazon.coral.validate/"
+      },
+      "body": "",
+      "expect": "FooError"
+    },
+    {
+      "id": "RestJsonFooErrorUsingXAmznErrorTypeWithUriAndNamespace",
+      "documentation": "X-Amzn-Errortype might contain a URL and a namespace. Client should extract only the shape name. This is a pathalogical case that might not actually happen in any deployed AWS service.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "status": 500,
+      "headers": {
+        "X-Amzn-Errortype": "aws.protocoltests.restjson#FooError:http://internal.amazon.com/coral/com.amazon.coral.validate/"
+      },
+      "body": "",
+      "expect": "FooError"
+    },
+    {
+      "id": "RestJsonFooErrorUsingXAmznErrorTypeWithUriAndDifferentNamespace",
+      "documentation": "Because namespace and URL are ignored, an unrecognized namespace should not make a difference.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "status": 500,
+      "headers": {
+        "X-Amzn-Errortype": "aws.different.namespace#FooError:http://internal.amazon.com/coral/com.amazon.coral.validate/"
+      },
+      "body": "",
+      "expect": "FooError"
+    },
+    {
+      "id": "RestJsonFooErrorUsingCode",
+      "documentation": "This example uses the 'code' property in the output rather than X-Amzn-Errortype. Some services do this though it's preferable to send the X-Amzn-Errortype. Client implementations must first check for the X-Amzn-Errortype and then check for a top-level 'code' property.\n\nFor example service see Amazon S3 Glacier.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "status": 500,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\n    \"code\": \"FooError\"\n}",
+      "expect": "FooError"
+    },
+    {
+      "id": "RestJsonFooErrorUsingCodeAndNamespace",
+      "documentation": "Some services serialize errors using code, and it might contain a namespace. Clients should just take the last part of the string after '#'.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "status": 500,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\n    \"code\": \"aws.protocoltests.restjson#FooError\"\n}",
+      "expect": "FooError"
+    },
+    {
+      "id": "RestJsonFooErrorUsingCodeUriAndNamespace",
+      "documentation": "Some services serialize errors using code, and it might contain a namespace. It also might contain a URI. Clients should just take the last part of the string after '#' and before \":\". This is a pathalogical case that might not occur in any deployed AWS service.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "status": 500,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\n    \"code\": \"aws.protocoltests.restjson#FooError:http://internal.amazon.com/coral/com.amazon.coral.validate/\"\n}",
+      "expect": "FooError"
+    },
+    {
+      "id": "RestJsonFooErrorWithDunderType",
+      "documentation": "Some services serialize errors using __type.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "status": 500,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\n    \"__type\": \"FooError\"\n}",
+      "expect": "FooError"
+    },
+    {
+      "id": "RestJsonFooErrorWithDunderTypeAndNamespace",
+      "documentation": "Some services serialize errors using __type, and it might contain a namespace. Clients should just take the last part of the string after '#'.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "status": 500,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\n    \"__type\": \"aws.protocoltests.restjson#FooError\"\n}",
+      "expect": "FooError"
+    },
+    {
+      "id": "RestJsonFooErrorWithDunderTypeUriAndNamespace",
+      "documentation": "Some services serialize errors using __type, and it might contain a namespace. It also might contain a URI. Clients should just take the last part of the string after '#' and before \":\". This is a pathalogical case that might not occur in any deployed AWS service.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "status": 500,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\n    \"__type\": \"aws.protocoltests.restjson#FooError:http://internal.amazon.com/coral/com.amazon.coral.validate/\"\n}",
+      "expect": "FooError"
+    },
+    {
+      "id": "RestJsonFooErrorWithNestedTypeProperty",
+      "documentation": "Some services serialize errors using __type, and if the response includes additional shapes that belong to a different namespace there'll be a nested __type property that must not be considered when determining which error to be surfaced.\n\nFor an example service see Amazon DynamoDB.",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "status": 500,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\n    \"__type\": \"aws.protocoltests.restjson#FooError\",\n    \"ErrorDetails\": [\n      {\n          \"__type\": \"com.amazon.internal#ErrorDetails\",\n          \"reason\": \"Some reason\"\n      }\n    ]\n}",
+      "expect": "FooError"
+    }
+  ],
+  "endpoints": [
+    {
+      "id": "RestJsonHostWithPath",
+      "documentation": "Custom endpoints supplied by users can have paths",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/endpoint-paths.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "host": "example.com/custom",
+      "operationUri": "/HostWithPathOperation",
+      "expectUri": "/custom/HostWithPathOperation"
+    }
+  ],
+  "skipped": [
+    {
+      "id": "RestJsonServersDontSerializeNullStructureValues",
+      "kind": "httpRequestTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "server-only"
+    },
+    {
+      "id": "RestJsonServersDontSerializeNullStructureValues",
+      "kind": "httpResponseTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "server-only"
+    },
+    {
+      "id": "RestJsonJsonEnums",
+      "kind": "httpRequestTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "shape outside the fixture"
+    },
+    {
+      "id": "RestJsonJsonEnums",
+      "kind": "httpResponseTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "shape outside the fixture"
+    },
+    {
+      "id": "RestJsonJsonIntEnums",
+      "kind": "httpRequestTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "shape outside the fixture"
+    },
+    {
+      "id": "RestJsonJsonIntEnums",
+      "kind": "httpResponseTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "shape outside the fixture"
+    },
+    {
+      "id": "RestJsonRecursiveShapes",
+      "kind": "httpRequestTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "shape outside the fixture"
+    },
+    {
+      "id": "RestJsonRecursiveShapes",
+      "kind": "httpResponseTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "shape outside the fixture"
+    },
+    {
+      "id": "RestJsonSerializeRenamedStructureUnionValue",
+      "kind": "httpRequestTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "shape outside the fixture"
+    },
+    {
+      "id": "RestJsonInputUnionWithUnitMember",
+      "kind": "httpRequestTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "shape outside the fixture"
+    },
+    {
+      "id": "RestJsonOutputUnionWithUnitMember",
+      "kind": "httpResponseTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/unions.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "shape outside the fixture"
+    },
+    {
+      "id": "RestJsonGreetingWithErrors",
+      "kind": "httpResponseTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "needs header and body binding of modeled error members (t09b)"
+    },
+    {
+      "id": "RestJsonGreetingWithErrorsNoPayload",
+      "kind": "httpResponseTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "needs header and body binding of modeled error members (t09b)"
+    },
+    {
+      "id": "RestJsonInvalidGreetingError",
+      "kind": "httpResponseTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "needs header and body binding of modeled error members (t09b)"
+    },
+    {
+      "id": "RestJsonComplexErrorWithNoMessage",
+      "kind": "httpResponseTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "needs header and body binding of modeled error members (t09b)"
+    },
+    {
+      "id": "RestJsonEmptyComplexErrorWithNoMessage",
+      "kind": "httpResponseTests",
+      "source": {
+        "repository": "smithy-lang/smithy",
+        "path": "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62"
+      },
+      "why": "needs header and body binding of modeled error members (t09b)"
+    }
+  ]
+}

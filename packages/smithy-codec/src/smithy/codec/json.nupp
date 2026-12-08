@@ -1,0 +1,588 @@
+--[[
+The JSON codec: a ShapeSerializer that writes JSON text and a
+ShapeDeserializer over a serde.json decoded value, with Smithy's jsonName,
+timestampFormat and unknown-member rules. Absent, null and present stay
+distinct.
+]]
+module smithy.codec.json
+
+const schema = require("smithy.schema")
+const time = require("smithy.codec.time")
+const {SerdeError} = require("smithy.codec.codec")
+const {type SerdeError, type Codec, type MessageSerializer, type MessageDeserializer} = require("smithy.codec.codec")
+
+const NULL = serde.json.NULL
+const TraitKeys = schema.TraitKeys
+
+--- Smithy JSON settings. restJson1 uses jsonName and epoch-seconds;
+--- maxDepth and maxBodyBytes bound decoding work for hostile input.
+export record JsonPolicy
+    @readonly useJsonName: boolean = true
+    @readonly defaultTimestampFormat: "epoch-seconds" | "date-time" | "http-date" = "epoch-seconds"
+    @readonly maxDepth: integer = 64
+    @readonly maxBodyBytes: integer = 16777216
+end
+
+-- The member's JSON key: its jsonName when the policy uses it, else its name.
+local function wirename(policy: JsonPolicy, member: schema.Schema): string
+    if policy.useJsonName then
+        const renamed = member:getTrait(TraitKeys.jsonName)
+        if renamed ~= nil then
+            return renamed
+        end
+    end
+    return member.id.member ?? member.id.name
+end
+
+local function timestampformat(policy: JsonPolicy, member: schema.Schema): string
+    return member:getTrait(TraitKeys.timestampFormat) ?? policy.defaultTimestampFormat
+end
+
+-- A member path such as Item.tags for error text.
+local function pathof(member: schema.Schema): string
+    const id = member.id
+    if id.member ~= nil then
+        return `${id.name}.${id.member}`
+    end
+    return id.name
+end
+
+local function encodestring(text: string): string
+    return serde.json.encodevalue(text)
+end
+
+local function encodenumber(value: number): string
+    if value ~= value then
+        return "\"NaN\""
+    elseif value == math.huge then
+        return "\"Infinity\""
+    elseif value == -math.huge then
+        return "\"-Infinity\""
+    end
+    return serde.json.encodevalue(value)
+end
+
+-- Writes a Document as plain JSON; a nil item or value is null.
+local function documenttext(value: schema.Document?, out: {string}): nil
+    if value == nil then
+        out[#out + 1] = "null"
+        return nil
+    end
+    const kind = value:type()
+    if kind == "list" then
+        out[#out + 1] = "["
+        const items = value:asList()
+        for index = 1, value:size() do
+            if index > 1 then
+                out[#out + 1] = ","
+            end
+            documenttext(items[index], out)
+        end
+        out[#out + 1] = "]"
+    elseif kind == "map" or kind == "structure" or kind == "union" then
+        out[#out + 1] = "{"
+        for index, name in ipairs(value:getMemberNames()) do
+            if index > 1 then
+                out[#out + 1] = ","
+            end
+            out[#out + 1] = encodestring(name) .. ":"
+            documenttext(value:getMember(name), out)
+        end
+        out[#out + 1] = "}"
+    elseif kind == "boolean" then
+        out[#out + 1] = tostring(value:asBoolean())
+    elseif kind == "string" or kind == "enum" then
+        out[#out + 1] = encodestring(value:asString())
+    elseif kind == "blob" then
+        out[#out + 1] = encodestring(bytes.base64encode(value:asBlob()))
+    elseif kind == "bigInteger" or kind == "bigDecimal" then
+        out[#out + 1] = value:asBigDecimal()
+    else
+        out[#out + 1] = encodenumber(value:asNumber())
+    end
+    return nil
+end
+
+-- One open container while writing: a structure, list or map, and how many
+-- members or items it holds so far.
+local record Frame
+    kind: "struct" | "list" | "map" | "top"
+    count: integer
+    entry: boolean
+end
+
+-- Writes one map entry's key, then its value through the owning serializer.
+local record EntryWriter is schema.MapSerializer
+    @readonly owner: any
+
+    function writeEntry(self, _: schema.Schema, key: string, write: function(serializer: schema.ShapeSerializer): nil): nil
+        self.owner:entry(key)
+        write(self.owner as schema.ShapeSerializer)
+        return nil
+    end
+end
+
+--- Writes one message as JSON text. Members arrive in declaration order; an
+--- absent member is never written, and a null member of a structure is
+--- skipped, so explicit nulls appear only in sparse collections.
+export record JsonShapeSerializer is MessageSerializer
+    @readonly policy: JsonPolicy
+    parts: {string}
+    @private frames: {Frame}
+    problem: SerdeError?
+
+    constructor(self, policy: JsonPolicy)
+        self.policy = policy
+        self.parts = {}
+        self.frames = {Frame(kind = "top", count = 0, entry = false)}
+        self.problem = nil
+    end
+
+    --- Returns the text written so far.
+    function output(self): string
+        return table.concat(self.parts)
+    end
+
+    --- Returns the first failure, or nil.
+    function failure(self): SerdeError?
+        return self.problem
+    end
+
+    function fail(self, member: schema.Schema, reason: string): nil
+        if self.problem == nil then
+            self.problem = SerdeError(path = pathof(member), reason = reason)
+        end
+        return nil
+    end
+
+    function emit(self, text: string): nil
+        self.parts[#self.parts + 1] = text
+        return nil
+    end
+
+    -- Writes the separator and key that come before one value.
+    function prefix(self, member: schema.Schema): nil
+        const frame = self.frames[#self.frames]
+        if frame.kind == "struct" then
+            if frame.count > 0 then
+                self:emit(",")
+            end
+            self:emit(encodestring(wirename(self.policy, member)) .. ":")
+            frame.count += 1
+        elseif frame.kind == "list" then
+            if frame.count > 0 then
+                self:emit(",")
+            end
+            frame.count += 1
+        elseif frame.kind == "map" then
+            frame.entry = false
+        end
+        return nil
+    end
+
+    function value(self, member: schema.Schema, text: string): nil
+        self:prefix(member)
+        return self:emit(text)
+    end
+
+    -- Called by EntryWriter: the separator and key of one map entry.
+    function entry(self, key: string): nil
+        const frame = self.frames[#self.frames]
+        if frame.count > 0 then
+            self:emit(",")
+        end
+        frame.count += 1
+        frame.entry = true
+        return self:emit(encodestring(key) .. ":")
+    end
+
+    function open(self, member: schema.Schema, kind: "struct" | "list" | "map", text: string): nil
+        self:prefix(member)
+        self:emit(text)
+        self.frames[#self.frames + 1] = Frame(kind = kind, count = 0, entry = false)
+        return nil
+    end
+
+    function close(self, text: string): nil
+        self.frames[#self.frames] = nil
+        return self:emit(text)
+    end
+
+    function writeStruct(self, member: schema.Schema, struct: schema.SerializableStruct): nil
+        self:open(member, "struct", "{")
+        struct:serializeMembers(self)
+        return self:close("}")
+    end
+
+    function writeList(self, member: schema.Schema, _: integer, write: function(serializer: schema.ShapeSerializer): nil): nil
+        self:open(member, "list", "[")
+        write(self)
+        return self:close("]")
+    end
+
+    function writeMap(self, member: schema.Schema, _: integer, write: function(serializer: schema.MapSerializer): nil): nil
+        self:open(member, "map", "{")
+        write(EntryWriter(owner = self))
+        return self:close("}")
+    end
+
+    function writeBoolean(self, member: schema.Schema, raw: boolean): nil
+        return self:value(member, tostring(raw))
+    end
+
+    function writeByte(self, member: schema.Schema, raw: integer): nil
+        return self:value(member, tostring(raw))
+    end
+
+    function writeShort(self, member: schema.Schema, raw: integer): nil
+        return self:value(member, tostring(raw))
+    end
+
+    function writeInteger(self, member: schema.Schema, raw: integer): nil
+        return self:value(member, tostring(raw))
+    end
+
+    function writeLong(self, member: schema.Schema, raw: integer): nil
+        return self:value(member, tostring(raw))
+    end
+
+    function writeFloat(self, member: schema.Schema, raw: number): nil
+        return self:value(member, encodenumber(raw))
+    end
+
+    function writeDouble(self, member: schema.Schema, raw: number): nil
+        return self:value(member, encodenumber(raw))
+    end
+
+    function writeBigInteger(self, member: schema.Schema, raw: string): nil
+        if raw:match("^%-?%d+$") == nil then
+            return self:fail(member, "bigInteger is not an integer")
+        end
+        return self:value(member, raw)
+    end
+
+    function writeBigDecimal(self, member: schema.Schema, raw: string): nil
+        if tonumber(raw) == nil then
+            return self:fail(member, "bigDecimal is not a number")
+        end
+        return self:value(member, raw)
+    end
+
+    function writeString(self, member: schema.Schema, raw: string): nil
+        return self:value(member, encodestring(raw))
+    end
+
+    function writeBlob(self, member: schema.Schema, raw: string): nil
+        return self:value(member, encodestring(bytes.base64encode(raw)))
+    end
+
+    function writeTimestamp(self, member: schema.Schema, raw: number): nil
+        const format = timestampformat(self.policy, member)
+        if format == "date-time" then
+            return self:value(member, encodestring(time.datetime(raw)))
+        elseif format == "http-date" then
+            return self:value(member, encodestring(time.httpdate(raw)))
+        end
+        return self:value(member, encodenumber(raw))
+    end
+
+    function writeDocument(self, member: schema.Schema, item: schema.Document): nil
+        const out: {string} = {}
+        documenttext(item, out)
+        return self:value(member, table.concat(out))
+    end
+
+    function writeNull(self, member: schema.Schema): nil
+        if self.frames[#self.frames].kind == "struct" then
+            return nil
+        end
+        return self:value(member, "null")
+    end
+end
+
+-- Failure shared by every deserializer of one message.
+local record Shared
+    @readonly policy: JsonPolicy
+    problem: SerdeError?
+end
+
+local function isobject(node: any): boolean
+    return type(node) == "table" and node ~= NULL and not serde.json.isarray(node)
+end
+
+local function isarray(node: any): boolean
+    return type(node) == "table" and node ~= NULL and (serde.json.isarray(node) or (node as {any})[1] ~= nil or next(node as {[any]: any}) == nil)
+end
+
+-- Returns whether node nests deeper than limit.
+local function toodeep(node: any, limit: integer): boolean
+    if type(node) ~= "table" or node == NULL then
+        return false
+    end
+    if limit <= 0 then
+        return true
+    end
+    for _, child in pairs(node as {[any]: any}) do
+        if toodeep(child, limit - 1) then
+            return true
+        end
+    end
+    return false
+end
+
+local function sortedkeys(node: any): {string}
+    const keys: {string} = {}
+    for key in pairs(node as {[any]: any}) do
+        keys[#keys + 1] = tostring(key)
+    end
+    table.sort(keys)
+    return keys
+end
+
+const RANGES: {[string]: {integer}} = {
+    byte = {-128, 127}, short = {-32768, 32767}, integer = {-2147483648, 2147483647},
+    long = {math.mininteger, math.maxinteger},
+}
+
+--- Reads one decoded JSON value by schema. Malformed input becomes a
+--- SerdeError recorded for the message, and a read then returns a zero value,
+--- so a deserializer never raises mid-stream.
+export record JsonShapeDeserializer is MessageDeserializer
+    @readonly node: any
+    @private shared: Shared
+    @readonly path: string
+
+    --- Returns the first failure of the message, or nil.
+    function failure(self): SerdeError?
+        return self.shared.problem
+    end
+
+    function fail(self, reason: string): nil
+        if self.shared.problem == nil then
+            self.shared.problem = SerdeError(path = self.path, reason = reason)
+        end
+        return nil
+    end
+
+    function child(self, node: any, path: string): JsonShapeDeserializer
+        return JsonShapeDeserializer(node = node, shared = self.shared, path = path)
+    end
+
+    function readStruct<S>(self, target: schema.Schema, state: S, consumer: schema.StructMemberConsumer<S>): nil
+        if not isobject(self.node) then
+            if not (type(self.node) == "table" and next(self.node as {[any]: any}) == nil) then
+                return self:fail("expected an object")
+            end
+        end
+        const byWire: {[string]: schema.MemberSchema} = {}
+        for _, member in ipairs(target.members) do
+            byWire[wirename(self.shared.policy, member)] = member
+        end
+        const union = target.kind == "union"
+        for _, key in ipairs(sortedkeys(self.node)) do
+            const member = byWire[key]
+            if member ~= nil then
+                consumer:accept(state, member, self:child((self.node as {[string]: any})[key], `${self.path}.${member.name}`))
+            elseif not (union and key == "__type") then
+                consumer:unknownMember(state, key)
+            end
+        end
+        return nil
+    end
+
+    function readList<S>(self, _: schema.Schema, state: S, consumer: schema.ListMemberConsumer<S>): nil
+        if not isarray(self.node) then
+            return self:fail("expected an array")
+        end
+        const items = self.node as {any}
+        for index = 1, #items do
+            consumer:accept(state, self:child(items[index], `${self.path}[${index - 1}]`))
+        end
+        return nil
+    end
+
+    function readStringMap<S>(self, _: schema.Schema, state: S, consumer: schema.MapMemberConsumer<S>): nil
+        if not isobject(self.node) and not (type(self.node) == "table" and next(self.node as {[any]: any}) == nil) then
+            return self:fail("expected an object")
+        end
+        for _, key in ipairs(sortedkeys(self.node)) do
+            consumer:accept(state, key, self:child((self.node as {[string]: any})[key], `${self.path}[${key}]`))
+        end
+        return nil
+    end
+
+    function readBoolean(self, _: schema.Schema): boolean
+        if type(self.node) ~= "boolean" then
+            self:fail("expected a boolean")
+            return false
+        end
+        return self.node as boolean
+    end
+
+    function integer(self, kind: string): integer
+        const raw = self.node
+        const whole = type(raw) == "number" and math.tointeger(raw) or nil
+        const range = RANGES[kind] as {integer}
+        if whole == nil or (whole as integer) < range[1] or (whole as integer) > range[2] then
+            self:fail(`expected a ${kind}`)
+            return 0
+        end
+        return whole as integer
+    end
+
+    function readByte(self, _: schema.Schema): integer
+        return self:integer("byte")
+    end
+
+    function readShort(self, _: schema.Schema): integer
+        return self:integer("short")
+    end
+
+    function readInteger(self, _: schema.Schema): integer
+        return self:integer("integer")
+    end
+
+    function readLong(self, _: schema.Schema): integer
+        return self:integer("long")
+    end
+
+    function float(self): number
+        const raw = self.node
+        if type(raw) == "number" then
+            return raw as number
+        elseif raw == "NaN" then
+            return 0 / 0
+        elseif raw == "Infinity" then
+            return math.huge
+        elseif raw == "-Infinity" then
+            return -math.huge
+        end
+        self:fail("expected a number")
+        return 0
+    end
+
+    function readFloat(self, _: schema.Schema): number
+        return self:float()
+    end
+
+    function readDouble(self, _: schema.Schema): number
+        return self:float()
+    end
+
+    function big(self, integral: boolean): string
+        const raw = self.node
+        if type(raw) == "number" then
+            const whole = math.tointeger(raw)
+            if whole ~= nil then
+                return tostring(whole)
+            end
+            if not integral then
+                return string.format("%.17g", raw)
+            end
+        end
+        self:fail(integral and "expected a bigInteger" or "expected a bigDecimal")
+        return "0"
+    end
+
+    function readBigInteger(self, _: schema.Schema): string
+        return self:big(true)
+    end
+
+    function readBigDecimal(self, _: schema.Schema): string
+        return self:big(false)
+    end
+
+    function readString(self, _: schema.Schema): string
+        if type(self.node) ~= "string" then
+            self:fail("expected a string")
+            return ""
+        end
+        return self.node as string
+    end
+
+    function readBlob(self, _: schema.Schema): string
+        if type(self.node) ~= "string" then
+            self:fail("expected a base64 string")
+            return ""
+        end
+        const raw = bytes.base64decode(self.node as string)
+        if raw == nil then
+            self:fail("expected a base64 string")
+            return ""
+        end
+        return raw as string
+    end
+
+    function readTimestamp(self, member: schema.Schema): number
+        const format = timestampformat(self.shared.policy, member)
+        const raw = self.node
+        local value: number? = nil
+        if format == "epoch-seconds" and type(raw) == "number" then
+            value = raw as number
+        elseif format == "date-time" and type(raw) == "string" then
+            value = time.parsedatetime(raw as string)
+        elseif format == "http-date" and type(raw) == "string" then
+            value = time.parsehttpdate(raw as string)
+        end
+        if value == nil then
+            self:fail(`expected a ${format} timestamp`)
+            return 0
+        end
+        return value as number
+    end
+
+    function readDocument(self): schema.Document
+        if self.node == NULL or self.node == nil then
+            self:fail("expected a document, found null")
+            return schema.Document.of({})
+        end
+        return schema.Document.of(self.node)
+    end
+
+    function isNull(self): boolean
+        return self.node == NULL or self.node == nil
+    end
+
+    function readNull(self): nil
+        return nil
+    end
+end
+
+--- The JSON codec, media type application/json. Immutable and shared.
+export record JsonCodec is Codec
+    @readonly mediaType: string
+    @readonly policy: JsonPolicy
+
+    --- Returns a JSON codec for policy.
+    --- @raises string when maxDepth or maxBodyBytes is below 1
+    function new(policy: JsonPolicy): JsonCodec
+        if policy.maxDepth < 1 or policy.maxBodyBytes < 1 then
+            error("JsonPolicy maxDepth and maxBodyBytes must be at least 1")
+        end
+        return JsonCodec(mediaType = "application/json", policy = policy)
+    end
+
+    function createSerializer(self): MessageSerializer
+        return JsonShapeSerializer(self.policy)
+    end
+
+    --- Decodes source once. A body over maxBodyBytes fails before decoding;
+    --- one nested past maxDepth, or not JSON, fails before any read.
+    function createDeserializer(self, source: string): MessageDeserializer
+        const shared = Shared(policy = self.policy, problem = nil)
+        if #source > self.policy.maxBodyBytes then
+            shared.problem = SerdeError(path = "", reason = "body exceeds maxBodyBytes")
+            return JsonShapeDeserializer(node = nil, shared = shared, path = "")
+        end
+        const node, reason = serde.json.decodevalue(source, NULL)
+        if reason ~= nil then
+            shared.problem = SerdeError(path = "", reason = "body is not valid JSON")
+            return JsonShapeDeserializer(node = nil, shared = shared, path = "")
+        end
+        if toodeep(node, self.policy.maxDepth) then
+            shared.problem = SerdeError(path = "", reason = "body nests deeper than maxDepth")
+            return JsonShapeDeserializer(node = nil, shared = shared, path = "")
+        end
+        return JsonShapeDeserializer(node = node, shared = shared, path = "")
+    end
+end

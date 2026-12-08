@@ -1,0 +1,46 @@
+--[[
+Body codec contracts: a Codec names a media type and creates smithy.schema
+ShapeSerializer and ShapeDeserializer instances over one message, as
+Smithy-Java's Codec does. A codec never sees HTTP locations.
+]]
+module smithy.codec.codec
+
+const schema = require("smithy.schema")
+
+--- Re-exported so codec and binding code name one interface.
+export type ShapeSerializer = schema.ShapeSerializer
+
+--- Re-exported so codec and binding code name one interface.
+export type ShapeDeserializer = schema.ShapeDeserializer
+
+--- A codec failure: the member path (such as Item.tags[2]) and a fixed reason.
+--- It never holds the offending value, so sensitive members cannot leak.
+export record SerdeError
+    @readonly path: string
+    @readonly reason: string
+    metamethod __tostring: function(self): string
+end
+
+SerdeError.__tostring = function(self: SerdeError): string
+    return `SerdeError{${self.path}: ${self.reason}}`
+end
+
+--- A serializer that keeps its output: the text it wrote and the first
+--- failure it met.
+export interface MessageSerializer is schema.ShapeSerializer
+    output: function(self): string
+    failure: function(self): SerdeError?
+end
+
+--- A deserializer over one message that keeps the first failure it met.
+export interface MessageDeserializer is schema.ShapeDeserializer
+    failure: function(self): SerdeError?
+end
+
+--- Names a media type and makes one serializer or deserializer per message.
+--- Immutable, built once per client, and shared by all operations.
+export interface Codec
+    @readonly mediaType: string
+    createSerializer: function(self: Codec): MessageSerializer
+    createDeserializer: function(self: Codec, source: string): MessageDeserializer
+end

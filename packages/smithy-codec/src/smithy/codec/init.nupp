@@ -1,0 +1,24 @@
+--[[
+smithy.codec: the body codec contracts and the JSON codec. Nothing here names
+an HTTP member location; it imports smithy.schema and serde.json only.
+]]
+module smithy.codec
+
+const codec = require("smithy.codec.codec")
+const json = require("smithy.codec.json")
+
+export type Codec = codec.Codec
+export type ShapeSerializer = codec.ShapeSerializer
+export type ShapeDeserializer = codec.ShapeDeserializer
+export type MessageSerializer = codec.MessageSerializer
+export type MessageDeserializer = codec.MessageDeserializer
+export type SerdeError = codec.SerdeError
+export const SerdeError = codec.SerdeError
+export type JsonCodec = json.JsonCodec
+export const JsonCodec = json.JsonCodec
+export type JsonPolicy = json.JsonPolicy
+export const JsonPolicy = json.JsonPolicy
+export type JsonShapeSerializer = json.JsonShapeSerializer
+export const JsonShapeSerializer = json.JsonShapeSerializer
+export type JsonShapeDeserializer = json.JsonShapeDeserializer
+export const JsonShapeDeserializer = json.JsonShapeDeserializer

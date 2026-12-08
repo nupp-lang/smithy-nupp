@@ -1,0 +1,110 @@
+-- The JSON codec against a bare serde.json encode and decode of the same
+-- payload: the slice GetItemOutput body at 1 KiB and 64 KiB. The A8 budget,
+-- SDK median within 2.0 times the reference, is recorded here, not gated.
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const codec = require("smithy.codec")
+local bench = debug.bench
+local type Invocation = debug.bench.Invocation
+
+const SLICE = "../../services/slice/model/slice.json"
+const JSON = codec.JsonCodec.new(codec.JsonPolicy())
+
+local record Payload
+    output: schema.Schema
+    value: schema.Document
+    plain: {[string]: any}
+    text: string
+end
+
+local function load(): model.Model
+    const file = io.open(SLICE, "rb")
+    if file == nil then
+        error(`cannot read ${SLICE}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return model.ModelAssembler.create(model.LoadOptions(declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("slice.json", text):assemble():unwrap()
+end
+
+-- A GetItemOutput body whose JSON text is about `bytes` long.
+local function payload(invocation: Invocation): any
+    const registry = schema.SchemaRegistry.fromModel(load()) as schema.SchemaRegistry
+    const output = registry:get(model.ShapeId.parse("example.slice#GetItemOutput") as model.ShapeId) as schema.Schema
+    const size = invocation.parameters.bytes as integer
+    const name = string.rep("n", math.max(size - 48, 1))
+    const plain = {item = {id = "item-0001", name = name, count = 42}}
+    const value = schema.Document.of(plain, output)
+    return Payload(output = output, value = value, plain = plain, text = serde.json.encodevalue(plain))
+end
+
+local function encodeSdk(state: any, _: Invocation): any
+    const value = (state as Payload).value
+    const serializer = JSON:createSerializer()
+    value:serializeContents(serializer)
+    return #serializer:output()
+end
+
+local function encodeReference(state: any, _: Invocation): any
+    return #serde.json.encodevalue((state as Payload).plain)
+end
+
+-- Reads every member the codec hands over, as a builder would.
+local record Count is schema.StructMemberConsumer<{integer}>
+    function accept(self, state: {integer}, member: schema.MemberSchema, d: schema.ShapeDeserializer): nil
+        state[1] += 1
+        if member.target.kind == "structure" then
+            d:readStruct(member.target, state, self)
+        elseif member.target.kind == "integer" then
+            d:readInteger(member.target)
+        else
+            d:readString(member.target)
+        end
+        return nil
+    end
+
+    function unknownMember(self, _: {integer}, _: string): nil
+        return nil
+    end
+end
+
+local function decodeSdk(state: any, _: Invocation): any
+    const p = state as Payload
+    const seen: {integer} = {0}
+    JSON:createDeserializer(p.text):readStruct(p.output, seen, Count())
+    return seen[1]
+end
+
+local function decodeReference(state: any, _: Invocation): any
+    const value = serde.json.decodevalue((state as Payload).text)
+    return value ~= nil and 4 or 0
+end
+
+const CASES = {{name = "slice", parameters = {bytes = {1024, 65536}}}}
+
+bench.suite(
+    {
+        name = "encode",
+        baseline = "encodeReference",
+        variants = {
+            {name = "encodeSdk", setup = payload, run = encodeSdk},
+            {name = "encodeReference", setup = payload, run = encodeReference},
+        },
+        cases = CASES,
+        batch = 8,
+    } as bench.SuiteOptions
+)
+bench.suite(
+    {
+        name = "decode",
+        baseline = "decodeReference",
+        variants = {
+            {name = "decodeSdk", setup = payload, run = decodeSdk},
+            {name = "decodeReference", setup = payload, run = decodeReference},
+        },
+        cases = CASES,
+        batch = 8,
+    } as bench.SuiteOptions
+)
+bench.report()

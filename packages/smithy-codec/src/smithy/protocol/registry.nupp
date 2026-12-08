@@ -1,0 +1,43 @@
+--[[
+ProtocolRegistry: an explicit protocol table keyed by protocol shape ID,
+replacing Java service-loader discovery. Nothing registers at import time.
+]]
+module smithy.protocol.registry
+
+const model = require("smithy.model")
+const {ProtocolError} = require("smithy.protocol.protocol")
+const {type ProtocolError, type ClientProtocol} = require("smithy.protocol.protocol")
+
+--- Makes one protocol. Each factory is a closure that captures the immutable
+--- per-client dependencies it needs (codec, bindings, request-ID header,
+--- provider customizations), so the registry needs no configuration view.
+export type ProtocolFactory = function(): ClientProtocol
+
+--- A frozen table of protocol factories.
+export record ProtocolRegistry
+    @readonly factories: {[string]: ProtocolFactory}
+
+    --- Copies entries, so later changes to the caller's table change nothing.
+    constructor(self, entries: {[string]: ProtocolFactory})
+        const copy: {[string]: ProtocolFactory} = {}
+        for id, factory in pairs(entries) do
+            copy[id] = factory
+        end
+        self.factories = copy
+    end
+
+    --- Returns the protocol of the first service protocol, in declared
+    --- order, that has an entry.
+    function select(self, serviceProtocols: {model.ShapeId}): (ClientProtocol?, ProtocolError?)
+        const names: {string} = {}
+        for _, id in ipairs(serviceProtocols) do
+            const key = id:tostring()
+            const factory = self.factories[key]
+            if factory ~= nil then
+                return factory(), nil
+            end
+            names[#names + 1] = key
+        end
+        return nil, ProtocolError(reason = `unsupported-protocol: ${table.concat(names, ", ")}`)
+    end
+end

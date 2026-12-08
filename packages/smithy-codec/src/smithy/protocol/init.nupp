@@ -1,0 +1,22 @@
+--[[
+smithy.protocol: the protocol contracts, the generic restJson1 protocol, and
+the protocol registry. It imports smithy.codec, smithy.schema, smithy.http
+and smithy.endpoints, never smithy.binding or smithy.client.
+]]
+module smithy.protocol
+
+const protocol = require("smithy.protocol.protocol")
+const restjson1 = require("smithy.protocol.restjson1")
+const registry = require("smithy.protocol.registry")
+
+export type ClientProtocol = protocol.ClientProtocol
+export type HttpBindingFactory = protocol.HttpBindingFactory
+export type ProtocolError = protocol.ProtocolError
+export const ProtocolError = protocol.ProtocolError
+export type ProtocolFailure = protocol.ProtocolFailure
+export const ProtocolFailure = protocol.ProtocolFailure
+export type RestJson1Protocol = restjson1.RestJson1Protocol
+export const RestJson1Protocol = restjson1.RestJson1Protocol
+export type ProtocolRegistry = registry.ProtocolRegistry
+export const ProtocolRegistry = registry.ProtocolRegistry
+export type ProtocolFactory = registry.ProtocolFactory
