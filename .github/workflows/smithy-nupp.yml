@@ -42,9 +42,12 @@ jobs:
           set -euo pipefail
           build=true
           if [ "$EVENT" = pull_request ]; then
-            if gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
-                --jq '.[] | .filename, (.previous_filename // empty)' |
-                grep -Evq '^(.*\.md|\.kiro/.*|\.github/lenses/.*)$'; then
+            # Read the whole list first, so a failed call fails the step
+            # instead of looking like a docs-only change.
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+              --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
+            [ -s files.txt ]
+            if grep -Evq '^(.*\.md|\.kiro/.*|\.github/lenses/.*)$' files.txt; then
               build=true
             else
               build=false
