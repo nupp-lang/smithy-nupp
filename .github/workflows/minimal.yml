@@ -6,10 +6,7 @@
 # except one whose body has a `<!-- writes-spec: PATH -->` marker.
 name: Minimal
 on:
-  # This workflow reads PR metadata and writes statuses; it never checks out
-  # or executes the contributor's code. pull_request_target preserves those
-  # writes for public-repository PRs opened from forks.
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, closed]
 permissions: {}
 jobs:

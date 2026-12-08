@@ -1,7 +1,9 @@
 name: Smithy Nupp CI
 
 on:
+  # A draft PR runs nothing. Marking it ready starts its first run.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:
       - main
@@ -10,9 +12,51 @@ on:
 permissions:
   contents: read
 
+# One run per PR: a newer push replaces the older run. A push to main lets the
+# run in progress finish, so landing PRs minutes apart still leaves main an answer.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
 jobs:
-  check:
-    name: Smithy Nupp
+  # Decides whether the build is needed. A PR that changes only Markdown, specs
+  # or lens briefs skips it; the Smithy Nupp job below still reports.
+  changes:
+    name: Classify the change
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      build: ${{ steps.files.outputs.build }}
+    steps:
+      - name: Look for files that need the build
+        id: files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          build=true
+          if [ "$EVENT" = pull_request ]; then
+            if gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+                --jq '.[] | .filename, (.previous_filename // empty)' |
+                grep -Evq '^(.*\.md|\.kiro/.*|\.github/lenses/.*)$'; then
+              build=true
+            else
+              build=false
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "build: $build" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Smithy Nupp build
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
 
@@ -79,3 +123,19 @@ jobs:
         env:
           NUPP_HOME: ${{ github.workspace }}
         run: sh scripts/check-all.sh
+
+  # The required check. It passes when the build passed or was not needed.
+  check:
+    name: Smithy Nupp
+    needs: [changes, build]
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Pass when the build passed or was skipped
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "classify: $CHANGES, build: $BUILD"
+          [ "$CHANGES" = success ] && { [ "$BUILD" = success ] || [ "$BUILD" = skipped ]; }
