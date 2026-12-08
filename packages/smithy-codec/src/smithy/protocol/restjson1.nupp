@@ -195,7 +195,7 @@ export record RestJson1Protocol is ClientProtocol
         if text == nil then
             parseError = ProtocolError(reason = "error body exceeds the size bound")
         elseif #(text as string) > 0 then
-            const decoded, reason = serde.json.decodevalue(text as string, NULL)
+            const decoded, reason = serde.json.pull(text as string, true, NULL)
             if reason ~= nil or decoded == NULL or type(decoded) ~= "table" then
                 parseError = ProtocolError(reason = "error body is not a JSON object")
             else

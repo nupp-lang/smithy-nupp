@@ -1,6 +1,6 @@
 --[[
 The JSON codec: a ShapeSerializer that writes JSON text and a
-ShapeDeserializer over a serde.json decoded value, with Smithy's jsonName,
+ShapeDeserializer over the value serde.json.pull returns, with Smithy's jsonName,
 timestampFormat and unknown-member rules. Absent, null and present stay
 distinct.
 ]]
@@ -574,7 +574,7 @@ export record JsonCodec is Codec
             shared.problem = SerdeError(path = "", reason = "body exceeds maxBodyBytes")
             return JsonShapeDeserializer(node = nil, shared = shared, path = "")
         end
-        const node, reason = serde.json.decodevalue(source, NULL)
+        const node, reason = serde.json.pull(source, true, NULL)
         if reason ~= nil then
             shared.problem = SerdeError(path = "", reason = "body is not valid JSON")
             return JsonShapeDeserializer(node = nil, shared = shared, path = "")

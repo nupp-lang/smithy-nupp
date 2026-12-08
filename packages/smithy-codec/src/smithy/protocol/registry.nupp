@@ -8,18 +8,13 @@ const model = require("smithy.model")
 const {ProtocolError} = require("smithy.protocol.protocol")
 const {type ProtocolError, type ClientProtocol} = require("smithy.protocol.protocol")
 
---- Makes one protocol. Each factory is a closure that captures the immutable
---- per-client dependencies it needs (codec, bindings, request-ID header,
---- provider customizations), so the registry needs no configuration view.
-export type ProtocolFactory = function(): ClientProtocol
-
 --- A frozen table of protocol factories.
 export record ProtocolRegistry
-    @readonly factories: {[string]: ProtocolFactory}
+    @readonly factories: {[string]: function(): ClientProtocol}
 
     --- Copies entries, so later changes to the caller's table change nothing.
-    constructor(self, entries: {[string]: ProtocolFactory})
-        const copy: {[string]: ProtocolFactory} = {}
+    constructor(self, entries: {[string]: function(): ClientProtocol})
+        const copy: {[string]: function(): ClientProtocol} = {}
         for id, factory in pairs(entries) do
             copy[id] = factory
         end

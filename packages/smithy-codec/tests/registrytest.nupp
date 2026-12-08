@@ -26,7 +26,7 @@ local function restjson1(): protocol.ClientProtocol
 end
 
 function suite.testSelectFirstSupported(): nil
-    const entries: {[string]: protocol.ProtocolFactory} = {["aws.protocols#restJson1"] = restjson1}
+    const entries: {[string]: function(): protocol.ClientProtocol} = {["aws.protocols#restJson1"] = restjson1}
     const registry = protocol.ProtocolRegistry(entries)
     const selected, problem = registry:select({id("aws.protocols#awsJson1_0"), id("aws.protocols#restJson1")})
     test.eq(problem, nil)
@@ -39,7 +39,7 @@ function suite.testSelectFirstSupported(): nil
 end
 
 function suite.testUnsupportedProtocol(): nil
-    const empty: {[string]: protocol.ProtocolFactory} = {}
+    const empty: {[string]: function(): protocol.ClientProtocol} = {}
     const registry = protocol.ProtocolRegistry(empty)
     const selected, problem = registry:select({id("aws.protocols#awsJson1_0"), id("aws.protocols#restJson1")})
     test.eq(selected, nil)
