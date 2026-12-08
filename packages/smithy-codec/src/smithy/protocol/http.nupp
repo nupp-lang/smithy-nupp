@@ -1,0 +1,47 @@
+--[[
+HttpClientProtocol, as smithy-java's HttpClientProtocol: the protocol ID and
+the setServiceEndpoint every HTTP protocol shares.
+]]
+module smithy.protocol.http
+
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const {ProtocolError} = require("smithy.protocol.protocol")
+const {type ProtocolError, type ClientProtocol} = require("smithy.protocol.protocol")
+
+-- Joins an endpoint base path and a request path with one slash between.
+local function joinpath(base: string, path: string): string
+    local prefix = base
+    while prefix:sub(-1) == "/" do
+        prefix = prefix:sub(1, -2)
+    end
+    if path == "" then
+        return prefix == "" and "/" or prefix
+    end
+    return prefix .. (path:sub(1, 1) == "/" and path or "/" .. path)
+end
+
+--- A protocol over HTTP requests and responses.
+export interface HttpClientProtocol is ClientProtocol
+    --- Applies the endpoint's scheme, host, port and base path, and adds its
+    --- headers, on a copy of the request; the request itself is unchanged.
+    function setServiceEndpoint(self, request: http.HttpRequest, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
+        const base = io.URI.of(endpoint.url)
+        if base == nil then
+            return nil, ProtocolError(reason = "endpoint URL does not parse")
+        end
+        const uri = base as io.URI
+        const target = uri:withpath(joinpath(uri:path(), request.uri:path())):withquery(request.uri:query())
+        local headers = request.headers
+        for name, values in pairs(endpoint.headers) do
+            for _, value in ipairs(values) do
+                const next, problem = headers:with(name, value)
+                if next == nil then
+                    return nil, ProtocolError(reason = "invalid endpoint header", member = (problem as http.HeaderError).name)
+                end
+                headers = next
+            end
+        end
+        return request:withUri(target):withHeaders(headers), nil
+    end
+end

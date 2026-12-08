@@ -1,11 +1,15 @@
 --[[
-smithy.protocol: the protocol contracts, the generic restJson1 protocol, and
-the protocol registry. It imports smithy.codec, smithy.schema, smithy.http
+smithy.protocol: the protocol contracts, the HTTP and HTTP-binding protocol
+bases, the HTTP error deserializer, the generic restJson1 protocol, and the
+protocol registry. It imports smithy.codec, smithy.schema, smithy.http
 and smithy.endpoints, never smithy.binding or smithy.client.
 ]]
 module smithy.protocol
 
 const protocol = require("smithy.protocol.protocol")
+const http = require("smithy.protocol.http")
+const httpbinding = require("smithy.protocol.httpbinding")
+const httperror = require("smithy.protocol.httperror")
 const restjson1 = require("smithy.protocol.restjson1")
 const registry = require("smithy.protocol.registry")
 
@@ -15,6 +19,14 @@ export type ProtocolError = protocol.ProtocolError
 export const ProtocolError = protocol.ProtocolError
 export type ProtocolFailure = protocol.ProtocolFailure
 export const ProtocolFailure = protocol.ProtocolFailure
+export type HttpClientProtocol = http.HttpClientProtocol
+export type HttpBindingClientProtocol = httpbinding.HttpBindingClientProtocol
+export type HttpErrorDeserializer = httperror.HttpErrorDeserializer
+export const HttpErrorDeserializer = httperror.HttpErrorDeserializer
+export type HeaderErrorExtractor = httperror.HeaderErrorExtractor
+export type AmznErrorHeaderExtractor = httperror.AmznErrorHeaderExtractor
+export const AmznErrorHeaderExtractor = httperror.AmznErrorHeaderExtractor
+export type ErrorPayloadParser = httperror.ErrorPayloadParser
 export type RestJson1Protocol = restjson1.RestJson1Protocol
 export const RestJson1Protocol = restjson1.RestJson1Protocol
 export type ProtocolRegistry = registry.ProtocolRegistry

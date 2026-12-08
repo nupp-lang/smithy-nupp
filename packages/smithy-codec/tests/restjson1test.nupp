@@ -38,7 +38,7 @@ local function traits(values: {[string]: any}): model.TraitMap
 end
 
 -- An operation a#Op: input {name, X-Token header}, output {result}, and one
--- error a#ItemNotFound {message}. Its http trait gives success code 201.
+-- error a#ItemNotFound {message}. Its http trait gives code 201.
 local function registry(): schema.SchemaRegistry
     return schema.SchemaRegistry.build({
         schema.SchemaDescriptor(id = id("smithy.api#Unit"), kind = "structure", traits = traits({}), members = {}, operation = nil),
@@ -108,7 +108,7 @@ end
 
 local function restjson1(): (protocol.RestJson1Protocol, schema.SchemaRegistry)
     const built = registry()
-    return protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonPolicy()), Bindings(), nil, protocol.RestJson1Protocol.successCodesOf(built)), built
+    return protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonPolicy()), Bindings()), built
 end
 
 local function response(status: integer, headers: {{string}}, body: string): http.HttpResponse
@@ -156,20 +156,27 @@ function suite.testSuccessStatusAndContentType(): nil
     test.eq(text(withBody.body), `{"name":"n"}`)
     const headerOnly = rj:createRequest(operation, schema.Document.ofStruct(operation.input, {token = schema.Document.of("t")}), endpoint("https://x")) as http.HttpRequest
     test.eq(headerOnly.headers:get("content-type"), nil)
-    -- The modeled code 201 is success; 200 is not, for this operation.
+    -- Any 2xx is success, as smithy-java's HttpBindingClientProtocol.
     const value = rj:deserializeResponse(operation, response(201, {}, `{"result":"ok"}`), nil) as schema.Document
     test.eq((value:getMember("result") as schema.Document):asString(), "ok")
-    local _, failure = rj:deserializeResponse(operation, response(200, {}, `{"result":"ok"}`), nil)
-    test.eq(failure?.httpStatus, 200)
+    test.eq(rj:deserializeResponse(operation, response(200, {}, `{"result":"ok"}`), nil) ~= nil, true)
+    test.eq(rj:deserializeResponse(operation, response(204, {}, ""), nil) ~= nil, true)
+    local _, redirect = rj:deserializeResponse(operation, response(301, {}, ""), nil)
+    test.eq(redirect?.httpStatus, 301)
     -- A modeled error is matched by code and read through the bindings.
     local _, notFound = rj:deserializeResponse(operation, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}, {"x-amzn-requestid", "req-1"}}, `{"message":"gone"}`), nil)
     test.eq(notFound?.code, "ItemNotFound")
     test.eq((notFound?.schema as schema.Schema).id:tostring(), "a#ItemNotFound")
     test.eq(notFound?.requestId, "req-1")
     test.eq(((notFound?.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
-    -- An unmodeled operation treats any 2xx as success.
-    const unmodeled = protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonPolicy()), Bindings())
-    test.eq(unmodeled:deserializeResponse(operation, response(204, {}, ""), nil) ~= nil, true)
+    -- A body __type is matched when there is no header.
+    local _, byBody = rj:deserializeResponse(operation, response(404, {}, `{"__type":"a#ItemNotFound","message":"gone"}`), nil)
+    test.eq((byBody?.schema as schema.Schema).id:tostring(), "a#ItemNotFound")
+    -- An unmatched code is an unknown error with the code kept.
+    local _, unknown = rj:deserializeResponse(operation, response(400, {{"X-Amzn-Errortype", "Throttled"}}, ""), nil)
+    test.eq(unknown?.code, "Throttled")
+    test.eq(unknown?.schema, nil)
+    test.eq(unknown?.parseError, nil)
 end
 
 function suite.testErrorBodyParseFailure(): nil
@@ -183,6 +190,21 @@ function suite.testErrorBodyParseFailure(): nil
     test.eq(failure?.parseError?.reason, "error body is not a JSON object")
     -- The response body was closed by the protocol.
     test.eq(reply:isDisposed(), true)
+    -- A JSON array is not an error object.
+    local _, array = rj:deserializeResponse(operation, response(500, {}, "[1]"), nil)
+    test.eq(array?.parseError?.reason, "error body is not a JSON object")
+    -- An empty body with no header is an unknown error, not a parse failure.
+    local _, empty = rj:deserializeResponse(operation, response(503, {}, ""), nil)
+    test.eq(empty?.httpStatus, 503)
+    test.eq(empty?.code, nil)
+    test.eq(empty?.parseError, nil)
+    -- A body past maxBodyBytes fails with the header code kept.
+    const small = protocol.HttpErrorDeserializer(
+        codec = codec.JsonCodec.new(codec.JsonPolicy()), headerErrorExtractor = protocol.AmznErrorHeaderExtractor(), maxBodyBytes = 4
+    )
+    const big = small:createError(operation, response(500, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":"gone"}`), Bindings())
+    test.eq(big.parseError?.reason, "error body exceeds maxBodyBytes")
+    test.eq(big.code, "ItemNotFound")
 end
 
 function suite.testSetServiceEndpointMergesBasePath(): nil
