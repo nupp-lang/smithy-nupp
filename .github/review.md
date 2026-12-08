@@ -1,4 +1,4 @@
-# Code lens addendum
+# Review addendum
 
 A PR here that works a task tracked in
 `stobrien89/smithy-nupp-rewrite-control` has a
