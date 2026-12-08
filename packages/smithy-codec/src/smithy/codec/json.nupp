@@ -7,12 +7,140 @@ distinct.
 module smithy.codec.json
 
 const schema = require("smithy.schema")
-const time = require("smithy.codec.time")
 const {SerdeError} = require("smithy.codec.codec")
 const {type SerdeError, type Codec, type MessageSerializer, type MessageDeserializer} = require("smithy.codec.codec")
 
 const NULL = serde.json.NULL
 const TraitKeys = schema.TraitKeys
+
+-- Smithy timestamp formats: epoch-seconds, date-time (RFC 3339) and http-date
+-- (RFC 7231 IMF-fixdate), in UTC, over epoch seconds as numbers.
+const MONTHS: {string} = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+const DAYS: {string} = {"Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"}
+
+-- Days since 1970-01-01 of a proleptic Gregorian date (Hinnant's algorithm).
+local function daysfromcivil(y: integer, m: integer, d: integer): integer
+    local year = m <= 2 and y - 1 or y
+    const era = (year >= 0 and year or year - 399) // 400
+    const yoe = year - era * 400
+    const mp = (m + 9) % 12
+    const doy = (153 * mp + 2) // 5 + d - 1
+    const doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    return era * 146097 + doe - 719468
+end
+
+-- The date of a day count since 1970-01-01.
+local function civilfromdays(days: integer): (integer, integer, integer)
+    const z = days + 719468
+    const era = (z >= 0 and z or z - 146096) // 146097
+    const doe = z - era * 146097
+    const yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
+    const doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+    const mp = (5 * doy + 2) // 153
+    const d = doy - (153 * mp + 2) // 5 + 1
+    const m = mp < 10 and mp + 3 or mp - 9
+    return yoe + era * 400 + (m <= 2 and 1 or 0), m, d
+end
+
+-- Splits epoch seconds into whole seconds and a millisecond fraction text
+-- such as ".123"; a fraction that rounds to 1000 ms carries into the seconds.
+local function split(seconds: number): (integer, string)
+    local whole = math.tointeger(math.floor(seconds)) ?? 0
+    local millis = math.tointeger(math.floor((seconds - math.floor(seconds)) * 1000 + 0.5)) ?? 0
+    if millis >= 1000 then
+        whole += 1
+        millis = 0
+    end
+    if millis == 0 then
+        return whole, ""
+    end
+    local text = string.format(".%03d", millis)
+    text = text:gsub("0+$", "")
+    return whole, text
+end
+
+local function parts(seconds: integer): (integer, integer, integer, integer, integer, integer, integer)
+    const days = seconds // 86400
+    const rest = seconds - days * 86400
+    const y, m, d = civilfromdays(days)
+    return y, m, d, rest // 3600, (rest % 3600) // 60, rest % 60, days
+end
+
+--- Formats epoch seconds as RFC 3339, for example 2014-04-29T18:30:38Z.
+local function datetime(seconds: number): string
+    const whole, fraction = split(seconds)
+    const y, m, d, hh, mm, ss = parts(whole)
+    return string.format("%04d-%02d-%02dT%02d:%02d:%02d%sZ", y, m, d, hh, mm, ss, fraction)
+end
+
+--- Formats epoch seconds as an IMF-fixdate, for example
+--- Tue, 29 Apr 2014 18:30:38 GMT.
+local function httpdate(seconds: number): string
+    const whole, fraction = split(seconds)
+    const y, m, d, hh, mm, ss, days = parts(whole)
+    return string.format("%s, %02d %s %04d %02d:%02d:%02d%s GMT", DAYS[(days % 7) + 1], d, MONTHS[m], y, hh, mm, ss, fraction)
+end
+
+local function valid(y: integer, m: integer, d: integer, hh: integer, mm: integer, ss: integer): boolean
+    return m >= 1 and m <= 12 and d >= 1 and d <= 31 and hh <= 23 and mm <= 59 and ss <= 60 and y >= 0
+end
+
+--- Parses an RFC 3339 date-time with a Z or numeric offset, or returns nil.
+local function parsedatetime(text: string): number?
+    const y, m, d, hh, mm, ss, rest = text:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)[Tt](%d%d):(%d%d):(%d%d)(.*)$")
+    if y == nil then
+        return nil
+    end
+    local fraction: number = 0
+    local zone = rest as string
+    const digits, after = zone:match("^%.(%d+)(.*)$")
+    if digits ~= nil then
+        fraction = tonumber("0." .. (digits as string)) ?? 0
+        zone = after as string
+    end
+    local offset: integer = 0
+    if zone ~= "Z" and zone ~= "z" then
+        const sign, oh, om = zone:match("^([+-])(%d%d):(%d%d)$")
+        if sign == nil then
+            return nil
+        end
+        offset = ((tonumber(oh) ?? 0) * 3600 + (tonumber(om) ?? 0) * 60) as integer
+        if sign == "-" then
+            offset = -offset
+        end
+    end
+    const yi, mi, di = math.tointeger(tonumber(y)) ?? 0, math.tointeger(tonumber(m)) ?? 0, math.tointeger(tonumber(d)) ?? 0
+    const hi, ni, si = math.tointeger(tonumber(hh)) ?? 0, math.tointeger(tonumber(mm)) ?? 0, math.tointeger(tonumber(ss)) ?? 0
+    if not valid(yi, mi, di, hi, ni, si) then
+        return nil
+    end
+    const whole = daysfromcivil(yi, mi, di) * 86400 + hi * 3600 + ni * 60 + si - offset
+    return fraction == 0 and whole or whole + fraction
+end
+
+--- Parses an IMF-fixdate, or returns nil.
+local function parsehttpdate(text: string): number?
+    const d, mon, y, hh, mm, ss, digits = text:match("^%a%a%a, (%d%d) (%a%a%a) (%d%d%d%d) (%d%d):(%d%d):(%d%d)%.?(%d*) GMT$")
+    if d == nil then
+        return nil
+    end
+    local month: integer = 0
+    for index, name in ipairs(MONTHS) do
+        if name == mon then
+            month = index
+        end
+    end
+    const yi, di = math.tointeger(tonumber(y)) ?? 0, math.tointeger(tonumber(d)) ?? 0
+    const hi, ni, si = math.tointeger(tonumber(hh)) ?? 0, math.tointeger(tonumber(mm)) ?? 0, math.tointeger(tonumber(ss)) ?? 0
+    if not valid(yi, month, di, hi, ni, si) then
+        return nil
+    end
+    const whole = daysfromcivil(yi, month, di) * 86400 + hi * 3600 + ni * 60 + si
+    if digits ~= nil and digits ~= "" then
+        return whole + (tonumber("0." .. (digits as string)) ?? 0)
+    end
+    return whole
+end
 
 --- Smithy JSON settings. restJson1 uses jsonName and epoch-seconds;
 --- maxDepth and maxBodyBytes bound decoding work for hostile input.
@@ -60,6 +188,27 @@ local function encodenumber(value: number): string
         return "\"-Infinity\""
     end
     return serde.json.encodevalue(value)
+end
+
+-- Whether text is a JSON integer: an optional minus, then 0 or a digit
+-- string with no leading zero.
+local function jsoninteger(text: string): boolean
+    const digits = text:match("^%-?(%d+)$")
+    return digits ~= nil and (digits == "0" or (digits as string):sub(1, 1) ~= "0")
+end
+
+-- Whether text is one JSON number token.
+local function jsonnumber(text: string): boolean
+    const int, rest = text:match("^(%-?%d+)(.*)$")
+    if int == nil or not jsoninteger(int as string) then
+        return false
+    end
+    local tail = rest as string
+    const afterfraction = tail:match("^%.%d+(.*)$")
+    if afterfraction ~= nil then
+        tail = afterfraction as string
+    end
+    return tail == "" or tail:match("^[eE][+-]?%d+$") ~= nil
 end
 
 -- Writes a Document as plain JSON; a nil item or value is null.
@@ -122,10 +271,9 @@ local record EntryWriter is schema.MapSerializer
     end
 end
 
---- Writes one message as JSON text. Members arrive in declaration order; an
---- absent member is never written, and a null member of a structure is
---- skipped, so explicit nulls appear only in sparse collections.
-export record JsonShapeSerializer is MessageSerializer
+-- The JSON writer behind JsonShapeSerializer; its state and helpers stay
+-- in this module.
+local record JsonWriter is MessageSerializer
     @readonly policy: JsonPolicy
     parts: {string}
     @private frames: {Frame}
@@ -255,14 +403,14 @@ export record JsonShapeSerializer is MessageSerializer
     end
 
     function writeBigInteger(self, member: schema.Schema, raw: string): nil
-        if raw:match("^%-?%d+$") == nil then
+        if not jsoninteger(raw) then
             return self:fail(member, "bigInteger is not an integer")
         end
         return self:value(member, raw)
     end
 
     function writeBigDecimal(self, member: schema.Schema, raw: string): nil
-        if tonumber(raw) == nil then
+        if not jsonnumber(raw) then
             return self:fail(member, "bigDecimal is not a number")
         end
         return self:value(member, raw)
@@ -279,9 +427,9 @@ export record JsonShapeSerializer is MessageSerializer
     function writeTimestamp(self, member: schema.Schema, raw: number): nil
         const format = timestampformat(self.policy, member)
         if format == "date-time" then
-            return self:value(member, encodestring(time.datetime(raw)))
+            return self:value(member, encodestring(datetime(raw)))
         elseif format == "http-date" then
-            return self:value(member, encodestring(time.httpdate(raw)))
+            return self:value(member, encodestring(httpdate(raw)))
         end
         return self:value(member, encodenumber(raw))
     end
@@ -344,10 +492,9 @@ const RANGES: {[string]: {integer}} = {
     long = {math.mininteger, math.maxinteger},
 }
 
---- Reads one decoded JSON value by schema. Malformed input becomes a
---- SerdeError recorded for the message, and a read then returns a zero value,
---- so a deserializer never raises mid-stream.
-export record JsonShapeDeserializer is MessageDeserializer
+-- The JSON reader behind JsonShapeDeserializer; its state and helpers stay
+-- in this module.
+local record JsonReader is MessageDeserializer
     @readonly node: any
     @private shared: Shared
     @readonly path: string
@@ -364,8 +511,8 @@ export record JsonShapeDeserializer is MessageDeserializer
         return nil
     end
 
-    function child(self, node: any, path: string): JsonShapeDeserializer
-        return JsonShapeDeserializer(node = node, shared = self.shared, path = path)
+    function child(self, node: any, path: string): JsonReader
+        return JsonReader(node = node, shared = self.shared, path = path)
     end
 
     function readStruct<S>(self, target: schema.Schema, state: S, consumer: schema.StructMemberConsumer<S>): nil
@@ -520,9 +667,9 @@ export record JsonShapeDeserializer is MessageDeserializer
         if format == "epoch-seconds" and type(raw) == "number" then
             value = raw as number
         elseif format == "date-time" and type(raw) == "string" then
-            value = time.parsedatetime(raw as string)
+            value = parsedatetime(raw as string)
         elseif format == "http-date" and type(raw) == "string" then
-            value = time.parsehttpdate(raw as string)
+            value = parsehttpdate(raw as string)
         end
         if value == nil then
             self:fail(`expected a ${format} timestamp`)
@@ -545,6 +692,179 @@ export record JsonShapeDeserializer is MessageDeserializer
 
     function readNull(self): nil
         return nil
+    end
+end
+
+--- Writes one message as JSON text. Members arrive in declaration order; an
+--- absent member is never written, and a null member of a structure is
+--- skipped, so explicit nulls appear only in sparse collections.
+export record JsonShapeSerializer is MessageSerializer
+    @private inner: JsonWriter
+
+    constructor(self, policy: JsonPolicy)
+        self.inner = JsonWriter(policy)
+    end
+
+    --- Returns the text written so far.
+    function output(self): string
+        return self.inner:output()
+    end
+
+    --- Returns the first failure, or nil.
+    function failure(self): SerdeError?
+        return self.inner:failure()
+    end
+
+    function writeStruct(self, member: schema.Schema, struct: schema.SerializableStruct): nil
+        return self.inner:writeStruct(member, struct)
+    end
+
+    function writeList(self, member: schema.Schema, size: integer, write: function(serializer: schema.ShapeSerializer): nil): nil
+        return self.inner:writeList(member, size, write)
+    end
+
+    function writeMap(self, member: schema.Schema, size: integer, write: function(serializer: schema.MapSerializer): nil): nil
+        return self.inner:writeMap(member, size, write)
+    end
+
+    function writeBoolean(self, member: schema.Schema, raw: boolean): nil
+        return self.inner:writeBoolean(member, raw)
+    end
+
+    function writeByte(self, member: schema.Schema, raw: integer): nil
+        return self.inner:writeByte(member, raw)
+    end
+
+    function writeShort(self, member: schema.Schema, raw: integer): nil
+        return self.inner:writeShort(member, raw)
+    end
+
+    function writeInteger(self, member: schema.Schema, raw: integer): nil
+        return self.inner:writeInteger(member, raw)
+    end
+
+    function writeLong(self, member: schema.Schema, raw: integer): nil
+        return self.inner:writeLong(member, raw)
+    end
+
+    function writeFloat(self, member: schema.Schema, raw: number): nil
+        return self.inner:writeFloat(member, raw)
+    end
+
+    function writeDouble(self, member: schema.Schema, raw: number): nil
+        return self.inner:writeDouble(member, raw)
+    end
+
+    function writeBigInteger(self, member: schema.Schema, raw: string): nil
+        return self.inner:writeBigInteger(member, raw)
+    end
+
+    function writeBigDecimal(self, member: schema.Schema, raw: string): nil
+        return self.inner:writeBigDecimal(member, raw)
+    end
+
+    function writeString(self, member: schema.Schema, raw: string): nil
+        return self.inner:writeString(member, raw)
+    end
+
+    function writeBlob(self, member: schema.Schema, raw: string): nil
+        return self.inner:writeBlob(member, raw)
+    end
+
+    function writeTimestamp(self, member: schema.Schema, raw: number): nil
+        return self.inner:writeTimestamp(member, raw)
+    end
+
+    function writeDocument(self, member: schema.Schema, raw: schema.Document): nil
+        return self.inner:writeDocument(member, raw)
+    end
+
+    function writeNull(self, member: schema.Schema): nil
+        return self.inner:writeNull(member)
+    end
+end
+
+--- Reads one decoded JSON value by schema. Malformed input becomes a
+--- SerdeError recorded for the message, and a read then returns a zero value,
+--- so a deserializer never raises mid-stream.
+export record JsonShapeDeserializer is MessageDeserializer
+    @private inner: JsonReader
+
+    --- Returns the first failure of the message, or nil.
+    function failure(self): SerdeError?
+        return self.inner:failure()
+    end
+
+    function readStruct<S>(self, target: schema.Schema, state: S, consumer: schema.StructMemberConsumer<S>): nil
+        return self.inner:readStruct(target, state, consumer)
+    end
+
+    function readList<S>(self, target: schema.Schema, state: S, consumer: schema.ListMemberConsumer<S>): nil
+        return self.inner:readList(target, state, consumer)
+    end
+
+    function readStringMap<S>(self, target: schema.Schema, state: S, consumer: schema.MapMemberConsumer<S>): nil
+        return self.inner:readStringMap(target, state, consumer)
+    end
+
+    function readBoolean(self, member: schema.Schema): boolean
+        return self.inner:readBoolean(member)
+    end
+
+    function readByte(self, member: schema.Schema): integer
+        return self.inner:readByte(member)
+    end
+
+    function readShort(self, member: schema.Schema): integer
+        return self.inner:readShort(member)
+    end
+
+    function readInteger(self, member: schema.Schema): integer
+        return self.inner:readInteger(member)
+    end
+
+    function readLong(self, member: schema.Schema): integer
+        return self.inner:readLong(member)
+    end
+
+    function readFloat(self, member: schema.Schema): number
+        return self.inner:readFloat(member)
+    end
+
+    function readDouble(self, member: schema.Schema): number
+        return self.inner:readDouble(member)
+    end
+
+    function readBigInteger(self, member: schema.Schema): string
+        return self.inner:readBigInteger(member)
+    end
+
+    function readBigDecimal(self, member: schema.Schema): string
+        return self.inner:readBigDecimal(member)
+    end
+
+    function readString(self, member: schema.Schema): string
+        return self.inner:readString(member)
+    end
+
+    function readBlob(self, member: schema.Schema): string
+        return self.inner:readBlob(member)
+    end
+
+    function readTimestamp(self, member: schema.Schema): number
+        return self.inner:readTimestamp(member)
+    end
+
+    function readDocument(self): schema.Document
+        return self.inner:readDocument()
+    end
+
+    function isNull(self): boolean
+        return self.inner:isNull()
+    end
+
+    function readNull(self): nil
+        return self.inner:readNull()
     end
 end
 
@@ -572,17 +892,17 @@ export record JsonCodec is Codec
         const shared = Shared(policy = self.policy, problem = nil)
         if #source > self.policy.maxBodyBytes then
             shared.problem = SerdeError(path = "", reason = "body exceeds maxBodyBytes")
-            return JsonShapeDeserializer(node = nil, shared = shared, path = "")
+            return JsonShapeDeserializer(inner = JsonReader(node = nil, shared = shared, path = ""))
         end
         const node, reason = serde.json.pull(source, true, NULL)
         if reason ~= nil then
             shared.problem = SerdeError(path = "", reason = "body is not valid JSON")
-            return JsonShapeDeserializer(node = nil, shared = shared, path = "")
+            return JsonShapeDeserializer(inner = JsonReader(node = nil, shared = shared, path = ""))
         end
         if toodeep(node, self.policy.maxDepth) then
             shared.problem = SerdeError(path = "", reason = "body nests deeper than maxDepth")
-            return JsonShapeDeserializer(node = nil, shared = shared, path = "")
+            return JsonShapeDeserializer(inner = JsonReader(node = nil, shared = shared, path = ""))
         end
-        return JsonShapeDeserializer(node = node, shared = shared, path = "")
+        return JsonShapeDeserializer(inner = JsonReader(node = node, shared = shared, path = ""))
     end
 end

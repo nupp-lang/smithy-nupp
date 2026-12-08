@@ -240,6 +240,26 @@ function suite.testJsonNameAndTimestampFormats(): nil
     const text = serialize(JSON, document(timestamps, {normal = 1398796238.25}) as schema.Document)
     test.eq(text, `{"normal":1398796238.25}`)
     test.eq((readplain(JSON:createDeserializer(text), timestamps) as {[string]: any}).normal, 1398796238.25)
+    -- date-time keeps milliseconds: a sub-millisecond fraction drops, and
+    -- one that rounds up carries into the seconds.
+    test.eq(serialize(JSON, document(timestamps, {dateTime = 1398796238.0001}) as schema.Document), `{"dateTime":"2014-04-29T18:30:38Z"}`)
+    test.eq(serialize(JSON, document(timestamps, {dateTime = 1398796238.9996}) as schema.Document), `{"dateTime":"2014-04-29T18:30:39Z"}`)
+    test.eq(serialize(JSON, document(timestamps, {dateTime = 1398796238.125}) as schema.Document), `{"dateTime":"2014-04-29T18:30:38.125Z"}`)
+    -- Big numbers must be JSON number tokens.
+    const member = get(built, `${NS}SimpleScalarPropertiesInputOutput`).members[1]
+    for _, bad in ipairs({"0x10", "5.", ".5", "01", "1e", "NaN", ""}) do
+        const s = JSON:createSerializer()
+        s:writeBigDecimal(member, bad)
+        test.eq(s:failure() ~= nil, true, bad)
+    end
+    for _, good in ipairs({"0", "-1.25", "1e10", "1.5E-3"}) do
+        const s = JSON:createSerializer()
+        s:writeBigDecimal(member, good)
+        test.eq(s:failure(), nil, good)
+    end
+    const big = JSON:createSerializer()
+    big:writeBigInteger(member, "007")
+    test.eq(big:failure() ~= nil, true)
     -- With jsonName off, the member name is the key.
     const plain = codec.JsonCodec.new(codec.JsonPolicy(useJsonName = false))
     const scalars = get(built, `${NS}SimpleScalarPropertiesInputOutput`)
@@ -345,7 +365,7 @@ function suite.testCodecNeverSeesHttpLocations(): nil
     const text = serialize(JSON, schema.Document.ofStruct(scalars, body))
     test.eq(text, `{"stringValue":"string"}`)
     -- No smithy.codec source imports a binding, HTTP, transport or client module.
-    for _, file in ipairs({"init", "codec", "json", "time"}) do
+    for _, file in ipairs({"init", "codec", "json"}) do
         const source = read(`src/smithy/codec/${file}.nupp`)
         for _, forbidden in ipairs({"smithy.binding", "smithy.http", "smithy.transport", "smithy.client"}) do
             test.eq(source:find(`require("${forbidden}`, 1, true), nil, `${file} imports ${forbidden}`)
