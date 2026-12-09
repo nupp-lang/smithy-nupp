@@ -164,7 +164,7 @@ scripts compose package include roots without hiding cross-package imports.
 | --- | --- | --- | --- | --- |
 | Model and schemas | `packages/smithy-model`, `packages/smithy-schema` | Model loading, shape identity, traits, schemas, values, documents, extensions | Registry/client scoped; immutable after construction | Client, provider, generated service |
 | HTTP and codecs | `packages/smithy-http`, `packages/smithy-codec`, `packages/smithy-binding` | Messages, bodies, JSON, HTTP binding extensions and wrappers, `HttpBindingClientProtocol` | Body/response ownership is explicit | Provider, generated service, client policy; `smithy.binding` imports only the client's protocol contracts; `smithy.codec` imports no HTTP or client package |
-| Client runtime | `packages/smithy-client` | `ClientCall`, `ClientPipeline`, `ClientProtocol`, `ProtocolRegistry`, `HttpClientProtocol`, `HttpErrorDeserializer`, configuration, retry, auth interfaces, errors, telemetry | Client owns configuration and retry state; call owns invocation/attempt state | `smithy.binding`, AWS implementation, native transport implementation, generated types |
+| Client runtime | `packages/smithy-client` | `ClientCall`, `ClientPipeline`, `ClientProtocol`, `ProtocolRegistry`, `HttpClientProtocol`, `HttpErrorDeserializer`, configuration, retry, auth interfaces, errors, telemetry | Client owns configuration and retry state; call owns invocation/attempt state | `smithy.binding`, AWS implementation (the `X-Amzn-Errortype` header extractor `AmznErrorHeaderExtractor` is not one: Smithy-Java keeps it in the generic `client-http` module, and it reads a header without provider configuration), native transport implementation, generated types |
 | Endpoint runtime | `packages/smithy-endpoints`, `packages/smithy-endpointcompiler` | Decision tree, deterministic bytecode, validator, bounded evaluator | Programs immutable; evaluator state per resolve | AWS branches in generic evaluator, generated service |
 | Native transport | `packages/smithy-transport` | Contained `io.http` adapter, admission, pooling, cancellation, disposal | Client-owned transport; response/body close returns capacity | Retry policy, protocol codecs, provider config |
 | AWS provider | `packages/smithy-aws` | Credentials, SigV4, AWS endpoint functions, defaults, AWS plugins, `RestJsonClientProtocol` | Provider caches client scoped; secrets redacted and released | Generated types, generic evaluator branches |
@@ -173,26 +173,55 @@ scripts compose package include roots without hiding cross-package imports.
 
 ## Dependency direction
 
-Every edge reads `A -> B`: B imports A. The list on the left of an arrow is
-every runtime package B imports directly.
+Every edge reads `A -> B`: B imports A. The left side of an arrow is
+exactly the source roots `scripts/bootstrap.sh` gives package B
+(`src_roots`): B's transitive runtime dependencies, any of which B's
+runtime modules may import.
+Test roots (`test_roots`) are not runtime edges and are listed after the
+block. The block is the graph after `smithy-nupp-rewrite-core-protocol-move`
+lands; the differences from today's roots are listed after the block too.
 
 ```text
 smithy.model -> smithy.schema
-smithy.schema -> smithy.codec
-smithy.model, smithy.schema, smithy.http -> smithy.endpoints
-smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.codec -> smithy.client
-smithy.client and every package it imports -> smithy.binding
-smithy.binding, smithy.client and every package they import -> smithy.aws
+smithy.model, smithy.schema -> smithy.codec
 smithy.http -> smithy.transport
-smithy.client and every package it imports -> smithy.dynamic
+smithy.model, smithy.schema, smithy.http -> smithy.endpoints
+smithy.model, smithy.schema, smithy.http -> smithy.conformance
+smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.codec -> smithy.client
+smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.codec, smithy.client -> smithy.binding
+smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.codec, smithy.client -> smithy.dynamic
+smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.codec, smithy.binding, smithy.client -> smithy.aws
 smithy.model, smithy.schema, smithy.http, smithy.endpoints -> smithy.endpointcompiler
 smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.endpointcompiler -> smithy.codegen
-the shared runtime packages -> the generated service that smithy.codegen writes
+smithy.model, smithy.schema, smithy.http, smithy.codec, smithy.binding, smithy.endpoints, smithy.client, smithy.aws, smithy.dynamic -> services/slice
 ```
 
-`smithy.http` imports no other runtime package. Generic runtime packages
-never depend on `smithy.aws`, `smithy.transport`, `services/slice`, or
-generated types; a transport is handed to a client at construction. No edge
+`smithy.model`, `smithy.http` and `smithy.compat` import no other runtime
+package. `services/slice` is the generated service that `smithy.codegen`
+writes; its roots also hold its generated source and the client test
+helpers.
+
+Test roots, which only a package's own tests import: `smithy-client` and
+`smithy-transport` use their own `tests/helpers`; `smithy-dynamic` uses
+`smithy-client`'s helpers; `smithy-aws` tests use `smithy.transport` and
+its helpers, so no runtime `smithy.aws` module imports `smithy.transport`;
+`smithy-codegen` tests use `smithy.codec`, `smithy.binding`,
+`smithy.client` and `smithy.aws` to compile generated output; and
+`smithy-conformance` tests gain the roots of the restJson1 protocol their
+test-only invoker needs when the core oracle runner task lands.
+
+Today's roots differ from the block in three places, each changed by a
+core design task: `smithy-codec` also roots `smithy.http` and
+`smithy.endpoints` for the `smithy.protocol` modules that
+`smithy-nupp-rewrite-core-protocol-move` removes; `smithy-binding` does not
+yet root `smithy.client`, which that task adds while moving
+`smithy-client` ahead of `smithy-binding` in the build order; and
+`smithy-conformance` has no roots until the core design's stubs land.
+
+Generic runtime packages never depend on `smithy.aws`, `smithy.transport`,
+`services/slice`, or generated types. Transport contracts (`HttpTransport`,
+bodies and transfer state) live in `smithy.http`; the `smithy.transport`
+adapter implements them and is handed to a client at construction. No edge
 leads from `smithy.binding` into `smithy.client`: `smithy.client` never
 depends on `smithy.binding`. The protocol modules follow Smithy-Java's
 split: `ClientProtocol` and `HttpClientProtocol` live in `smithy.client`,
@@ -476,9 +505,9 @@ The checkpoint requires:
 | `smithy-nupp-rewrite-design-segment` | Design the one loaded `GetItem` vertical slice only | Architecture and core public contracts |
 | `smithy-nupp-rewrite-design-binding` | Complete HTTP binding extension and wrapper behavior | Segment checkpoint and core/segment contracts, including the core's protocol contracts in `smithy.client` that `HttpBindingClientProtocol` extends |
 | `smithy-nupp-rewrite-design-client` | Complete configuration, pipeline, concurrency, retry, errors, and telemetry | Segment checkpoint and core/segment contracts; it consumes no binding contract |
-| `smithy-nupp-rewrite-design-transport` | Complete streaming/checksum policy and native transport | Segment checkpoint and client transport contract |
-| `smithy-nupp-rewrite-design-provider` | Complete credentials, SigV4, AWS defaults/plugins, and service customizations | Segment checkpoint and client/transport contracts |
-| `smithy-nupp-rewrite-design-endpoints` | Complete bytecode compiler/evaluator and direct-resolver parity | Segment checkpoint and provider function contract |
+| `smithy-nupp-rewrite-design-transport` | Complete streaming/checksum policy and native transport | Segment checkpoint and the `HttpTransport` contract in `smithy.http` |
+| `smithy-nupp-rewrite-design-provider` | Complete credentials, SigV4, AWS defaults/plugins, and service customizations | Segment checkpoint, client contracts, and the transport design's contracts in `smithy.http` |
+| `smithy-nupp-rewrite-design-endpoints` | Complete bytecode compiler/evaluator and direct-resolver parity | Segment checkpoint and the provider's endpoint functions, which reach the evaluator through its generic function table and never through an import of `smithy.aws` |
 | `smithy-nupp-rewrite-design-dynamic` | Complete dynamic-client breadth without a second capability path | Segment checkpoint and completed runtime contracts |
 | `smithy-nupp-rewrite-design-codegen` | Complete generator, generated clients/models, pagination, and waiters | Segment checkpoint and dynamic/runtime contracts |
 | `smithy-nupp-rewrite-design-release` | Complete packaging and compatibility migration | All public package and generated surfaces |
@@ -525,15 +554,15 @@ reverted without deleting landed SDK code or GitHub history.
 - [ ] `smithy-nupp-rewrite-component-designs` Write the dependency-ordered full-area component designs
   - [ ] `smithy-nupp-rewrite-design-binding` Write the HTTP binding design (AR1, AR3, AR4, AR6, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-binding.md`
-    - Door: one-way: its exported schema-extension and binding-wrapper contracts are consumed by protocol, dynamic, and generated-client code.
+    - Door: one-way: its exported schema-extension and binding-wrapper contracts are consumed by the protocols that extend `HttpBindingClientProtocol`, such as `smithy.aws`'s restJson1 protocol, and by generated clients.
     - The spec owns `http-bindings-schema-extensions`, follows the checkpointed segment contracts, and names modeled protocol request and response oracle cases.
   - [ ] `smithy-nupp-rewrite-design-client` Write the client runtime design (AR3, AR4, AR6, AR7, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-client.md`
-    - Door: one-way: its exported pipeline, configuration, retry, error, telemetry, and concurrency contracts are consumed by dynamic, provider, transport, and generated clients.
+    - Door: one-way: its exported pipeline, configuration, retry, error, telemetry, and concurrency contracts are consumed by the dynamic client, the binding protocols, the provider, and generated clients.
     - The spec owns configuration, pipeline, concurrency, retry, errors, and telemetry and defines success, failure, cancellation, saturation, redaction, and phase-trace cases.
   - [ ] `smithy-nupp-rewrite-design-transport` Write the transport design (AR3, AR4, AR6, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-transport.md`
-    - Door: one-way: its exported transport, body, lease, and streaming contracts are consumed by the client runtime and provider integrations.
+    - Door: one-way: its exported transport, body, lease, and streaming contracts in `smithy.http` are consumed by the client runtime and provider integrations, and its `smithy.transport` adapter is handed to a client at construction.
     - The spec owns streaming/checksum and native transport contracts and defines head/upload/body cancellation, abandonment, saturation, proxy, timeout, and disposal cases.
   - [ ] `smithy-nupp-rewrite-design-provider` Write the AWS provider design (AR3, AR4, AR6, AR7, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-provider.md`
@@ -549,7 +578,7 @@ reverted without deleting landed SDK code or GitHub history.
     - The spec extends the checkpointed slice across the supported runtime surface without adding a dynamic-only protocol, retry, endpoint, auth, or error path.
   - [ ] `smithy-nupp-rewrite-design-codegen` Write the generator and generated-client design (AR1, AR2, AR3, AR5, AR7, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-codegen.md`
-    - Door: one-way: its exported integration SPI, manifest, generated model, and generated client surfaces are consumed by provider plugins, service packages, and users.
+    - Door: one-way: its exported integration SPI, manifest, generated model, and generated client surfaces are consumed by codegen integrations, including the provider's, whose package the codegen design names, by service packages, and by users.
     - The spec owns generation, symbols/types, generated models/clients, pagination, and waiters and proves the generated projection consumes the already checkpointed dynamic/runtime contracts.
   - [ ] `smithy-nupp-rewrite-design-release` Write the packaging and compatibility design (AR6, AR7, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-release.md`
