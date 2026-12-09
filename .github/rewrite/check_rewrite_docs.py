@@ -104,7 +104,7 @@ SUBHEADING = re.compile(r"^ {0,3}###\s")
 ATX_HEADING = re.compile(
     r"^(?P<indent> {0,3})(?P<marks>#{1,6})(?P<body>(?:[ \t]+.*)?)$"
 )
-FENCE_OPEN = re.compile(r"^(?P<indent> *)(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
+FENCE_OPEN = re.compile(r"^(?P<indent>[ \t]*)(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
 BLOCK_BOUNDARY = "\0block-boundary"
 THEMATIC_BREAK = re.compile(
     r"^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$"
@@ -135,7 +135,7 @@ def open_fence(
     """Return a fenced-code opener's marker, length and container indent."""
     offset = content_start or 0
     match = FENCE_OPEN.match(line[offset:])
-    absolute_indent = offset + len(match["indent"]) if match else -1
+    absolute_indent = offset + indent_columns(match["indent"])[0] if match else -1
     if not match:
         return None
     containers = [0, *list_content_indents]
@@ -165,10 +165,14 @@ def list_prefixes(
     while item := LIST_ITEM.match(line[offset:]):
         marker_indent = offset + len(item["indent"])
         marker = item["ordered"] or item["bullet"]
-        spacing = item["spacing"]
-        content_indent = offset + item.end()
+        raw_spacing = item["spacing"] or ""
+        padding = len(raw_spacing) if 1 <= len(raw_spacing) <= 4 else 1
+        spacing = " " * padding
+        content_indent = marker_indent + len(marker) + padding
         prefixes.append((marker_indent, marker, spacing, content_indent))
         offset = content_indent
+        if len(raw_spacing) > 4 or not raw_spacing:
+            break
     return prefixes
 
 
@@ -176,11 +180,12 @@ def closes_fence(line: str, fence: tuple[str, int, int]) -> bool:
     """Whether ``line`` closes ``fence`` under CommonMark's indentation rules."""
     marker, length, container_indent = fence
     match = re.fullmatch(
-        rf"(?P<indent> *){re.escape(marker)}{{{length},}}[ \t]*", line
+        rf"(?P<indent>[ \t]*){re.escape(marker)}{{{length},}}[ \t]*", line
     )
+    indent = indent_columns(match["indent"])[0] if match else -1
     return bool(
         match
-        and container_indent <= len(match["indent"]) <= container_indent + 3
+        and container_indent <= indent <= container_indent + 3
     )
 
 
@@ -221,6 +226,20 @@ def block_quote_line(
     return indent, line[offset + 1 :].lstrip(" \t")
 
 
+def quote_allows_lazy(content: str) -> bool:
+    """Whether quote content starts a paragraph that can continue lazily."""
+    if not content:
+        return False
+    indent, _ = indent_columns(content)
+    return not (
+        indent >= 4
+        or atx_heading(content)
+        or block_boundary_indent(content) is not None
+        or open_fence(content, [])
+        or list_prefixes(content, [])
+    )
+
+
 def markdown_lines(text: str) -> list[tuple[int, str]]:
     """Numbered Markdown lines outside fenced code blocks."""
     result: list[tuple[int, str]] = []
@@ -231,6 +250,7 @@ def markdown_lines(text: str) -> list[tuple[int, str]]:
     can_start_indented = True
     lazy_quote = False
     for number, line in enumerate(text.splitlines(), start=1):
+        line = line.expandtabs(4)
         indent, _ = indent_columns(line)
         if indented_code_base is not None:
             if not line.strip() or indent >= indented_code_base + 4:
@@ -248,17 +268,32 @@ def markdown_lines(text: str) -> list[tuple[int, str]]:
                 previous_blank = not line.strip()
                 continue
             fence = None
-        if quote := block_quote_line(line, list_content_indents):
+        marker_prefixes = list_prefixes(line, list_content_indents)
+        marker_content_start = marker_prefixes[-1][3] if marker_prefixes else None
+        quote = block_quote_line(line, list_content_indents)
+        if quote is None and marker_content_start is not None:
+            nested = block_quote_line(line[marker_content_start:], [0])
+            if nested:
+                quote = (marker_content_start + nested[0], nested[1])
+        if quote:
             quote_indent, quote_content = quote
             while (
                 list_content_indents
                 and quote_indent < list_content_indents[-1]
             ):
                 list_content_indents.pop()
+            for marker_indent, marker, spacing, content_indent in marker_prefixes:
+                while (
+                    list_content_indents
+                    and marker_indent < list_content_indents[-1]
+                ):
+                    list_content_indents.pop()
+                list_content_indents.append(content_indent)
+                result.append((number, " " * marker_indent + marker + spacing))
             result.append((number, " " * quote_indent + BLOCK_BOUNDARY))
             previous_blank = False
             can_start_indented = True
-            lazy_quote = bool(quote_content)
+            lazy_quote = quote_allows_lazy(quote_content)
             continue
         if lazy_quote:
             lazy_prefixes = list_prefixes(line, list_content_indents)
@@ -302,6 +337,17 @@ def markdown_lines(text: str) -> list[tuple[int, str]]:
                 previous_blank = False
                 continue
         content_start = prefixes[-1][3] if prefixes else None
+        if content_start is not None:
+            content_indent, _ = indent_columns(line[content_start:])
+            if content_indent >= 4:
+                for marker_indent, marker, spacing, _ in prefixes:
+                    result.append(
+                        (number, " " * marker_indent + marker + spacing)
+                    )
+                indented_code_base = content_start
+                previous_blank = False
+                can_start_indented = False
+                continue
         if opening := open_fence(line, list_content_indents, content_start):
             if prefixes:
                 for indent, marker, spacing, _ in prefixes:
@@ -561,6 +607,12 @@ def check_breaking_reports(
 ) -> None:
     """Check each report.md, and with ``listed`` that specs list its decisions."""
     reports_root = folder / "breaking-changes"
+    for summary in sorted(reports_root.rglob("report.md")):
+        if not summary.with_name("report.json").is_file():
+            problems.append(
+                f"{summary}: has no report.json beside it; generated summaries "
+                "must keep their source report"
+            )
     for path in sorted(reports_root.rglob("report.json")):
         if reports_root not in path.parents:
             continue
@@ -611,7 +663,7 @@ TASK_SLUG = re.compile(r"^\s*- \[[ xX]\] `(?P<slug>[^`]+)`")
 REQUIREMENT = re.compile(r"^ {0,3}###\s+Requirement\s+AR(?P<n>\d+)\b")
 LIST_ITEM = re.compile(
     r"^(?P<indent> {0,3})(?:(?P<ordered>\d{1,9}[.)])|(?P<bullet>[-+*]))"
-    r"(?P<spacing>[ \t]{1,4})"
+    r"(?P<spacing>[ \t]+|$)"
 )
 REQUIREMENT_CITE = re.compile(r"\bAR(?P<n>\d+)(?:\.(?P<m>\d+))?\b")
 DESIGN_SECTION = re.compile(r"^ {0,3}###\s+D(?P<n>\d+)\b")
@@ -970,8 +1022,6 @@ def check_files(path: Path, root: Path, problems: list[str]) -> None:
             problems.append(f"{path}:{number}: a {holds} lands with the spec")
         if holds == "generated" and lands == "spec":
             problems.append(f"{path}:{number}: a generator task lands generated output")
-        if lands != "spec":
-            continue
         relative = Path(files[0])
         target = (root / relative).resolve()
         try:
@@ -985,6 +1035,8 @@ def check_files(path: Path, root: Path, problems: list[str]) -> None:
             problems.append(
                 f"{path}:{number}: {files[0]} must be repository-relative"
             )
+            continue
+        if lands != "spec":
             continue
         if not target.is_file():
             problems.append(f"{path}:{number}: {files[0]} lands with the spec; add it to this PR")
