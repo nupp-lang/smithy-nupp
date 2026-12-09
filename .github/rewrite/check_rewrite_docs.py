@@ -105,6 +105,7 @@ ATX_HEADING = re.compile(
     r"^(?P<indent> {0,3})(?P<marks>#{1,6})(?P<body>(?:[ \t]+.*)?)$"
 )
 FENCE_OPEN = re.compile(r"^(?P<indent> *)(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
+BLOCK_BOUNDARY = "\0block-boundary"
 RECOMMENDATION = re.compile(r"^-\s+Recommendation:\s+(?:keep|soften)\b", re.I)
 DISPOSITION = re.compile(r"^Disposition:\s+(advance|rework|blocked)\s*$")
 INLINE_CODE = re.compile(r"`[^`\n]*`")
@@ -123,16 +124,14 @@ def atx_heading(line: str) -> tuple[int, str] | None:
 
 
 def open_fence(
-    line: str, list_content_indents: list[int]
+    line: str,
+    list_content_indents: list[int],
+    content_start: int | None = None,
 ) -> tuple[str, int, int] | None:
     """Return a fenced-code opener's marker, length and container indent."""
-    match = FENCE_OPEN.match(line)
-    absolute_indent = len(match["indent"]) if match else -1
-    if not match and (item := LIST_ITEM.match(line)):
-        content = line[item.end() :]
-        if content_match := FENCE_OPEN.match(content):
-            match = content_match
-            absolute_indent = item.end() + len(content_match["indent"])
+    offset = content_start or 0
+    match = FENCE_OPEN.match(line[offset:])
+    absolute_indent = offset + len(match["indent"]) if match else -1
     if not match:
         return None
     containers = [0, *list_content_indents]
@@ -148,6 +147,25 @@ def open_fence(
     if marker[0] == "`" and "`" in match["info"]:
         return None
     return marker[0], len(marker), container_indent
+
+
+def list_prefixes(
+    line: str, active_content_indents: list[int]
+) -> list[tuple[int, str, str, int]]:
+    """List-marker prefixes on a line, including nested markers."""
+    leading = len(line) - len(line.lstrip(" "))
+    bases = [0, *active_content_indents]
+    eligible = [base for base in bases if base <= leading <= base + 3]
+    offset = max(eligible) if eligible else 0
+    prefixes: list[tuple[int, str, str, int]] = []
+    while item := LIST_ITEM.match(line[offset:]):
+        marker_indent = offset + len(item["indent"])
+        marker = item["ordered"] or item["bullet"]
+        spacing = item["spacing"]
+        content_indent = offset + item.end()
+        prefixes.append((marker_indent, marker, spacing, content_indent))
+        offset = content_indent
+    return prefixes
 
 
 def closes_fence(line: str, fence: tuple[str, int, int]) -> bool:
@@ -180,19 +198,23 @@ def markdown_lines(text: str) -> list[tuple[int, str]]:
                 previous_blank = not line.strip()
                 continue
             fence = None
-        if item := LIST_ITEM.match(line):
-            indent = len(item["indent"])
-            while list_content_indents and indent < list_content_indents[-1]:
-                list_content_indents.pop()
-            marker = item["ordered"] or item["bullet"]
-            list_content_indents.append(
-                indent + len(marker) + len(item["spacing"])
-            )
+        prefixes = list_prefixes(line, list_content_indents)
+        if prefixes:
+            for indent, _, _, content_indent in prefixes:
+                while list_content_indents and indent < list_content_indents[-1]:
+                    list_content_indents.pop()
+                list_content_indents.append(content_indent)
         elif line.strip() and previous_blank:
             indent = len(line) - len(line.lstrip(" "))
             while list_content_indents and indent < list_content_indents[-1]:
                 list_content_indents.pop()
-        if opening := open_fence(line, list_content_indents):
+        content_start = prefixes[-1][3] if prefixes else None
+        if opening := open_fence(line, list_content_indents, content_start):
+            if prefixes:
+                for indent, marker, spacing, _ in prefixes:
+                    result.append((number, " " * indent + marker + spacing))
+            else:
+                result.append((number, " " * opening[2] + BLOCK_BOUNDARY))
             fence = opening
             previous_blank = False
             continue
@@ -703,29 +725,51 @@ def check_citations(
                 current = None
                 criterion_content_indent = None
                 other_list_content_indents = []
-            elif current is not None and (item := LIST_ITEM.match(line)):
-                indent = len(item["indent"])
-                marker = item["ordered"] or item["bullet"]
-                content_indent = indent + len(marker) + len(item["spacing"])
-                if item["bullet"]:
+            elif current is not None and (
+                prefixes := list_prefixes(
+                    line,
+                    [
+                        *other_list_content_indents,
+                        *(
+                            [criterion_content_indent]
+                            if criterion_content_indent is not None
+                            else []
+                        ),
+                    ],
+                )
+            ):
+                for indent, marker, _, content_indent in prefixes:
                     while (
                         other_list_content_indents
                         and indent < other_list_content_indents[-1]
                     ):
                         other_list_content_indents.pop()
-                    other_list_content_indents.append(content_indent)
-                else:
-                    while (
-                        other_list_content_indents
-                        and indent < other_list_content_indents[-1]
-                    ):
-                        other_list_content_indents.pop()
-                    if not other_list_content_indents:
-                        if criterion_content_indent is None:
-                            criterion_content_indent = content_indent
-                        if indent < criterion_content_indent:
-                            criteria[current] += 1
-                            criterion_content_indent = content_indent
+                    if marker[0].isdigit():
+                        if not other_list_content_indents:
+                            if criterion_content_indent is None:
+                                criterion_content_indent = content_indent
+                            if indent < criterion_content_indent:
+                                criteria[current] += 1
+                                criterion_content_indent = content_indent
+                    else:
+                        if (
+                            criterion_content_indent is not None
+                            and indent < criterion_content_indent
+                        ):
+                            criterion_content_indent = None
+                        other_list_content_indents.append(content_indent)
+            elif current is not None and BLOCK_BOUNDARY in line:
+                indent = len(line) - len(line.lstrip(" "))
+                while (
+                    other_list_content_indents
+                    and indent < other_list_content_indents[-1]
+                ):
+                    other_list_content_indents.pop()
+                if (
+                    criterion_content_indent is not None
+                    and indent < criterion_content_indent
+                ):
+                    criterion_content_indent = None
             elif current is not None and line.strip() and previous_blank:
                 indent = len(line) - len(line.lstrip(" "))
                 while (
@@ -788,7 +832,20 @@ def check_files(path: Path, root: Path, problems: list[str]) -> None:
             problems.append(f"{path}:{number}: a generator task lands generated output")
         if lands != "spec":
             continue
-        target = root / files[0]
+        relative = Path(files[0])
+        target = (root / relative).resolve()
+        try:
+            target.relative_to(root.resolve())
+        except ValueError:
+            problems.append(
+                f"{path}:{number}: {files[0]} must stay inside the repository"
+            )
+            continue
+        if relative.is_absolute() or ".." in relative.parts:
+            problems.append(
+                f"{path}:{number}: {files[0]} must be repository-relative"
+            )
+            continue
         if not target.is_file():
             problems.append(f"{path}:{number}: {files[0]} lands with the spec; add it to this PR")
             continue
