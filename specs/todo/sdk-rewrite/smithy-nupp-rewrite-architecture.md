@@ -304,8 +304,7 @@ reviewed spec revision or the manual release issue.
 ## Tasks
 
 - [x] `smithy-nupp-rewrite-design-segment` Import the completed segment design (AR1, AR2, AR4, AR5)
-  - Writes spec: `specs/done/sdk-rewrite/smithy-nupp-rewrite-design-segment.md`
-  - The projected segment spec records t01 through t07b and their landed evidence.
+  - `specs/done/sdk-rewrite/smithy-nupp-rewrite-design-segment.md` records t01 through t07b and their landed evidence.
 - [x] `smithy-nupp-rewrite-design-continuation` Import the vertical-segment phases (AR1, AR2, AR3, AR4, AR5, AR6)
   - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-continuation.md`
   - The projected continuation spec records landed t08b and opens t09b through t16b.
