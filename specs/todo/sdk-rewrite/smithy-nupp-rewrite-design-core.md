@@ -35,7 +35,7 @@ This design owns the core areas in the architecture's
 `## Major component contracts`: `model-ingestion`, `runtime-schemas`,
 `runtime-values`, `http-message-primitives`, `codec-primitives`,
 `protocol-implementations` and `testing-conformance`. It carries reference
-mappings R1 and R2 and the protocol half of R3. It owns the codec's
+mappings R1, R2 and R11 and the protocol half of R3. It owns the codec's
 `JsonCodec` schema extension and no HTTP binding extension: both binding
 extension families, `HttpBindingSerializer` and `HttpBindingDeserializer`
 belong to `smithy-nupp-rewrite-design-binding`, and the segment design
@@ -229,18 +229,29 @@ a module of `smithy-client`. `smithy.client` and `smithy.client.http`
 export the moved names, `smithy.binding` exports `HttpBindingClientProtocol`
 and `HttpBindingFactory`, and `smithy.aws` exports `RestJsonClientProtocol`.
 `smithy.protocol` is removed, and `smithy-codec` keeps only `smithy.codec`,
-which no longer needs the `smithy-endpoints` source root.
+whose source roots shrink to `smithy-model` and `smithy-schema`: it drops
+`smithy-http` and `smithy-endpoints`, which only `smithy.protocol` needed.
 
 The package graph stays acyclic with one order change: `smithy-client`
 builds before `smithy-binding`, because the binding package now imports
 `smithy.client`.
 
+The edges below use the architecture's `## Dependency direction` key,
+`A -> B`: B imports A, with the left side exactly B's `src_roots` in
+`scripts/bootstrap.sh` once the move lands. The move changes only these
+lines; every other package keeps its roots.
+
 ```text
-smithy.codec    -> smithy.schema
-smithy.client   -> smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.codec
-smithy.binding  -> smithy.client and the packages it imports
-smithy.aws      -> smithy.binding, smithy.client and the packages they import
+smithy.model, smithy.schema -> smithy.codec
+smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.codec -> smithy.client
+smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.codec, smithy.client -> smithy.binding
+smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.codec, smithy.binding, smithy.client -> smithy.aws
 ```
+
+`smithy-conformance`'s test roots, which the runner task points at the
+landed restJson1 protocol in `smithy-codec`, move with it: after the move
+they hold `smithy-aws` and the packages it imports, so the test-only
+invoker builds on `RestJsonClientProtocol`.
 
 The fixed order in `scripts/bootstrap.sh` and `scripts/check-all.sh`
 becomes `smithy-model smithy-compat smithy-schema smithy-http smithy-codec
@@ -273,9 +284,9 @@ for every case before and after the move.
   `smithy.client` or `smithy.binding`.
 - `smithy.client` may not import `smithy.binding` or `smithy.dynamic`.
 
-The move changes the architecture's `## Components`,
-`## Dependency direction` and mapping R3. That edit is proposed on the
-architecture's parent issue, #27, and this spec merges after it.
+The architecture already places the protocols this way: #55 (`24a693b`)
+revised its `## Components`, `## Dependency direction`, mappings R3 and R11
+and `## Major component contracts` to match this decision.
 
 ### D7 JsonSettings
 
@@ -372,7 +383,8 @@ D7 revisions add no state and change no lifetime.
 | `InMemoryTransport`, `ScriptedExchange` | core (landed) | runner, segment, client and transport tests |
 
 Proposed architecture edits, which belong in a revision of
-`smithy-nupp-rewrite-architecture` and are not decided here:
+`smithy-nupp-rewrite-architecture` and are not decided here. They are
+posted on #27; the protocol placement of §D8 already merged in #55.
 
 - `## Runtime schemas` says `smithy.schema` owns an interned `ShapeId`.
   The landed `ShapeId` lives in `smithy.model` with text equality, as
@@ -387,8 +399,6 @@ Proposed architecture edits, which belong in a revision of
   The core keeps the landed signature without one. `ClientProtocol` now
   lives in `smithy.client`, so the client design, which owns the
   invocation context, may add it as a revision of this contract.
-- The protocol package move of §D8, for `## Components`,
-  `## Dependency direction` and mapping R3, proposed on issue #27.
 - `model-ingestion` reads Smithy JSON AST only; the IDL is not supported.
   The edit states that JSON AST is the preview's model input format.
 
@@ -528,7 +538,7 @@ PRs: split
   - [ ] `smithy-nupp-rewrite-core-protocol-move` Move the protocols to Smithy-Java's packages (AR2, AR4, AR7, §D8)
     - Door: one-way: `smithy.protocol` is removed, its names become exports of `smithy.client`, `smithy.client.http`, `smithy.binding` and `smithy.aws`, and `RestJsonClientProtocol` replaces `RestJson1Protocol`; every client, binding and provider imports them from there.
     - Each symbol moves to the package and module the D8 table names, with its D6 signature unchanged except the rename; `packages/smithy-codec/src/smithy/protocol/` is gone, and the restJson1 and registry tests and `tests/fixtures/restjson1.json` move with their code.
-    - `scripts/bootstrap.sh`, `scripts/test-bootstrap.sh` and `scripts/check-all.sh` use the D8 package order and source roots, `sh scripts/bootstrap.sh --verify` passes, and the `surface.json` of each touched package is regenerated.
+    - `scripts/bootstrap.sh`, `scripts/test-bootstrap.sh` and `scripts/check-all.sh` use the D8 package order and source roots: `smithy-codec` roots only `smithy-model` and `smithy-schema`, `smithy-binding` adds `smithy-client`, and `smithy-conformance`'s test roots reach `smithy-aws`; `sh scripts/bootstrap.sh --verify` passes, and the `surface.json` of each touched package is regenerated.
     - `packages/smithy-compat/src/smithy/compat/boundaries.nupp` adds the two D8 rules with failing fixtures, and the compat `verify` command passes.
     - Scope `core.restjson1` reports the same status for every case as before the move, through the test-only invoker now built on `RestJsonClientProtocol`, and `sh scripts/check-all.sh` passes.
-    - It proves the protocol half of mapping R3 and decision D5. Rollback reverts this PR alone, since no later task builds on the new packages before it merges.
+    - It proves mapping R11, the protocol half of mapping R3, and decision D5. Rollback reverts this PR alone, since no later task builds on the new packages before it merges.
