@@ -106,6 +106,10 @@ ATX_HEADING = re.compile(
 )
 FENCE_OPEN = re.compile(r"^(?P<indent> *)(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
 BLOCK_BOUNDARY = "\0block-boundary"
+THEMATIC_BREAK = re.compile(
+    r"^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$"
+)
+BLOCK_QUOTE = re.compile(r"^ {0,3}>")
 RECOMMENDATION = re.compile(r"^-\s+Recommendation:\s+(?:keep|soften)\b", re.I)
 DISPOSITION = re.compile(r"^Disposition:\s+(advance|rework|blocked)\s*$")
 INLINE_CODE = re.compile(r"`[^`\n]*`")
@@ -178,6 +182,17 @@ def closes_fence(line: str, fence: tuple[str, int, int]) -> bool:
         match
         and container_indent <= len(match["indent"]) <= container_indent + 3
     )
+
+
+def block_boundary_indent(line: str) -> int | None:
+    """Return the indent when a block ends a surrounding list item."""
+    if (
+        BLOCK_BOUNDARY in line
+        or THEMATIC_BREAK.match(line)
+        or BLOCK_QUOTE.match(line)
+    ):
+        return len(line) - len(line.lstrip(" "))
+    return None
 
 
 def markdown_lines(text: str) -> list[tuple[int, str]]:
@@ -726,6 +741,19 @@ def check_citations(
                 criterion_content_indent = None
                 other_list_content_indents = []
             elif current is not None and (
+                boundary_indent := block_boundary_indent(line)
+            ) is not None:
+                while (
+                    other_list_content_indents
+                    and boundary_indent < other_list_content_indents[-1]
+                ):
+                    other_list_content_indents.pop()
+                if (
+                    criterion_content_indent is not None
+                    and boundary_indent < criterion_content_indent
+                ):
+                    criterion_content_indent = None
+            elif current is not None and (
                 prefixes := list_prefixes(
                     line,
                     [
@@ -758,18 +786,6 @@ def check_citations(
                         ):
                             criterion_content_indent = None
                         other_list_content_indents.append(content_indent)
-            elif current is not None and BLOCK_BOUNDARY in line:
-                indent = len(line) - len(line.lstrip(" "))
-                while (
-                    other_list_content_indents
-                    and indent < other_list_content_indents[-1]
-                ):
-                    other_list_content_indents.pop()
-                if (
-                    criterion_content_indent is not None
-                    and indent < criterion_content_indent
-                ):
-                    criterion_content_indent = None
             elif current is not None and line.strip() and previous_blank:
                 indent = len(line) - len(line.lstrip(" "))
                 while (
