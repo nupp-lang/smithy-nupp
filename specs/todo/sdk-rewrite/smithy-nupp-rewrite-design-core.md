@@ -47,6 +47,11 @@ Files in core packages that belong to other areas stay with their owners:
 `packages/smithy-endpoints` belongs to the endpoints design. This design
 neither changes nor re-owns them.
 
+`protocol-implementations` stays owned here wherever its code lives. After
+§D8 its modules sit in `smithy-client`, `smithy-binding` and `smithy-aws`;
+owning those modules does not make this design an owner of the client,
+binding or provider areas, whose designs add their own modules beside them.
+
 ### D1 Landed contract audit
 
 Each row records the area's landed source, its verdict against the
@@ -61,7 +66,7 @@ stub for it.
 | `runtime-values` | `packages/smithy-schema/src/smithy/schema/value.nupp`, `document.nupp`, `serialization.nupp` | PR #15; value, document and redaction tests | Unchanged |
 | `http-message-primitives` | `packages/smithy-http/src/smithy/http/request.nupp`, `response.nupp`, `headers.nupp`, `body.nupp`, `testing/memory.nupp` | PR #17; body, headers and memory tests | Unchanged |
 | `codec-primitives` | `packages/smithy-codec/src/smithy/codec/codec.nupp`, `json.nupp` | PR #23; JSON codec tests and `bench/jsoncodec.bench.nupp` | Revised: `JsonPolicy` is Smithy-Java's `JsonSettings` (§D7) |
-| `protocol-implementations` | `packages/smithy-codec/src/smithy/protocol/` (`ClientProtocol`, `HttpClientProtocol`, `HttpBindingClientProtocol`, `HttpErrorDeserializer`, `RestJson1Protocol`, `ProtocolRegistry`) | PR #23; restJson1 and registry tests over `tests/fixtures/restjson1.json` | Revised: operation type, `payloadCodec` and the restJson1 protocol's name (§D6) |
+| `protocol-implementations` | `packages/smithy-codec/src/smithy/protocol/` (`ClientProtocol`, `HttpClientProtocol`, `HttpBindingClientProtocol`, `HttpErrorDeserializer`, `RestJson1Protocol`, `ProtocolRegistry`) | PR #23; restJson1 and registry tests over `tests/fixtures/restjson1.json` | Revised: operation type and `payloadCodec` (§D6); package placement and the restJson1 protocol's name (§D8) |
 | `testing-conformance` | `packages/smithy-conformance/nupp.lua` only | No source landed | Missing: the oracle (§D2, §D3, §D4) |
 
 The audit found these landed choices that match Smithy-Java and the
@@ -144,10 +149,10 @@ a list of mismatches, empty on a match, instead of throwing.
 type, so `smithy.conformance` imports only `smithy.model`, `smithy.schema`
 and `smithy.http`. Its one production invoker is the segment's binding of
 `DynamicClient` over `ClientPipeline.execute`; this design's tests use a
-test-only invoker over `RestJson1Protocol` and `InMemoryTransport` in
+test-only invoker over the landed restJson1 protocol and `InMemoryTransport` in
 `packages/smithy-conformance/tests/helpers/`, which no production code
 imports; the runner task gives `smithy-conformance` those helpers and the
-`smithy-endpoints` and `smithy-codec` sources as test roots in
+sources the restJson1 protocol needs as test roots in
 `scripts/bootstrap.sh`, which the boundary check does not scan as source.
 
 The runner task adds one rule to `defaults()` in
@@ -193,19 +198,84 @@ end
 -- isSuccess, createRequest, deserializeResponse and createError take
 -- schema.ApiOperation in place of schema.OperationSchema.
 -- HttpErrorDeserializer.createError takes schema.ApiOperation.
-
-export record RestJsonClientProtocol is HttpBindingClientProtocol
-    constructor(self, codec: Codec, bindings: HttpBindingFactory, requestIdHeader: string?)
-    function errorCode(headers: http.Headers, body: schema.Document?): string?
-end
 ```
 
 `deserializeResponse` reads `operation:outputBuilder()` where the landed
 code took a `builder` argument, as Smithy-Java's protocol does; a nil
 builder reads a Document, as the landed nil `builder` did.
-`RestJsonClientProtocol` is Smithy-Java's name for the landed
-`RestJson1Protocol`, with the same behavior. `smithy.protocol` exports it
-and no longer exports `RestJson1Protocol`.
+`RestJson1Protocol` keeps its name and constructor in this revision, with
+its `createRequest` and `deserializeResponse` taking `schema.ApiOperation`;
+§D8 moves and renames it.
+
+### D8 Protocol package placement
+
+Decision, made by the owner on PR #54: the protocol code moves out of
+`smithy.protocol` in `packages/smithy-codec` into the Nupp packages that
+match Smithy-Java's modules. The codec contracts stay where Smithy-Java's
+`core` keeps them.
+
+| Smithy-Java module and symbols | Nupp package and module | Symbols that move there |
+| --- | --- | --- |
+| `client-core`: `ClientProtocol`, `ClientProtocolFactory` | `smithy-client`, `smithy.client.protocol` | `ClientProtocol`, `ProtocolError`, `ProtocolFailure`, `ProtocolRegistry` |
+| `client-http`: `HttpClientProtocol`, `HttpErrorDeserializer`, `AmznErrorHeaderExtractor` | `smithy-client`, `smithy.client.http` | `HttpClientProtocol`, `HttpErrorDeserializer`, `HeaderErrorExtractor`, `AmznErrorHeaderExtractor`, `ErrorPayloadParser` |
+| `client-http-binding`: `HttpBindingClientProtocol`, beside `http-binding` | `smithy-binding`, `smithy.binding.protocol` | `HttpBindingClientProtocol`, `HttpBindingFactory` |
+| `aws-client-restjson`: `RestJsonClientProtocol` | `smithy-aws`, `smithy.aws.restjson` | `RestJsonClientProtocol`, renamed from `RestJson1Protocol` |
+| `core` serde `Codec` and `ShapeSerializer`; `json-codec` `JsonCodec` | `smithy-schema` and `smithy-codec`, unchanged | none |
+
+`client-http` gets no package of its own: the architecture lists none, and
+`smithy-http` cannot hold it, because `HttpClientProtocol` implements
+`ClientProtocol` in `smithy-client`, which imports `smithy-http`. So it is
+a module of `smithy-client`. `smithy.client` and `smithy.client.http`
+export the moved names, `smithy.binding` exports `HttpBindingClientProtocol`
+and `HttpBindingFactory`, and `smithy.aws` exports `RestJsonClientProtocol`.
+`smithy.protocol` is removed, and `smithy-codec` keeps only `smithy.codec`,
+which no longer needs the `smithy-endpoints` source root.
+
+The package graph stays acyclic with one order change: `smithy-client`
+builds before `smithy-binding`, because the binding package now imports
+`smithy.client`.
+
+```text
+smithy.codec    -> smithy.schema
+smithy.client   -> smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.codec
+smithy.binding  -> smithy.client and the packages it imports
+smithy.aws      -> smithy.binding, smithy.client and the packages they import
+```
+
+The fixed order in `scripts/bootstrap.sh` and `scripts/check-all.sh`
+becomes `smithy-model smithy-compat smithy-schema smithy-http smithy-codec
+smithy-endpoints smithy-client smithy-binding smithy-dynamic
+smithy-transport smithy-aws smithy-endpoint-compiler smithy-codegen
+smithy-conformance`. `smithy.client` imports neither `smithy.binding` nor
+`smithy.aws`, and no generic package gains an import of `smithy.aws`.
+
+`HttpBindingFactory` moves unchanged as the seam between
+`HttpBindingClientProtocol` and the binding code. Smithy-Java's
+`HttpBindingClientProtocol` holds an `HttpBinding` from `http-binding`
+directly. `HttpBinding` and its serializers belong to
+`http-bindings-schema-extensions`, so the segment design, the first to
+build binding code, replaces `HttpBindingFactory` with `HttpBinding` inside
+`smithy.binding`; this design defines no binding symbol.
+
+Rationale: Smithy-Java is the structural reference (AR2.2), and the landed
+placement in `smithy-codec` existed only because that package builds
+before `smithy-binding`. Rejected alternative: keep `smithy.protocol` in
+`smithy-codec` behind `HttpBindingFactory` and record the difference; it
+splits a protocol from its binding code and puts an AWS protocol in a
+generic package. Consequence: `smithy.binding` depends on `smithy.client`,
+a restJson1 client needs `smithy-aws`, and the generic `DynamicClient`
+receives its protocol through a `ProtocolRegistry` it is given, never by
+importing `smithy.aws`. Validation: the `smithy.compat` boundary check
+gains the rules below, and scope `core.restjson1` reports the same status
+for every case before and after the move.
+
+- `smithy.codec` may not import `smithy.http`, `smithy.endpoints`,
+  `smithy.client` or `smithy.binding`.
+- `smithy.client` may not import `smithy.binding` or `smithy.dynamic`.
+
+The move changes the architecture's `## Components`,
+`## Dependency direction` and mapping R3. That edit is proposed on the
+architecture's parent issue, #27, and this spec merges after it.
 
 ### D7 JsonSettings
 
@@ -293,8 +363,9 @@ D7 revisions add no state and change no lifetime.
 | Exchanged type or contract | Producer | Consumer |
 | --- | --- | --- |
 | `ApiOperation`, `ApiService` | core (§D5); generated operations from the codegen design | protocols (§D6), binding, client pipeline, dynamic client |
-| `ClientProtocol`, `HttpBindingFactory` | core (§D6) | binding implements `HttpBindingFactory`; the client pipeline calls `ClientProtocol` |
-| `RestJsonClientProtocol` | core (§D6) | segment, dynamic and generated clients, through `ProtocolRegistry` |
+| `ClientProtocol`, `ProtocolRegistry` in `smithy.client` | core (§D6, §D8) | the client pipeline calls `ClientProtocol`; clients select through `ProtocolRegistry` |
+| `HttpBindingClientProtocol`, `HttpBindingFactory` in `smithy.binding` | core (§D8) | the segment replaces `HttpBindingFactory` with the binding area's `HttpBinding` |
+| `RestJsonClientProtocol` in `smithy.aws` | core (§D8) | segment, dynamic and generated clients, through a `ProtocolRegistry` the provider builds |
 | `JsonSettings`, `JsonCodec` | core (§D7) | protocols and binding |
 | `OperationInvoker`, `InvocationRequest`, `InvocationOutcome` | core (§D4) | segment binds `DynamicClient` over `ClientPipeline.execute` |
 | `ProtocolTestRunner`, `ProtocolTestReport` | core (§D4) | segment `segment.*` scopes, the checkpoint, `assess-sdk-behavior` |
@@ -312,18 +383,12 @@ Proposed architecture edits, which belong in a revision of
   `ScriptedTransport`; the landed scripted transport is
   `smithy.http.testing.memory.InMemoryTransport`. The edit uses the landed
   name.
-- Smithy-Java places `HttpBindingClientProtocol` beside `HttpBinding` in
-  `client-http-binding` and `RestJsonClientProtocol` in
-  `aws-client-restjson`. The landed protocols sit in `smithy.protocol`
-  inside `packages/smithy-codec` and reach the binding through
-  `HttpBindingFactory`, because `smithy-codec` builds before
-  `smithy-binding`. The edit records this as a decision with that reason,
-  or moves the protocols; the package move is a one-way door for the
-  binding design.
 - Smithy-Java's `ClientProtocol.createRequest` takes a client `Context`.
-  `smithy.protocol` cannot import `smithy.client` under
-  `## Dependency direction`, so per-call values reach a protocol only
-  through its arguments. The edit records this as a decision.
+  The core keeps the landed signature without one. `ClientProtocol` now
+  lives in `smithy.client`, so the client design, which owns the
+  invocation context, may add it as a revision of this contract.
+- The protocol package move of §D8, for `## Components`,
+  `## Dependency direction` and mapping R3, proposed on issue #27.
 - `model-ingestion` reads Smithy JSON AST only; the IDL is not supported.
   The edit states that JSON AST is the preview's model input format.
 
@@ -348,9 +413,14 @@ Proposed architecture edits, which belong in a revision of
   generated-style operation answer every method alike for the same model;
   `idempotencyTokenMember` and the stream members find and miss as the
   traits say.
-- Protocol revision (§D6): the landed restJson1 tests pass through
-  `RestJsonClientProtocol` with `ApiOperation`; `payloadCodec` returns the
-  JSON codec; the `core.restjson1` scope gives the same statuses before and
+- Protocol revision (§D6): the landed restJson1 tests pass with
+  `ApiOperation`; `payloadCodec` returns the JSON codec; the
+  `core.restjson1` scope gives the same statuses before and after.
+- Protocol move (§D8): the moved restJson1 and registry tests pass in
+  their new packages through `RestJsonClientProtocol`; the boundary check
+  fails a fixture where `smithy.client` imports `smithy.binding` and one
+  where `smithy.codec` imports `smithy.client`; `smithy.protocol` no longer
+  resolves; the `core.restjson1` scope gives the same statuses before and
   after.
 - JsonSettings (§D7): the landed JSON codec tests pass with `JsonSettings`
   and the default values are unchanged.
@@ -387,8 +457,8 @@ the oracle runs only through an injected invoker whose production binding
 is `DynamicClient` over `ClientPipeline.execute`, and `ApiOperation` is the
 one operation view both client kinds pass to protocols. D4 (schema-owned
 extensions): no task adds a cache outside a schema extension. D5 (binding
-wraps codecs): protocols keep reaching bindings only through
-`HttpBindingFactory`. Requirements AR1, AR2, AR4, AR6, AR7 and AR8, as
+wraps codecs): `HttpBindingClientProtocol` sits with the binding code and
+passes its codec to it, as Smithy-Java's does (§D8). Requirements AR1, AR2, AR4, AR6, AR7 and AR8, as
 `## Requirements` maps them.
 
 ## Task order
@@ -399,14 +469,19 @@ so they run in parallel, and the runner needs both. The corrections run
 after the oracle so that the protocol revision is proved by the
 `core.restjson1` scope before and after its change. `ApiOperation` and
 `JsonSettings` touch different packages and run in parallel; the protocol
-revision needs `ApiOperation`. The segment's first implementation leaf
+revision needs `ApiOperation`. The package move comes last so that it is a
+pure relocation of reviewed signatures, proved by the same
+`core.restjson1` statuses, and it lands before the segment builds any
+binding, client or `smithy-aws` code, which the segment's
+`Depends on spec:` on this spec guarantees. The segment's first implementation leaf
 waits on this whole spec through `Depends on spec:`, so it builds on the
 revised protocol contract, not the landed one.
 
 ## Breaking changes from previous version
 
 None. Smithy Nupp has no released version, so the renames of
-`JsonPolicy` and `RestJson1Protocol` and the protocol signature changes
+`JsonPolicy` and `RestJson1Protocol`, the protocol signature changes and
+the removal of `smithy.protocol`
 break no published surface; each is recorded in `## Symbols and signatures`
 and moves the next `0.y` minor under the architecture's compatibility
 policy.
@@ -445,8 +520,15 @@ PRs: split
       - The landed JSON codec and restJson1 tests pass unchanged in behavior, and `sh scripts/pkg.sh smithy-codec test` passes.
       - The JSON codec benchmark is not rerun: no algorithm changes. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-core-protocol-contract` Revise the protocol contract to Smithy-Java's shape (AR2, AR3, AR7, §D6)
-    - Door: one-way: `ClientProtocol`, `HttpBindingFactory` and `HttpErrorDeserializer` signatures change, and `RestJsonClientProtocol` replaces the export `RestJson1Protocol`; binding, client, dynamic and generated code call them.
-    - The signatures in D6 replace the landed ones, `payloadCodec` moves to `ClientProtocol`, `deserializeResponse` reads `operation:outputBuilder()`, and `packages/smithy-codec/surface.json` is regenerated.
-    - The test-only oracle invoker uses `RestJsonClientProtocol`, and scope `core.restjson1` reports the same status for every case as before the change.
+    - Door: one-way: `ClientProtocol`, `HttpBindingFactory`, `HttpBindingClientProtocol` and `HttpErrorDeserializer` signatures change; binding, client, dynamic and generated code call them.
+    - The signatures in D6 replace the landed ones in place in `smithy.protocol`, `payloadCodec` moves to `ClientProtocol`, `deserializeResponse` reads `operation:outputBuilder()`, and `packages/smithy-codec/surface.json` is regenerated.
+    - Scope `core.restjson1` reports the same status for every case as before the change, through the test-only oracle invoker.
     - The landed restJson1 and registry tests pass through the new signatures, and `sh scripts/pkg.sh smithy-codec test` and `sh scripts/pkg.sh smithy-conformance test` pass.
-    - It proves mapping R2 and the protocol half of R3; rollback reverts this PR alone.
+    - It proves mapping R2; rollback reverts this PR alone.
+  - [ ] `smithy-nupp-rewrite-core-protocol-move` Move the protocols to Smithy-Java's packages (AR2, AR4, AR7, §D8)
+    - Door: one-way: `smithy.protocol` is removed, its names become exports of `smithy.client`, `smithy.client.http`, `smithy.binding` and `smithy.aws`, and `RestJsonClientProtocol` replaces `RestJson1Protocol`; every client, binding and provider imports them from there.
+    - Each symbol moves to the package and module the D8 table names, with its D6 signature unchanged except the rename; `packages/smithy-codec/src/smithy/protocol/` is gone, and the restJson1 and registry tests and `tests/fixtures/restjson1.json` move with their code.
+    - `scripts/bootstrap.sh`, `scripts/test-bootstrap.sh` and `scripts/check-all.sh` use the D8 package order and source roots, `sh scripts/bootstrap.sh --verify` passes, and the `surface.json` of each touched package is regenerated.
+    - `packages/smithy-compat/src/smithy/compat/boundaries.nupp` adds the two D8 rules with failing fixtures, and the compat `verify` command passes.
+    - Scope `core.restjson1` reports the same status for every case as before the move, through the test-only invoker now built on `RestJsonClientProtocol`, and `sh scripts/check-all.sh` passes.
+    - It proves the protocol half of mapping R3 and decision D5. Rollback reverts this PR alone, since no later task builds on the new packages before it merges.
