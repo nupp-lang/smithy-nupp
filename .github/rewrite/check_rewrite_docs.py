@@ -202,6 +202,7 @@ def markdown_lines(text: str) -> list[tuple[int, str]]:
     indented_code_base: int | None = None
     list_content_indents: list[int] = []
     previous_blank = False
+    can_start_indented = True
     for number, line in enumerate(text.splitlines(), start=1):
         indent = len(line) - len(line.lstrip(" "))
         if indented_code_base is not None:
@@ -213,12 +214,20 @@ def markdown_lines(text: str) -> list[tuple[int, str]]:
             if closes_fence(line, fence):
                 fence = None
                 previous_blank = False
+                can_start_indented = True
                 continue
             container_indent = fence[2]
             if not line.strip() or container_indent == 0 or indent >= container_indent:
                 previous_blank = not line.strip()
                 continue
             fence = None
+        if BLOCK_QUOTE.match(line):
+            while list_content_indents and indent < list_content_indents[-1]:
+                list_content_indents.pop()
+            result.append((number, " " * indent + BLOCK_BOUNDARY))
+            previous_blank = False
+            can_start_indented = True
+            continue
         heading = atx_heading(line)
         boundary_indent = block_boundary_indent(line)
         if heading or boundary_indent is not None:
@@ -234,7 +243,7 @@ def markdown_lines(text: str) -> list[tuple[int, str]]:
         elif line.strip() and previous_blank:
             while list_content_indents and indent < list_content_indents[-1]:
                 list_content_indents.pop()
-        if line.strip() and (previous_blank or not result):
+        if line.strip() and can_start_indented:
             containers = [0, *list_content_indents]
             code_base = max(base for base in containers if base <= indent)
             if indent >= code_base + 4:
@@ -250,9 +259,13 @@ def markdown_lines(text: str) -> list[tuple[int, str]]:
                 result.append((number, " " * opening[2] + BLOCK_BOUNDARY))
             fence = opening
             previous_blank = False
+            can_start_indented = False
             continue
         result.append((number, line))
         previous_blank = not line.strip()
+        can_start_indented = (
+            previous_blank or heading is not None or boundary_indent is not None
+        )
     return result
 
 
@@ -496,7 +509,10 @@ def check_breaking_reports(
     folder: Path, listed: set[str] | None, problems: list[str]
 ) -> None:
     """Check each report.md, and with ``listed`` that specs list its decisions."""
-    for path in sorted(folder.rglob("report.json")):
+    reports_root = folder / "breaking-changes"
+    for path in sorted(reports_root.rglob("report.json")):
+        if reports_root not in path.parents:
+            continue
         summary = path.with_name("report.md")
         try:
             expected = summarize_report(json.loads(path.read_text(encoding="utf-8")))
