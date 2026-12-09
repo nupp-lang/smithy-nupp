@@ -1,0 +1,763 @@
+#!/usr/bin/env python3
+"""Check SDK rewrite documents before the review or a person reads them.
+
+Usage: check_rewrite_docs.py DOCS_ROOT [--specs SPECS_DIR]
+
+DOCS_ROOT holds one folder per rewrite, each with an ``assignment.md`` and the
+rewrite's reports. With --specs the check also reads each rewrite's
+architecture spec, ``<ns>-architecture.md``, and component design specs,
+``<ns>-design-<area>.md``, anywhere under SPECS_DIR, and fails any spec in
+an ``sdk-rewrite`` folder whose rewrite has no ``assignment.md``.
+
+A tracker with no rewrite folder and no rewrite spec passes, so the setup
+PR that adds this check is green before the first epic. A folder under
+DOCS_ROOT without an ``assignment.md`` fails.
+
+The check covers what a machine can decide: required sections, leftover
+placeholders, invented names for established Smithy concepts, breaking-change
+entries without an ID or recommendation, a breaking-changes section that
+names no ``report.md``, a gate without one disposition, a breaking-change
+``report.md`` that isn't the summary of the ``report.json`` beside it, and
+a break that needs a decision but no spec lists. With --specs it also checks
+the legacy surface inventory against the architecture's compatibility table
+and ``report.json``, that each report records its spec as it is now, that
+each ``AR<n>.<m>`` and task ``§D<n>`` citation names something, each
+design's ``## Files`` table and the stubs and models it lands, and, once
+the integration report exists, that no stub body is left. Whether the
+content is right is for the review.
+
+``summarize_report`` is the one renderer of that summary: the rewrite
+guide's ``breaking_changes.py render`` calls it to write ``report.md``.
+
+This file is copied from the rewrite guide into each tracker and
+uses only the Python standard library.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+BREAKING = "Breaking changes from previous version"
+REQUIRED = {
+    "assignment": ["Guide", "Scope", "Platform floor", "Authorizations"],
+    "architecture": [
+        "Requirements",
+        "Scope",
+        "Implementation language",
+        "Platform floor",
+        "Compatibility policy",
+        BREAKING,
+        "Repositories and packages",
+        "Components",
+        "Dependency direction",
+        "Runtime schemas",
+        "Schema extensions and HTTP bindings",
+        "Endpoint resolution",
+        "Client pipeline and runtime roles",
+        "Transport",
+        "Invocation model",
+        "Code generation",
+        "Major component contracts",
+        "Smithy-Java reference mappings",
+        "Idiom profile",
+        "Flows",
+        "Decisions",
+        "Quality gates",
+        "Migration increments",
+        "Segment",
+        "Component specs",
+        "Rollback",
+        "Open decisions",
+        "Tasks",
+    ],
+    "design": [
+        "Requirements",
+        "Scope",
+        "Files",
+        "Symbols and signatures",
+        "Algorithms",
+        "Lifecycle and failure",
+        "Integration",
+        "Tests",
+        "Oracles",
+        "Commands",
+        "Decisions implemented",
+        "Task order",
+        BREAKING,
+        "Tasks",
+    ],
+    "validation": ["Commits", "Commands", "Results", "Limitations"],
+    "gate": ["Criteria", "Disposition", "Follow-up"],
+}
+PLACEHOLDER = re.compile(r"\b(?:TBD|TODO|FIXME|XXX)\b")
+INVENTED = re.compile(
+    r"\b(?:PipelineMachine|EndpointProgramVm|EndpointProgram|"
+    r"EndpointBytecodeCompiler|CompiledEndpointResolver|HttpBindingPlan|"
+    r"SchemaExtensionCache)\b"
+)
+BREAK_ID = re.compile(r"^###\s+`(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)`")
+SUBHEADING = re.compile(r"^###\s")
+RECOMMENDATION = re.compile(r"^-\s+Recommendation:\s+(?:keep|soften)\b", re.I)
+DISPOSITION = re.compile(r"^Disposition:\s+(advance|rework|blocked)\s*$")
+INLINE_CODE = re.compile(r"`[^`\n]*`")
+# Documents that choose names. Diagnosis and reports may quote legacy code.
+NAMED = ("architecture", "design")
+
+
+def kind(folder: Path, path: Path) -> str | None:
+    relative = path.relative_to(folder)
+    if relative.parts[0] == "validation" and len(relative.parts) == 2:
+        return "validation"
+    if len(relative.parts) == 1 and path.stem in ("assignment", "gate"):
+        return path.stem
+    return None
+
+
+def check(path: Path, document: str | None, problems: list[str]) -> list[str]:
+    """Check one document and return the IDs of the breaks it lists."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    headings: list[str] = []
+    section = ""
+    fence: tuple[str, int] | None = None
+    entry_line = 0
+    entry_ok = True
+    dispositions = 0
+    listed: list[str] = []
+    report_named = False
+
+    def close_entry() -> None:
+        if entry_line and not entry_ok:
+            problems.append(
+                f"{path}:{entry_line}: give this break a "
+                "'- Recommendation: keep' or '- Recommendation: soften' line"
+            )
+
+    for number, line in enumerate(lines, start=1):
+        stripped = line.lstrip()
+        if fence:
+            marker, length = fence
+            if re.fullmatch(rf"{re.escape(marker)}{{{length},}}\s*", stripped):
+                fence = None
+            continue
+        opening = re.match(r"(?P<marker>`{3,}|~{3,})", stripped)
+        if opening:
+            value = opening.group("marker")
+            fence = (value[0], len(value))
+            continue
+        if line.startswith("## "):
+            close_entry()
+            entry_line = 0
+            section = line[3:].strip()
+            headings.append(section.lower())
+        elif section.lower() == BREAKING.lower() and SUBHEADING.match(line):
+            close_entry()
+            entry_line, entry_ok = number, False
+            if heading := BREAK_ID.match(line):
+                listed.append(heading["id"])
+            else:
+                problems.append(
+                    f"{path}:{number}: start each break heading with its ID, as "
+                    "'### `id`: Title'"
+                )
+        elif entry_line and RECOMMENDATION.match(line):
+            entry_ok = True
+        if section.lower() == BREAKING.lower() and (
+            "report.md" in line or stripped.startswith("None")
+        ):
+            report_named = True
+        if DISPOSITION.match(line):
+            dispositions += 1
+        prose = INLINE_CODE.sub("", line)
+        if document and PLACEHOLDER.search(prose):
+            problems.append(f"{path}:{number}: replace the placeholder")
+        if document in NAMED and "rejected" not in section.lower():
+            invented = INVENTED.search(line)
+            if invented:
+                problems.append(
+                    f"{path}:{number}: {invented.group(0)} is not an established "
+                    "Smithy name; use the Smithy-Java term, or move it under a "
+                    "rejected-alternatives section"
+                )
+    close_entry()
+    for heading in REQUIRED.get(document or "", []):
+        if heading.lower() not in headings:
+            problems.append(f"{path}: add a '## {heading}' section")
+    if document == "gate":
+        if dispositions != 1:
+            problems.append(
+                f"{path}: state exactly one 'Disposition: advance', "
+                "'Disposition: rework' or 'Disposition: blocked' line"
+            )
+    if document in NAMED and BREAKING.lower() in headings and not report_named:
+        problems.append(
+            f"{path}: in '## {BREAKING}', name the breaking-change report's "
+            "report.md, or write 'None.' and why"
+        )
+    return listed
+
+
+BREAK_KINDS = ("source", "behavior", "binary")
+CRITICALITIES = ("critical", "high", "medium", "low", "unknown")
+RECOMMENDATIONS = ("keep", "soften", "avoid")
+DESIGN_AREA = re.compile(r"-design-(?P<area>[A-Za-z0-9._-]+)\.md$")
+
+
+def break_area(entry: dict[str, Any]) -> str:
+    """The area of a break: the design that declares it, else the architecture."""
+    paths = [str(path) for path in entry["declared_in"]]
+    for path in paths:
+        if match := DESIGN_AREA.search(path):
+            return match["area"]
+    if not paths:
+        return "undeclared"
+    if any(path.endswith("-architecture.md") for path in paths):
+        return "architecture"
+    return Path(paths[0]).stem
+
+
+def decision_reasons(entry: dict[str, Any]) -> list[str]:
+    """Why a break needs a person's decision; empty when it needs none."""
+    reasons = []
+    if entry["recommendation"] == "soften":
+        reasons.append(f"the report recommends soften: {entry['softening']}")
+    if entry["recommendation"] == "avoid":
+        reasons.append("the report recommends avoid: keep the legacy behavior")
+    if entry["agrees"] is False:
+        reasons.append(
+            f"its spec recommends {entry['record_recommendation']}, "
+            f"the report {entry['recommendation']}"
+        )
+    if entry["origin"] == "undeclared":
+        reasons.append("no spec declares it")
+    if entry["status"] == "not-present":
+        reasons.append("a spec declares it, but the new code doesn't have it")
+    if entry["criticality"] == "critical":
+        reasons.append("critical: it changes behavior silently for many callers")
+    return reasons
+
+
+def _line(value: Any) -> str:
+    return " ".join(str(value).split())
+
+
+def _row(values: list[Any]) -> str:
+    return "| " + " | ".join(_line(value).replace("|", "\\|") for value in values) + " |"
+
+
+def summarize_report(report: dict[str, Any]) -> str:
+    """Render ``report.md``: counts, then only the breaks that need a decision."""
+    inputs = report["inputs"]
+    legacy, new, run = inputs["legacy"], inputs["new"], inputs["run"]
+    breaks = report["breaks"]
+    lines = [
+        f"# Breaking-change summary: {_line(report['report_id'])}",
+        "",
+        "Generated from `report.json`, which lists every break in full, by the",
+        "rewrite guide's `scripts/breaking_changes.py render`. Don't edit it by hand.",
+        "",
+        f"- Generated: {report['generated_at']}",
+        f"- Legacy: `{legacy['path']}` at `{legacy['head']}`",
+        f"- New: `{new['path']}` at `{new['head']}`" if new else "- New: none",
+        f"- Specs: `{run['run_id']}` at `{run['path']}`" if run else "- Specs: none",
+    ]
+    for source in report["sources"]:
+        state = (
+            "searched"
+            if source["status"] == "searched"
+            else f"not searched ({_line(source['reason'])})"
+        )
+        lines.append(f"- Source {source['source']}: {state}")
+    areas: dict[str, dict[str, int]] = {}
+    for entry in breaks:
+        counts = areas.setdefault(break_area(entry), dict.fromkeys(BREAK_KINDS, 0))
+        counts[entry["kind"]] += 1
+    lines.extend(
+        [
+            "",
+            "## Counts",
+            "",
+            _row(["Area", *BREAK_KINDS, "Total"]),
+            _row(["---"] * (len(BREAK_KINDS) + 2)),
+        ]
+    )
+    for area in sorted(areas):
+        counts = areas[area]
+        lines.append(_row([area, *counts.values(), sum(counts.values())]))
+    totals = [sum(1 for entry in breaks if entry["kind"] == kind) for kind in BREAK_KINDS]
+    lines.extend(
+        [
+            _row(["Total", *totals, len(breaks)]),
+            "",
+            _row(["Criticality", *CRITICALITIES]),
+            _row(["---"] * (len(CRITICALITIES) + 1)),
+            _row(
+                [
+                    "Breaks",
+                    *(
+                        sum(1 for entry in breaks if entry["criticality"] == level)
+                        for level in CRITICALITIES
+                    ),
+                ]
+            ),
+            "",
+            _row(["Recommendation", *RECOMMENDATIONS]),
+            _row(["---"] * (len(RECOMMENDATIONS) + 1)),
+            _row(
+                [
+                    "Breaks",
+                    *(
+                        sum(1 for entry in breaks if entry["recommendation"] == choice)
+                        for choice in RECOMMENDATIONS
+                    ),
+                ]
+            ),
+            "",
+            "## Breaks that need a decision",
+        ]
+    )
+    decisions = [(entry, decision_reasons(entry)) for entry in breaks]
+    decisions = [(entry, reasons) for entry, reasons in decisions if reasons]
+    if not decisions:
+        lines.extend(["", "None."])
+    for entry, reasons in decisions:
+        declared = ", ".join(f"`{path}`" for path in entry["declared_in"]) or "none"
+        lines.extend(
+            [
+                "",
+                f"### `{entry['id']}`: {_line(entry['title'])}",
+                "",
+                f"- Area: {break_area(entry)}; kind: {entry['kind']}; "
+                f"criticality: {entry['criticality']}; "
+                f"recommendation: {entry['recommendation']}",
+                f"- Needs a decision: {'; '.join(_line(reason) for reason in reasons)}",
+                f"- Declared in: {declared}",
+                f"- Assessment: {_line(entry['assessment'])}",
+            ]
+        )
+    return "\n".join(lines) + "\n"
+
+
+def check_breaking_reports(
+    folder: Path, listed: set[str] | None, problems: list[str]
+) -> None:
+    """Check each report.md, and with ``listed`` that specs list its decisions."""
+    for path in sorted(folder.rglob("report.json")):
+        summary = path.with_name("report.md")
+        try:
+            expected = summarize_report(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            problems.append(f"{path}: can't summarize this report ({error!r})")
+            continue
+        if not summary.is_file():
+            problems.append(
+                f"{path}: add report.md, generated by the rewrite guide's "
+                "'scripts/breaking_changes.py render'"
+            )
+        elif summary.read_text(encoding="utf-8") != expected:
+            problems.append(
+                f"{summary}: doesn't match report.json; regenerate it with the "
+                "rewrite guide's 'scripts/breaking_changes.py render'"
+            )
+        if listed is None:
+            continue
+        for entry in json.loads(path.read_text(encoding="utf-8"))["breaks"]:
+            if decision_reasons(entry) and entry["id"] not in listed:
+                problems.append(
+                    f"{summary}: break `{entry['id']}` needs a decision; list it "
+                    f"under '## {BREAKING}' in its spec"
+                )
+
+
+def check_specs(specs: Path, folder: Path, problems: list[str]) -> set[str]:
+    """Check a rewrite's specs and return the IDs of the breaks they list."""
+    namespace = folder.name
+    listed: set[str] = set()
+    for path in sorted(specs.rglob(f"{namespace}-architecture.md")):
+        listed.update(check(path, "architecture", problems))
+    for path in sorted(specs.rglob(f"{namespace}-design-*.md")):
+        listed.update(check(path, "design", problems))
+    return listed
+
+
+SURFACE_FILE = "legacy-surface.json"
+SURFACE_FIELDS = {"schema_version", "legacy", "command", "status", "reason", "symbols"}
+CATEGORIES = ("preserve", "adapt", "automate", "document", "remove")
+HOLDS = ("stub", "model", "build", "generated", "oracle")
+SPEC_ONLY = ("stub", "model")
+LEGACY_LINE = re.compile(r"^-\s+Legacy SDK:\s+`[^`]+`\s+at\s+`[^`]+`")
+TASK_SLUG = re.compile(r"^\s*- \[[ xX]\] `(?P<slug>[^`]+)`")
+REQUIREMENT = re.compile(r"^###\s+Requirement\s+AR(?P<n>\d+)\b")
+CRITERION = re.compile(r"^\s*\d+\.\s")
+REQUIREMENT_CITE = re.compile(r"\bAR(?P<n>\d+)(?:\.(?P<m>\d+))?\b")
+DESIGN_SECTION = re.compile(r"^###\s+D(?P<n>\d+)\b")
+SECTION_CITE = re.compile(r"§D(?P<n>\d+)\b")
+UNIMPLEMENTED = re.compile(r"unimplemented: (?P<id>[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
+
+
+def validate_surface(surface: Any) -> list[str]:
+    """Check a ``legacy-surface.json`` value; return its problems."""
+    if not isinstance(surface, dict) or set(surface) != SURFACE_FIELDS:
+        return [f"expected exactly the fields {', '.join(sorted(SURFACE_FIELDS))}"]
+    errors = []
+    if surface["schema_version"] != 1:
+        errors.append("schema_version: expected 1")
+    legacy = surface["legacy"]
+    if not (
+        isinstance(legacy, dict)
+        and set(legacy) == {"path", "head"}
+        and all(isinstance(legacy[key], str) and legacy[key] for key in legacy)
+    ):
+        errors.append("legacy: expected a path and a head")
+    symbols = surface["symbols"]
+    if surface["status"] == "listed":
+        if not isinstance(surface["command"], str) or not surface["command"].strip():
+            errors.append("command: name the command that listed the symbols")
+        if surface["reason"] is not None:
+            errors.append("reason: a listed surface has none")
+        if not isinstance(symbols, list) or not symbols:
+            errors.append("symbols: the command listed no symbol")
+        elif not all(isinstance(s, str) and s and not re.search(r"\s", s) for s in symbols):
+            errors.append("symbols: each is one name with no spaces")
+        elif symbols != sorted(set(symbols)):
+            errors.append("symbols: sort them and list each once")
+    elif surface["status"] == "not-run":
+        if not isinstance(surface["reason"], str) or not surface["reason"].strip():
+            errors.append("reason: say why no surface command could run")
+        if symbols != []:
+            errors.append("symbols: a not-run surface lists none")
+    else:
+        errors.append("status: expected listed or not-run")
+    return errors
+
+
+def prose_lines(text: str) -> list[tuple[int, str, str]]:
+    """Each line outside code fences, with its number and ``##`` section."""
+    result = []
+    section = ""
+    fence: tuple[str, int] | None = None
+    for number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.lstrip()
+        if fence:
+            marker, length = fence
+            if re.fullmatch(rf"{re.escape(marker)}{{{length},}}\s*", stripped):
+                fence = None
+            continue
+        if opening := re.match(r"(?P<marker>`{3,}|~{3,})", stripped):
+            fence = (opening["marker"][0], len(opening["marker"]))
+            continue
+        if line.startswith("## "):
+            section = line[3:].strip().lower()
+        result.append((number, section, line))
+    return result
+
+
+Row = tuple[int, dict[str, str]]
+
+
+def tables(lines: list[tuple[int, str, str]], section: str) -> list[tuple[list[str], list[Row]]]:
+    """The Markdown tables of one section: each header and its rows by column."""
+    found: list[tuple[list[str], list[Row]]] = []
+    previous = -1
+    for number, name, line in lines:
+        if name != section or not line.lstrip().startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if not found or number != previous + 1:
+            found.append(([cell.lower() for cell in cells], []))
+        elif not all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
+            header, rows = found[-1]
+            rows.append((number, dict(zip(header, cells))))
+        previous = number
+    return found
+
+
+def table_with(
+    lines: list[tuple[int, str, str]], section: str, columns: tuple[str, ...]
+) -> list[Row] | None:
+    """Rows of the first table in ``section`` with every column, or None."""
+    for header, rows in tables(lines, section):
+        if all(column in header for column in columns):
+            return [(n, {c: row.get(c, "") for c in header}) for n, row in rows]
+    return None
+
+
+def code_spans(cell: str) -> list[str]:
+    return [span.strip("`") for span in INLINE_CODE.findall(cell)]
+
+
+def matches(pattern: str, symbol: str) -> bool:
+    return symbol.startswith(pattern[:-1]) if pattern.endswith("*") else symbol == pattern
+
+
+def check_surface(
+    folder: Path, architecture: Path, reports: list[dict[str, Any]], problems: list[str]
+) -> None:
+    """Cross-check the legacy surface, the compatibility table and report.json."""
+    path = folder / "breaking-changes" / SURFACE_FILE
+    if not path.is_file():
+        problems.append(
+            f"{path}: add it with the rewrite guide's 'scripts/breaking_changes.py "
+            "surface' and the assignment's legacy surface command"
+        )
+        return
+    try:
+        surface = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        problems.append(f"{path}: not JSON ({error})")
+        return
+    if errors := validate_surface(surface):
+        problems.extend(f"{path}: {error}" for error in errors)
+        return
+    lines = prose_lines(architecture.read_text(encoding="utf-8"))
+    rows = table_with(lines, "compatibility policy", ("id", "legacy surface", "category"))
+    if rows is None:
+        problems.append(
+            f"{architecture}: under '## Compatibility policy', add the legacy surface "
+            "table with ID, Legacy surface and Category columns"
+        )
+        return
+    surfaces: dict[str, list[str]] = {}
+    for number, row in rows:
+        ids = code_spans(row["id"]) or [row["id"]]
+        surface_id = ids[0]
+        category = row["category"].strip("`* ").lower()
+        if category not in CATEGORIES:
+            problems.append(
+                f"{architecture}:{number}: category of `{surface_id}` is one of "
+                + ", ".join(CATEGORIES)
+            )
+        patterns = code_spans(row["legacy surface"])
+        if not patterns:
+            problems.append(
+                f"{architecture}:{number}: name `{surface_id}`'s legacy symbols as "
+                "`<symbol>` or `<prefix>*`"
+            )
+        surfaces[surface_id] = patterns
+        if surface["status"] == "listed":
+            for pattern in patterns:
+                if not any(matches(pattern, symbol) for symbol in surface["symbols"]):
+                    problems.append(
+                        f"{architecture}:{number}: `{pattern}` matches no symbol in "
+                        f"{SURFACE_FILE}"
+                    )
+        if category in CATEGORIES and category != "preserve":
+            if not any(entry.get("surface") == surface_id for entry in reports):
+                problems.append(
+                    f"{architecture}:{number}: `{surface_id}` is '{category}', so "
+                    "report.json needs a break whose surface is it"
+                )
+    for entry in reports:
+        if (name := entry.get("surface")) is not None and name not in surfaces:
+            problems.append(
+                f"{folder}: break `{entry.get('id')}` names surface `{name}`, which "
+                "no compatibility table row has"
+            )
+    if surface["status"] != "listed":
+        return
+    patterns = [pattern for found in surfaces.values() for pattern in found]
+    missing = [s for s in surface["symbols"] if not any(matches(p, s) for p in patterns)]
+    for symbol in missing[:20]:
+        problems.append(f"{path}: `{symbol}` has no compatibility table row")
+    if len(missing) > 20:
+        problems.append(f"{path}: {len(missing) - 20} more symbols have no row")
+
+
+def check_record(report: Path, folder: Path, specs: Path, problems: list[str]) -> None:
+    """The report's own spec must still have the hash its run recorded."""
+    relative = report.relative_to(folder / "breaking-changes").parts
+    if relative == ("report.json",):
+        name = f"{folder.name}-architecture.md"
+    elif len(relative) == 3 and relative[0] == "designs":
+        name = f"{folder.name}-design-{relative[1]}.md"
+    else:
+        return
+    found = sorted(specs.rglob(name))
+    if len(found) != 1:
+        return
+    try:
+        run = json.loads(report.read_text(encoding="utf-8"))["inputs"]["run"] or {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    digest = hashlib.sha256(found[0].read_bytes()).hexdigest()
+    records = [r for r in run.get("records", []) if Path(str(r.get("path"))).name == name]
+    if not records or records[0].get("sha256") != digest:
+        problems.append(
+            f"{report}: its run doesn't record {name} as it is now; run the rewrite "
+            "guide's 'scripts/breaking_changes.py render' with --specs again"
+        )
+
+
+def check_citations(
+    architecture: Path | None, designs: list[Path], problems: list[str]
+) -> None:
+    """Each AR<n>[.<m>] names a requirement and criterion; each §D<n> a section."""
+    criteria: dict[int, int] = {}
+    if architecture is not None:
+        current = None
+        for _, _, line in prose_lines(architecture.read_text(encoding="utf-8")):
+            if heading := REQUIREMENT.match(line):
+                current = int(heading["n"])
+                criteria[current] = 0
+            elif line.startswith("#"):
+                current = None
+            elif current is not None and CRITERION.match(line):
+                criteria[current] += 1
+    for path in [*([architecture] if architecture else []), *designs]:
+        lines = prose_lines(path.read_text(encoding="utf-8"))
+        sections = {int(m["n"]) for _, _, line in lines if (m := DESIGN_SECTION.match(line))}
+        for number, section, line in lines:
+            if architecture is not None and not REQUIREMENT.match(line):
+                for cite in REQUIREMENT_CITE.finditer(line):
+                    n, m = int(cite["n"]), cite["m"]
+                    if n not in criteria or (m and not 1 <= int(m) <= criteria[n]):
+                        problems.append(
+                            f"{path}:{number}: {cite[0]} names no requirement criterion "
+                            f"in {architecture.name}"
+                        )
+            if path in designs and section == "tasks":
+                for cite in SECTION_CITE.finditer(line):
+                    if int(cite["n"]) not in sections:
+                        problems.append(f"{path}:{number}: {cite[0]} names no '### D{cite['n']}'")
+
+
+def check_files(path: Path, root: Path, problems: list[str]) -> None:
+    """A design's ``## Files`` table, and the stubs and models it lands."""
+    text = path.read_text(encoding="utf-8")
+    lines = prose_lines(text)
+    tasks = {m["slug"] for _, s, line in lines if s == "tasks" and (m := TASK_SLUG.match(line))}
+    rows = table_with(lines, "files", ("path", "holds", "lands with"))
+    if rows is None:
+        problems.append(
+            f"{path}: give '## Files' a table with Path, Holds and Lands with columns"
+        )
+        return
+    for number, row in rows:
+        files = code_spans(row["path"])
+        holds = row["holds"].strip("` ").lower()
+        lands = (code_spans(row["lands with"]) or [row["lands with"].strip()])[0]
+        if len(files) != 1:
+            problems.append(f"{path}:{number}: name one file as `path` in each row")
+            continue
+        if holds not in HOLDS:
+            problems.append(f"{path}:{number}: Holds is one of {', '.join(HOLDS)}")
+        if lands != "spec" and lands not in tasks:
+            problems.append(
+                f"{path}:{number}: Lands with is `spec` or a task in this spec's '## Tasks'"
+            )
+            continue
+        if holds in SPEC_ONLY and lands != "spec":
+            problems.append(f"{path}:{number}: a {holds} lands with the spec")
+        if holds == "generated" and lands == "spec":
+            problems.append(f"{path}:{number}: a generator task lands generated output")
+        if lands != "spec":
+            continue
+        target = root / files[0]
+        if not target.is_file():
+            problems.append(f"{path}:{number}: {files[0]} lands with the spec; add it to this PR")
+            continue
+        if holds == "stub":
+            for marker in UNIMPLEMENTED.finditer(target.read_text(encoding="utf-8", errors="replace")):
+                if marker["id"] not in tasks:
+                    problems.append(
+                        f"{target}: 'unimplemented: {marker['id']}' names no task in {path.name}"
+                    )
+
+
+def check_unimplemented(root: Path, docs_root: Path, namespace: str, problems: list[str]) -> None:
+    """Once the integration report exists, no stub body of the rewrite remains."""
+    marker = f"unimplemented: {namespace}-".encode()
+    skip = {(root / "specs").resolve(), docs_root.resolve(), (root / ".git").resolve()}
+    hits = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or any(parent in skip for parent in path.resolve().parents):
+            continue
+        try:
+            if marker in path.read_bytes():
+                hits.append(path)
+        except OSError:
+            continue
+    for path in hits[:20]:
+        problems.append(f"{path}: still has an '{marker.decode()}' stub body")
+
+
+def check_machine(folder: Path, specs: Path, docs_root: Path, problems: list[str]) -> None:
+    """The checks a review used to do by hand: surface, records, citations, stubs."""
+    namespace = folder.name
+    root = specs.resolve().parent
+    architectures = sorted(specs.rglob(f"{namespace}-architecture.md"))
+    architecture = architectures[0] if len(architectures) == 1 else None
+    designs = sorted(specs.rglob(f"{namespace}-design-*.md"))
+    reports: list[dict[str, Any]] = []
+    for path in sorted((folder / "breaking-changes").rglob("report.json")):
+        check_record(path, folder, specs, problems)
+        try:
+            breaks = json.loads(path.read_text(encoding="utf-8"))["breaks"]
+            reports.extend(entry for entry in breaks if isinstance(entry, dict))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    assignment = (folder / "assignment.md").read_text(encoding="utf-8")
+    legacy = any(LEGACY_LINE.match(line) for line in assignment.splitlines())
+    if legacy and architecture is not None:
+        check_surface(folder, architecture, reports, problems)
+    check_citations(architecture, designs, problems)
+    for path in designs:
+        check_files(path, root, problems)
+    if (folder / "validation" / "integration.md").is_file():
+        check_unimplemented(root, docs_root, namespace, problems)
+
+
+def owns(namespace: str, stem: str) -> bool:
+    """Whether a spec named ``stem`` belongs to the rewrite ``namespace``."""
+    return stem == namespace or stem == f"{namespace}-architecture" or stem.startswith(
+        f"{namespace}-design-"
+    )
+
+
+def main(argv: list[str]) -> int:
+    specs = None
+    if len(argv) == 3 and argv[1] == "--specs":
+        specs = Path(argv[2])
+    elif len(argv) != 1:
+        print(__doc__.strip().splitlines()[2], file=sys.stderr)
+        return 2
+    root = Path(argv[0])
+    problems: list[str] = []
+    candidates = sorted(path for path in root.glob("*") if path.is_dir())
+    folders = [path for path in candidates if (path / "assignment.md").is_file()]
+    for path in candidates:
+        if path not in folders:
+            problems.append(f"{path}: add the rewrite's assignment.md")
+    if specs is not None:
+        namespaces = [folder.name for folder in folders]
+        for path in sorted(specs.rglob("sdk-rewrite/*.md")):
+            if not any(owns(namespace, path.stem) for namespace in namespaces):
+                problems.append(
+                    f"{path}: no rewrite folder under {root} has this spec's "
+                    "assignment.md"
+                )
+    if not candidates and not problems:
+        # A setup PR lands this check before the first epic adds a rewrite.
+        print(f"No rewrite folder under {root} yet; nothing to check.")
+        return 0
+    for folder in folders:
+        for path in sorted(folder.rglob("*.md")):
+            check(path, kind(folder, path), problems)
+        listed = None if specs is None else check_specs(specs, folder, problems)
+        check_breaking_reports(folder, listed, problems)
+        if specs is not None:
+            check_machine(folder, specs, root, problems)
+    for problem in problems:
+        print(problem)
+    if problems:
+        print(f"{len(problems)} problem(s) in rewrite documents.", file=sys.stderr)
+        return 1
+    print(f"Rewrite documents pass in {len(folders)} folder(s).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
