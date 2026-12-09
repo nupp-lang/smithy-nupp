@@ -99,14 +99,44 @@ INVENTED = re.compile(
     r"EndpointBytecodeCompiler|CompiledEndpointResolver|HttpBindingPlan|"
     r"SchemaExtensionCache)\b"
 )
-BREAK_ID = re.compile(r"^###\s+`(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)`")
-SUBHEADING = re.compile(r"^###\s")
-HEADING = re.compile(r"^(?P<marks>#{2,6})\s+(?P<title>.+?)\s*$")
+BREAK_ID = re.compile(r"^ {0,3}###\s+`(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)`")
+SUBHEADING = re.compile(r"^ {0,3}###\s")
+ATX_HEADING = re.compile(
+    r"^(?P<indent> {0,3})(?P<marks>#{1,6})(?P<body>(?:[ \t]+.*)?)$"
+)
+FENCE_OPEN = re.compile(r"^ {0,3}(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
 RECOMMENDATION = re.compile(r"^-\s+Recommendation:\s+(?:keep|soften)\b", re.I)
 DISPOSITION = re.compile(r"^Disposition:\s+(advance|rework|blocked)\s*$")
 INLINE_CODE = re.compile(r"`[^`\n]*`")
 # Documents that choose names. Diagnosis and reports may quote legacy code.
 NAMED = ("architecture", "design")
+
+
+def atx_heading(line: str) -> tuple[int, str] | None:
+    """Return a CommonMark ATX heading's level and text."""
+    match = ATX_HEADING.match(line)
+    if not match:
+        return None
+    title = match["body"].lstrip(" \t").rstrip(" \t")
+    title = re.sub(r"[ \t]+#+[ \t]*$", "", title).rstrip(" \t")
+    return len(match["marks"]), title
+
+
+def open_fence(line: str) -> tuple[str, int] | None:
+    """Return a valid CommonMark fenced-code opener's marker and length."""
+    match = FENCE_OPEN.match(line)
+    if not match:
+        return None
+    marker = match["marker"]
+    if marker[0] == "`" and "`" in match["info"]:
+        return None
+    return marker[0], len(marker)
+
+
+def closes_fence(line: str, fence: tuple[str, int]) -> bool:
+    """Whether ``line`` closes ``fence`` under CommonMark's indentation rules."""
+    marker, length = fence
+    return bool(re.fullmatch(rf" {{0,3}}{re.escape(marker)}{{{length},}}[ \t]*", line))
 
 
 def kind(folder: Path, path: Path) -> str | None:
@@ -141,26 +171,24 @@ def check(path: Path, document: str | None, problems: list[str]) -> list[str]:
     for number, line in enumerate(lines, start=1):
         stripped = line.lstrip()
         if fence:
-            marker, length = fence
-            if re.fullmatch(rf"{re.escape(marker)}{{{length},}}\s*", stripped):
+            if closes_fence(line, fence):
                 fence = None
             continue
-        opening = re.match(r"(?P<marker>`{3,}|~{3,})", stripped)
-        if opening:
-            value = opening.group("marker")
-            fence = (value[0], len(value))
+        if opening := open_fence(line):
+            fence = opening
             continue
-        if heading := HEADING.match(line):
-            level = len(heading["marks"])
+        parsed_heading = atx_heading(line)
+        if parsed_heading:
+            level, title = parsed_heading
             while heading_stack and heading_stack[-1][0] >= level:
                 heading_stack.pop()
-            heading_stack.append((level, heading["title"]))
-        if line.startswith("## "):
-            close_entry()
-            entry_line = 0
-            section = line[3:].strip()
-            headings.append(section.lower())
-        elif section.lower() == BREAKING.lower() and SUBHEADING.match(line):
+            heading_stack.append((level, title))
+            if level == 2:
+                close_entry()
+                entry_line = 0
+                section = title
+                headings.append(section.lower())
+        if section.lower() == BREAKING.lower() and SUBHEADING.match(line):
             close_entry()
             entry_line, entry_ok = number, False
             if heading := BREAK_ID.match(line):
@@ -400,10 +428,13 @@ HOLDS = ("stub", "model", "build", "generated", "oracle")
 SPEC_ONLY = ("stub", "model")
 LEGACY_LINE = re.compile(r"^-\s+Legacy SDK:\s+`[^`]+`\s+at\s+`[^`]+`")
 TASK_SLUG = re.compile(r"^\s*- \[[ xX]\] `(?P<slug>[^`]+)`")
-REQUIREMENT = re.compile(r"^###\s+Requirement\s+AR(?P<n>\d+)\b")
-CRITERION = re.compile(r"^(?P<indent> {0,3})\d+\.\s")
+REQUIREMENT = re.compile(r"^ {0,3}###\s+Requirement\s+AR(?P<n>\d+)\b")
+LIST_ITEM = re.compile(
+    r"^(?P<indent> {0,3})(?:(?P<ordered>\d{1,9}[.)])|(?P<bullet>[-+*]))"
+    r"(?P<spacing>[ \t]{1,4})"
+)
 REQUIREMENT_CITE = re.compile(r"\bAR(?P<n>\d+)(?:\.(?P<m>\d+))?\b")
-DESIGN_SECTION = re.compile(r"^###\s+D(?P<n>\d+)\b")
+DESIGN_SECTION = re.compile(r"^ {0,3}###\s+D(?P<n>\d+)\b")
 SECTION_CITE = re.compile(r"§D(?P<n>\d+)\b")
 UNIMPLEMENTED = re.compile(r"unimplemented: (?P<id>[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
 
@@ -450,17 +481,15 @@ def prose_lines(text: str) -> list[tuple[int, str, str]]:
     section = ""
     fence: tuple[str, int] | None = None
     for number, line in enumerate(text.splitlines(), start=1):
-        stripped = line.lstrip()
         if fence:
-            marker, length = fence
-            if re.fullmatch(rf"{re.escape(marker)}{{{length},}}\s*", stripped):
+            if closes_fence(line, fence):
                 fence = None
             continue
-        if opening := re.match(r"(?P<marker>`{3,}|~{3,})", stripped):
-            fence = (opening["marker"][0], len(opening["marker"]))
+        if opening := open_fence(line):
+            fence = opening
             continue
-        if line.startswith("## "):
-            section = line[3:].strip().lower()
+        if (heading := atx_heading(line)) and heading[0] == 2:
+            section = heading[1].lower()
         result.append((number, section, line))
     return result
 
@@ -608,21 +637,39 @@ def check_citations(
     criteria: dict[int, int] = {}
     if architecture is not None:
         current = None
-        criterion_indent: int | None = None
+        criterion_content_indent: int | None = None
+        other_list_content_indent: int | None = None
         for _, _, line in prose_lines(architecture.read_text(encoding="utf-8")):
             if heading := REQUIREMENT.match(line):
                 current = int(heading["n"])
                 criteria[current] = 0
-                criterion_indent = None
-            elif line.startswith("#"):
+                criterion_content_indent = None
+                other_list_content_indent = None
+            elif atx_heading(line):
                 current = None
-                criterion_indent = None
-            elif current is not None and (criterion := CRITERION.match(line)):
-                indent = len(criterion["indent"])
-                if criterion_indent is None:
-                    criterion_indent = indent
-                if indent == criterion_indent:
-                    criteria[current] += 1
+                criterion_content_indent = None
+                other_list_content_indent = None
+            elif current is not None and (item := LIST_ITEM.match(line)):
+                indent = len(item["indent"])
+                marker = item["ordered"] or item["bullet"]
+                content_indent = indent + len(marker) + len(item["spacing"])
+                if item["bullet"]:
+                    other_list_content_indent = content_indent
+                elif (
+                    other_list_content_indent is not None
+                    and indent >= other_list_content_indent
+                ):
+                    continue
+                else:
+                    if (
+                        other_list_content_indent is not None
+                        and indent < other_list_content_indent
+                    ):
+                        other_list_content_indent = None
+                    if criterion_content_indent is None:
+                        criterion_content_indent = content_indent
+                    if indent < criterion_content_indent:
+                        criteria[current] += 1
     for path in [*([architecture] if architecture else []), *designs]:
         lines = prose_lines(path.read_text(encoding="utf-8"))
         sections = {int(m["n"]) for _, _, line in lines if (m := DESIGN_SECTION.match(line))}
@@ -706,6 +753,12 @@ def check_machine(folder: Path, specs: Path, docs_root: Path, problems: list[str
     namespace = folder.name
     root = specs.resolve().parent
     architectures = sorted(specs.rglob(f"{namespace}-architecture.md"))
+    if len(architectures) > 1:
+        names = ", ".join(str(path.relative_to(specs)) for path in architectures)
+        problems.append(
+            f"{specs}: expected at most one {namespace}-architecture.md; found "
+            f"{len(architectures)} ({names})"
+        )
     architecture = architectures[0] if len(architectures) == 1 else None
     designs = sorted(specs.rglob(f"{namespace}-design-*.md"))
     reports: list[dict[str, Any]] = []
