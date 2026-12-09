@@ -124,40 +124,62 @@ def atx_heading(line: str) -> tuple[int, str] | None:
 
 def open_fence(
     line: str, list_content_indents: list[int]
-) -> tuple[str, int] | None:
-    """Return a valid CommonMark fenced-code opener's marker and length."""
+) -> tuple[str, int, int] | None:
+    """Return a fenced-code opener's marker, length and container indent."""
     match = FENCE_OPEN.match(line)
+    absolute_indent = len(match["indent"]) if match else -1
+    if not match and (item := LIST_ITEM.match(line)):
+        content = line[item.end() :]
+        if content_match := FENCE_OPEN.match(content):
+            match = content_match
+            absolute_indent = item.end() + len(content_match["indent"])
     if not match:
         return None
-    indent = len(match["indent"])
-    if indent > 3 and not any(
-        0 <= indent - content_indent <= 3 for content_indent in list_content_indents
-    ):
+    containers = [0, *list_content_indents]
+    eligible = [
+        indent
+        for indent in containers
+        if indent <= absolute_indent <= indent + 3
+    ]
+    if not eligible:
         return None
+    container_indent = max(eligible)
     marker = match["marker"]
     if marker[0] == "`" and "`" in match["info"]:
         return None
-    return marker[0], len(marker)
+    return marker[0], len(marker), container_indent
 
 
-def closes_fence(line: str, fence: tuple[str, int]) -> bool:
+def closes_fence(line: str, fence: tuple[str, int, int]) -> bool:
     """Whether ``line`` closes ``fence`` under CommonMark's indentation rules."""
-    marker, length = fence
-    return bool(re.fullmatch(rf" *{re.escape(marker)}{{{length},}}[ \t]*", line))
+    marker, length, container_indent = fence
+    match = re.fullmatch(
+        rf"(?P<indent> *){re.escape(marker)}{{{length},}}[ \t]*", line
+    )
+    return bool(
+        match
+        and container_indent <= len(match["indent"]) <= container_indent + 3
+    )
 
 
 def markdown_lines(text: str) -> list[tuple[int, str]]:
     """Numbered Markdown lines outside fenced code blocks."""
     result: list[tuple[int, str]] = []
-    fence: tuple[str, int] | None = None
+    fence: tuple[str, int, int] | None = None
     list_content_indents: list[int] = []
     previous_blank = False
     for number, line in enumerate(text.splitlines(), start=1):
         if fence:
             if closes_fence(line, fence):
                 fence = None
-            previous_blank = not line.strip()
-            continue
+                previous_blank = False
+                continue
+            container_indent = fence[2]
+            indent = len(line) - len(line.lstrip(" "))
+            if not line.strip() or container_indent == 0 or indent >= container_indent:
+                previous_blank = not line.strip()
+                continue
+            fence = None
         if item := LIST_ITEM.match(line):
             indent = len(item["indent"])
             while list_content_indents and indent < list_content_indents[-1]:
@@ -669,52 +691,53 @@ def check_citations(
     if architecture is not None:
         current = None
         criterion_content_indent: int | None = None
-        other_list_content_indent: int | None = None
+        other_list_content_indents: list[int] = []
         previous_blank = False
         for _, _, line in prose_lines(architecture.read_text(encoding="utf-8")):
             if heading := REQUIREMENT.match(line):
                 current = int(heading["n"])
                 criteria[current] = 0
                 criterion_content_indent = None
-                other_list_content_indent = None
+                other_list_content_indents = []
             elif atx_heading(line):
                 current = None
                 criterion_content_indent = None
-                other_list_content_indent = None
+                other_list_content_indents = []
             elif current is not None and (item := LIST_ITEM.match(line)):
                 indent = len(item["indent"])
                 marker = item["ordered"] or item["bullet"]
                 content_indent = indent + len(marker) + len(item["spacing"])
                 if item["bullet"]:
-                    if other_list_content_indent is None:
-                        other_list_content_indent = content_indent
-                    else:
-                        other_list_content_indent = min(
-                            other_list_content_indent, content_indent
-                        )
-                elif (
-                    other_list_content_indent is not None
-                    and indent >= other_list_content_indent
-                ):
-                    pass
-                else:
-                    if (
-                        other_list_content_indent is not None
-                        and indent < other_list_content_indent
+                    while (
+                        other_list_content_indents
+                        and indent < other_list_content_indents[-1]
                     ):
-                        other_list_content_indent = None
-                    if criterion_content_indent is None:
-                        criterion_content_indent = content_indent
-                    if indent < criterion_content_indent:
-                        criteria[current] += 1
-                        criterion_content_indent = content_indent
+                        other_list_content_indents.pop()
+                    other_list_content_indents.append(content_indent)
+                else:
+                    while (
+                        other_list_content_indents
+                        and indent < other_list_content_indents[-1]
+                    ):
+                        other_list_content_indents.pop()
+                    if not other_list_content_indents:
+                        if criterion_content_indent is None:
+                            criterion_content_indent = content_indent
+                        if indent < criterion_content_indent:
+                            criteria[current] += 1
+                            criterion_content_indent = content_indent
             elif current is not None and line.strip() and previous_blank:
                 indent = len(line) - len(line.lstrip(" "))
-                if (
-                    other_list_content_indent is not None
-                    and indent < other_list_content_indent
+                while (
+                    other_list_content_indents
+                    and indent < other_list_content_indents[-1]
                 ):
-                    other_list_content_indent = None
+                    other_list_content_indents.pop()
+                if (
+                    criterion_content_indent is not None
+                    and indent < criterion_content_indent
+                ):
+                    criterion_content_indent = None
             previous_blank = not line.strip()
     for path in [*([architecture] if architecture else []), *designs]:
         lines = prose_lines(path.read_text(encoding="utf-8"))
