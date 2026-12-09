@@ -418,12 +418,16 @@ the fixed credentials are test fixtures and never a credential source.
 The segment design may name only symbols that this operation calls. Its first
 implementation leaf must contain
 `Depends on spec: smithy-nupp-rewrite-design-core`, so it cannot build on an
-unimplemented core contract. It implements only the SigV4 signer and
-in-memory identity slice exercised by this request; credential files, provider
-chain breadth, native networking, endpoint bytecode, broad generated clients,
-pagination, waiters, and publication remain out of scope. The coherence report
-must show each exchanged type, extension key, error, and ownership edge agrees
-between the core and segment designs before the checkpoint can complete.
+unimplemented core contract. Before its binding, signer, and endpoint
+implementation leaves, the segment binds the core oracle runner's injected
+operation invoker to `DynamicClient` over `ClientPipeline.execute` and runs the
+`segment.*` scopes through that binding. It implements only the SigV4 signer
+and in-memory identity slice exercised by this request; credential files,
+provider chain breadth, native networking, endpoint bytecode, broad generated
+clients, pagination, waiters, and publication remain out of scope. The
+coherence report must show each exchanged type, extension key, error, and
+ownership edge agrees between the core and segment designs before the
+checkpoint can complete.
 
 The checkpoint requires:
 
@@ -483,12 +487,13 @@ reverted without deleting landed SDK code or GitHub history.
   - Door: one-way: any missing or revised exported core stubs are consumed by the segment and every later runtime or generator design.
   - The spec audits the landed t01–t08b code, owns exactly the core areas in `## Major component contracts`, and creates correction tasks only where the code and current architecture differ.
   - It lands complete public stubs only for missing or revised contracts, uses existing implemented source as evidence for unchanged contracts, and quotes passing build and model-validation output.
-  - Its oracle runner drives cases through the dynamic client and the one `ClientPipeline`; oracle preparation precedes any new protocol, codec, signer, or endpoint implementation task.
+  - Its oracle runner takes the operation invoker as a function value and imports no client package; its only production invoker is `DynamicClient` over `ClientPipeline.execute`, which the segment binds. Oracle preparation (case corpus, loader, comparators, and runner) precedes any new protocol, codec, signer, or endpoint implementation task.
 - [ ] `smithy-nupp-rewrite-design-segment` Write the bounded dynamic segment design spec (AR1, AR3, AR4, AR5, AR6, AR8)
   - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-segment.md`
   - Door: one-way: its exported binding, client, endpoint, signing, and dynamic contracts are consumed by later runtime designs and generated clients.
   - The spec contains only the symbols and files the loaded `GetItem` segment calls, lands their public stubs and `.smithy` model companions, and quotes passing stub-build and model-validation output.
   - Its first implementation leaf has `Depends on spec: smithy-nupp-rewrite-design-core`; it does not wait for the core build through this architecture task.
+  - It binds the core oracle runner to `DynamicClient` and `ClientPipeline.execute` before its binding, signer, and endpoint tasks, and runs the `segment.*` scopes through that binding.
   - The segment includes only fixed-identity SigV4 signing for the modeled request; broad generation, native transport, provider-chain breadth, endpoint bytecode, pagination, waiters, and release work remain out of scope.
 - [ ] `smithy-nupp-rewrite-design-coherence-segment` Check core and segment design coherence
   - `rewrites/smithy-nupp-rewrite/validation/design-coherence-segment.md` maps every exchanged type, extension key, error, ownership edge, oracle, and command between the core and segment specs and records no unresolved contradiction.
