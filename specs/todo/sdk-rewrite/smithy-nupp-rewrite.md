@@ -17,10 +17,11 @@ spec carries its component's implementation tasks. Reports live in
 `rewrites/smithy-nupp-rewrite/`. Code lands in `nupp-lang/smithy-nupp`.
 
 This projected spec cuts the active rewrite over from the retired private
-tracker into the public implementation repository. The accepted r2
-architecture and designs remain normative, destination commit
-`cbaaad53bf59fb791eac32e0d473d7fd24f3eaa3` records phases t01 through t08b,
-and the first new implementation issue is t09b.
+tracker into the public implementation repository. Destination commit
+`cbaaad53bf59fb791eac32e0d473d7fd24f3eaa3` records the landed foundation
+through restJson1. The public architecture is now normative: it audits those
+contracts in a core design, proves a bounded loaded-client segment, and only
+then opens the full-area component designs.
 
 ## Tasks
 
@@ -34,14 +35,14 @@ and the first new implementation issue is t09b.
   - [x] `smithy-nupp-rewrite-diagnose-codegen` Trace models, code generation and packaging
     - `rewrites/smithy-nupp-rewrite/diagnosis/codegen.md` traces how Smithy models reach generated clients, what is generated and what is handwritten, and how artifacts are built, packaged and released.
     - It records the target repositories' build tools, test harness, linters and CI checks, or their absence.
-- [x] `smithy-nupp-rewrite-architecture` Import the accepted r2 architecture as a projected spec
+- [x] `smithy-nupp-rewrite-architecture` Establish the public target architecture and component workflow
   - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-architecture.md`
   - The spec has `## Requirements`, every section the stage guide requires for an architecture, and `## Tasks`, and the `rewrite-docs` check passes on it.
   - It names concrete repositories, packages, paths, public types and signatures, with no placeholder.
   - The runtime and the code generator are written in Nupp and the generator emits Nupp. Smithy-Java is the reference implementation, never the host.
   - Every choice fits the platform floor in the assignment, or the spec records the floor raise as an open owner decision.
   - Each deviation from the opinionated defaults has a decision, rationale, rejected alternative, consequence and validation.
-  - Its tasks write one component design spec per row of `## Component specs`, starting with the segment, check the segment with `smithy-nupp-rewrite-segment-checkpoint` before the other areas, and end with `smithy-nupp-rewrite-integration`, as the stage guide shows. Each design task cites the requirements its spec implements, such as `(AR1, AR2)`, so every requirement has a design.
+  - Its tasks write the core spec, then the bounded segment spec, run segment coherence and the segment checkpoint before the full-area designs, run final design coherence, and end with `smithy-nupp-rewrite-integration`. Each design task cites the requirements its spec implements, such as `(AR1, AR2)`, so every requirement has a design.
 - [ ] `smithy-nupp-rewrite-validate` Validate the integrated rewrite (**PARALLEL**)
   - [ ] `smithy-nupp-rewrite-validate-tests` Run the full test and generated-source checks
     - Depends on spec: `smithy-nupp-rewrite-architecture`
