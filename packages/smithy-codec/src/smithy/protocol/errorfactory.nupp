@@ -1,0 +1,42 @@
+--[[
+The error factories smithy-java's HttpErrorDeserializer takes, and the
+binding's known-error factory: KnownErrorFactory and UnknownErrorFactory
+as smithy-java's client-http defines them, and HttpBindingErrorFactory as
+client-http-binding supplies it. HttpErrorDeserializer reads modeled
+errors only through a KnownErrorFactory, so it never names the binding
+code. smithy-nupp-rewrite-core-protocol-move takes the two factory
+interfaces to smithy.client.http and HttpBindingErrorFactory to
+smithy.binding.protocol.
+]]
+module smithy.protocol.errorfactory
+
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const {type Codec} = require("smithy.codec")
+const {type ProtocolError, type ProtocolFailure, type HttpBindingFactory} = require("smithy.protocol.protocol")
+
+--- Reads one modeled error from a buffered error response: into builder
+--- for a generated client, or as a Document of target when builder is nil.
+--- The response body is a ByteBody the caller closes.
+export interface KnownErrorFactory
+    createError: function(self: KnownErrorFactory, codec: Codec, response: http.HttpResponse, target: schema.Schema, builder: schema.ShapeBuilder<any>?): (any?, ProtocolError?)
+end
+
+--- Builds the ProtocolFailure of an error no modeled error matches, from the
+--- status, the extracted code and the request ID. It never reads the body.
+export interface UnknownErrorFactory
+    createError: function(self: UnknownErrorFactory, status: integer, code: string?, requestId: string?, response: http.HttpResponse): ProtocolFailure
+end
+
+--- The KnownErrorFactory over the HTTP binding code: it reads the error's
+--- headers, status and body through bindings with codec, as smithy-java's
+--- HttpBindingErrorFactory reads them through HttpBinding. Immutable.
+export record HttpBindingErrorFactory is KnownErrorFactory
+    @readonly bindings: HttpBindingFactory
+
+    --- Calls bindings:deserializeResponse(target, response, codec, builder).
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-protocol-contract" until that task lands.
+    function createError(self, codec: Codec, response: http.HttpResponse, target: schema.Schema, builder: schema.ShapeBuilder<any>?): (any?, ProtocolError?)
+        error("unimplemented: smithy-nupp-rewrite-core-protocol-contract")
+    end
+end
