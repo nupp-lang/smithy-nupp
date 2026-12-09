@@ -796,10 +796,23 @@ def check_citations(
                 criteria[current] = 0
                 criterion_content_indent = None
                 other_list_content_indents = []
-            elif (heading := atx_heading(line)) and heading[0] <= 3:
-                current = None
-                criterion_content_indent = None
-                other_list_content_indents = []
+            elif heading := atx_heading(line):
+                if heading[0] <= 3:
+                    current = None
+                    criterion_content_indent = None
+                    other_list_content_indents = []
+                elif current is not None:
+                    indent = len(line) - len(line.lstrip(" "))
+                    while (
+                        other_list_content_indents
+                        and indent < other_list_content_indents[-1]
+                    ):
+                        other_list_content_indents.pop()
+                    if (
+                        criterion_content_indent is not None
+                        and indent < criterion_content_indent
+                    ):
+                        criterion_content_indent = None
             elif current is not None and (
                 boundary_indent := block_boundary_indent(line)
             ) is not None:
