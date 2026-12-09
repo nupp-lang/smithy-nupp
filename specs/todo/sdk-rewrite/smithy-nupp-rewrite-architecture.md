@@ -163,29 +163,32 @@ scripts compose package include roots without hiding cross-package imports.
 | Component | Package and path | Public responsibility | Lifecycle | Forbidden dependencies |
 | --- | --- | --- | --- | --- |
 | Model and schemas | `packages/smithy-model`, `packages/smithy-schema` | Model loading, shape identity, traits, schemas, values, documents, extensions | Registry/client scoped; immutable after construction | Client, provider, generated service |
-| HTTP and codecs | `packages/smithy-http`, `packages/smithy-codec`, `packages/smithy-binding` | Messages, bodies, JSON, restJson1, HTTP binding extensions and wrappers | Body/response ownership is explicit | Provider, generated service, client policy |
-| Client runtime | `packages/smithy-client` | `ClientCall`, `ClientPipeline`, configuration, retry, auth interfaces, errors, telemetry | Client owns configuration and retry state; call owns invocation/attempt state | AWS implementation, native transport implementation, generated types |
+| HTTP and codecs | `packages/smithy-http`, `packages/smithy-codec`, `packages/smithy-binding` | Messages, bodies, JSON, HTTP binding extensions and wrappers, `HttpBindingClientProtocol` | Body/response ownership is explicit | Provider, generated service, client policy; `smithy.codec` imports no HTTP or client package |
+| Client runtime | `packages/smithy-client` | `ClientCall`, `ClientPipeline`, `ClientProtocol`, `ProtocolRegistry`, `HttpClientProtocol`, `HttpErrorDeserializer`, configuration, retry, auth interfaces, errors, telemetry | Client owns configuration and retry state; call owns invocation/attempt state | AWS implementation, native transport implementation, generated types |
 | Endpoint runtime | `packages/smithy-endpoints`, `packages/smithy-endpointcompiler` | Decision tree, deterministic bytecode, validator, bounded evaluator | Programs immutable; evaluator state per resolve | AWS branches in generic evaluator, generated service |
 | Native transport | `packages/smithy-transport` | Contained `io.http` adapter, admission, pooling, cancellation, disposal | Client-owned transport; response/body close returns capacity | Retry policy, protocol codecs, provider config |
-| AWS provider | `packages/smithy-aws` | Credentials, SigV4, AWS endpoint functions, defaults, AWS plugins | Provider caches client scoped; secrets redacted and released | Generated types, generic evaluator branches |
+| AWS provider | `packages/smithy-aws` | Credentials, SigV4, AWS endpoint functions, defaults, AWS plugins, `RestJsonClientProtocol` | Provider caches client scoped; secrets redacted and released | Generated types, generic evaluator branches |
 | Dynamic client | `packages/smithy-dynamic` | Runtime model/service selection and document invocation | Client owns loaded registries and shared runtime leases | Dynamic-only protocol, retry, endpoint, auth, or error path |
 | Generator and generated clients | `packages/smithy-codegen`, `services/slice` | Deterministic symbols, schemas, values, descriptors, clients, pagination, waiters | Generator process scoped; generated artifacts reproducible | Runtime feature logic duplicated into generated source |
 
 ## Dependency direction
 
 ```text
-smithy.model -> smithy.schema -> smithy.http -> smithy.codec
-                                      |              |
-                                      +-> smithy.binding
-smithy.endpoints ---------------------------> smithy.client
-smithy.transport --------------------------> adapters at client construction
-smithy.aws --------------------------------> generic client/endpoints contracts
-smithy.dynamic ----------------------------> shared schemas and ClientPipeline
-smithy.codegen ----------------------------> generated service -> shared runtime
+smithy.model -> smithy.schema -> smithy.http
+smithy.schema ------------------> smithy.codec
+smithy.http, smithy.codec, smithy.endpoints -> smithy.client
+smithy.client ------------------> smithy.binding (HttpBindingClientProtocol)
+smithy.binding, smithy.client --> smithy.aws (RestJsonClientProtocol, SigV4)
+smithy.transport ---------------> adapters at client construction
+smithy.dynamic -----------------> shared schemas and ClientPipeline
+smithy.codegen -----------------> generated service -> shared runtime
 ```
 
 Generic runtime packages never depend on `smithy.aws`, `services/slice`, or
-generated types. The native transport does not retry. Generated and dynamic
+generated types. `smithy.client` never depends on `smithy.binding`; protocol
+modules follow Smithy-Java's split, so `HttpBindingClientProtocol` sits
+with the binding code and the AWS restJson1 protocol in `smithy.aws`, and
+a generic client receives its protocol through a `ProtocolRegistry`. The native transport does not retry. Generated and dynamic
 clients do not bypass the shared pipeline.
 
 ## Runtime schemas
@@ -325,7 +328,7 @@ bounded slice of these areas but never becomes a second owner.
 | --- | --- | --- | --- | --- | --- | --- |
 | R1 | `core/.../schema/Schema.java`, `core/.../schema/ApiOperation.java`, `dynamic-schemas` | One runtime schema/trait/operation graph for loaded and generated shapes | `src/Core/Serde/Schema.php`, `src/Client/Dynamic/DynamicOperation.php` | `smithy.schema`; interned records, typed keys, immutable registries | Java builders and class identity | core; parity, recursion, and registry cases |
 | R2 | `core/.../serde/ShapeSerializer.java`, `ShapeDeserializer.java`, `SerializableStruct.java` | Schema-driven serde shared by dynamic and generated values | `src/Core/Serde/ShapeSerializerInterface.php`, `ShapeDeserializerInterface.php`, `SerializableStructInterface.php` | `smithy.codec`; protocols plus Nupp records/documents | Per-shape per-protocol serializers | core; codec/model oracles |
-| R3 | `client/client-http-binding/.../HttpBindingSerializer.java`, `HttpBindingDeserializer.java` | HTTP routing wraps rather than contaminates body codecs | `src/Protocol/HttpBindingSerializer.php`, `src/Protocol/HttpBindingDeserializer.php` | `smithy.binding`; two extension families and wrapper serializers | Standalone binding-plan cache or HTTP-aware JSON codec | segment and binding; modeled-protocol cases |
+| R3 | `client/client-http-binding/.../HttpBindingClientProtocol.java`, `http/http-binding/.../HttpBinding.java`, `HttpBindingSerializer.java`, `HttpBindingDeserializer.java`; `aws/client/aws-client-restjson/.../RestJsonClientProtocol.java` | HTTP routing wraps rather than contaminates body codecs; the binding protocol lives with the binding code | `src/Protocol/HttpBindingSerializer.php`, `src/Protocol/HttpBindingDeserializer.php` | `smithy.binding`; two extension families and wrapper serializers | Standalone binding-plan cache or HTTP-aware JSON codec | segment and binding; modeled-protocol cases |
 | R4 | `client/client-core/.../ClientPipeline.java`, `ClientCall.java`, `ClientConfig.java` | One invocation path, fresh attempt state, immutable construction snapshot, exact completion | `src/Client/ClientPipeline.php`, `ClientConfig.php`, `RequestOverrideConfig.php` | `smithy.client`; explicit contexts and suspendable functions | Class hierarchy or generated-only pipeline | segment and client; phase, retry, configuration, and completion cases |
 | R5 | `retries-api/.../RetryStrategy.java`, `retries/.../StandardRetryStrategy.java` | Token lifecycle, bounded quota, retry classification, backoff, and attempt limits | `src/Client/Retry/RetryStrategyInterface.php`, `RetryState.php`; `aws-sdk-php/src/Core/Retry/TokenBucket.php` | `smithy.client` contracts plus provider retry registrations | Transport retries or an unscoped global quota | client and provider; quota, replay, and fake-clock cases |
 | R6 | `client/client-auth-api/.../AuthSchemeResolver.java`, `AuthSchemeOption.java`; `auth-api/.../IdentityResolver.java`, `Signer.java`; `aws/aws-sigv4/.../SigV4Signer.java` | First-supported auth selection, per-attempt identity/signing, endpoint override precedence, invalidation | `src/Client/Auth/AuthSchemeResolverInterface.php`, `src/Auth/IdentityResolverInterface.php`, `SignerInterface.php`, `Aws/SigV4Signer.php` | `smithy.client` contracts and `smithy.aws` implementations; protocols and explicit result records | Null-as-no-auth, cached failure, or signing before endpoint resolution | segment and provider; signing, expiry, invalidation, and redaction cases |
