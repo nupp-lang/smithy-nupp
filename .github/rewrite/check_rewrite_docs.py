@@ -104,7 +104,7 @@ SUBHEADING = re.compile(r"^ {0,3}###\s")
 ATX_HEADING = re.compile(
     r"^(?P<indent> {0,3})(?P<marks>#{1,6})(?P<body>(?:[ \t]+.*)?)$"
 )
-FENCE_OPEN = re.compile(r"^ {0,3}(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
+FENCE_OPEN = re.compile(r"^(?P<indent> *)(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
 RECOMMENDATION = re.compile(r"^-\s+Recommendation:\s+(?:keep|soften)\b", re.I)
 DISPOSITION = re.compile(r"^Disposition:\s+(advance|rework|blocked)\s*$")
 INLINE_CODE = re.compile(r"`[^`\n]*`")
@@ -122,10 +122,17 @@ def atx_heading(line: str) -> tuple[int, str] | None:
     return len(match["marks"]), title
 
 
-def open_fence(line: str) -> tuple[str, int] | None:
+def open_fence(
+    line: str, list_content_indents: list[int]
+) -> tuple[str, int] | None:
     """Return a valid CommonMark fenced-code opener's marker and length."""
     match = FENCE_OPEN.match(line)
     if not match:
+        return None
+    indent = len(match["indent"])
+    if indent > 3 and not any(
+        0 <= indent - content_indent <= 3 for content_indent in list_content_indents
+    ):
         return None
     marker = match["marker"]
     if marker[0] == "`" and "`" in match["info"]:
@@ -136,7 +143,40 @@ def open_fence(line: str) -> tuple[str, int] | None:
 def closes_fence(line: str, fence: tuple[str, int]) -> bool:
     """Whether ``line`` closes ``fence`` under CommonMark's indentation rules."""
     marker, length = fence
-    return bool(re.fullmatch(rf" {{0,3}}{re.escape(marker)}{{{length},}}[ \t]*", line))
+    return bool(re.fullmatch(rf" *{re.escape(marker)}{{{length},}}[ \t]*", line))
+
+
+def markdown_lines(text: str) -> list[tuple[int, str]]:
+    """Numbered Markdown lines outside fenced code blocks."""
+    result: list[tuple[int, str]] = []
+    fence: tuple[str, int] | None = None
+    list_content_indents: list[int] = []
+    previous_blank = False
+    for number, line in enumerate(text.splitlines(), start=1):
+        if fence:
+            if closes_fence(line, fence):
+                fence = None
+            previous_blank = not line.strip()
+            continue
+        if item := LIST_ITEM.match(line):
+            indent = len(item["indent"])
+            while list_content_indents and indent < list_content_indents[-1]:
+                list_content_indents.pop()
+            marker = item["ordered"] or item["bullet"]
+            list_content_indents.append(
+                indent + len(marker) + len(item["spacing"])
+            )
+        elif line.strip() and previous_blank:
+            indent = len(line) - len(line.lstrip(" "))
+            while list_content_indents and indent < list_content_indents[-1]:
+                list_content_indents.pop()
+        if opening := open_fence(line, list_content_indents):
+            fence = opening
+            previous_blank = False
+            continue
+        result.append((number, line))
+        previous_blank = not line.strip()
+    return result
 
 
 def kind(folder: Path, path: Path) -> str | None:
@@ -154,7 +194,6 @@ def check(path: Path, document: str | None, problems: list[str]) -> list[str]:
     headings: list[str] = []
     section = ""
     heading_stack: list[tuple[int, str]] = []
-    fence: tuple[str, int] | None = None
     entry_line = 0
     entry_ok = True
     dispositions = 0
@@ -168,15 +207,8 @@ def check(path: Path, document: str | None, problems: list[str]) -> list[str]:
                 "'- Recommendation: keep' or '- Recommendation: soften' line"
             )
 
-    for number, line in enumerate(lines, start=1):
+    for number, line in markdown_lines("\n".join(lines)):
         stripped = line.lstrip()
-        if fence:
-            if closes_fence(line, fence):
-                fence = None
-            continue
-        if opening := open_fence(line):
-            fence = opening
-            continue
         parsed_heading = atx_heading(line)
         if parsed_heading:
             level, title = parsed_heading
@@ -188,6 +220,10 @@ def check(path: Path, document: str | None, problems: list[str]) -> list[str]:
                 entry_line = 0
                 section = title
                 headings.append(section.lower())
+            elif level == 1:
+                close_entry()
+                entry_line = 0
+                section = ""
         if section.lower() == BREAKING.lower() and SUBHEADING.match(line):
             close_entry()
             entry_line, entry_ok = number, False
@@ -479,17 +515,12 @@ def prose_lines(text: str) -> list[tuple[int, str, str]]:
     """Each line outside code fences, with its number and ``##`` section."""
     result = []
     section = ""
-    fence: tuple[str, int] | None = None
-    for number, line in enumerate(text.splitlines(), start=1):
-        if fence:
-            if closes_fence(line, fence):
-                fence = None
-            continue
-        if opening := open_fence(line):
-            fence = opening
-            continue
-        if (heading := atx_heading(line)) and heading[0] == 2:
-            section = heading[1].lower()
+    for number, line in markdown_lines(text):
+        if heading := atx_heading(line):
+            if heading[0] == 2:
+                section = heading[1].lower()
+            elif heading[0] == 1:
+                section = ""
         result.append((number, section, line))
     return result
 
@@ -639,6 +670,7 @@ def check_citations(
         current = None
         criterion_content_indent: int | None = None
         other_list_content_indent: int | None = None
+        previous_blank = False
         for _, _, line in prose_lines(architecture.read_text(encoding="utf-8")):
             if heading := REQUIREMENT.match(line):
                 current = int(heading["n"])
@@ -654,12 +686,17 @@ def check_citations(
                 marker = item["ordered"] or item["bullet"]
                 content_indent = indent + len(marker) + len(item["spacing"])
                 if item["bullet"]:
-                    other_list_content_indent = content_indent
+                    if other_list_content_indent is None:
+                        other_list_content_indent = content_indent
+                    else:
+                        other_list_content_indent = min(
+                            other_list_content_indent, content_indent
+                        )
                 elif (
                     other_list_content_indent is not None
                     and indent >= other_list_content_indent
                 ):
-                    continue
+                    pass
                 else:
                     if (
                         other_list_content_indent is not None
@@ -670,6 +707,15 @@ def check_citations(
                         criterion_content_indent = content_indent
                     if indent < criterion_content_indent:
                         criteria[current] += 1
+                        criterion_content_indent = content_indent
+            elif current is not None and line.strip() and previous_blank:
+                indent = len(line) - len(line.lstrip(" "))
+                if (
+                    other_list_content_indent is not None
+                    and indent < other_list_content_indent
+                ):
+                    other_list_content_indent = None
+            previous_blank = not line.strip()
     for path in [*([architecture] if architecture else []), *designs]:
         lines = prose_lines(path.read_text(encoding="utf-8"))
         sections = {int(m["n"]) for _, _, line in lines if (m := DESIGN_SECTION.match(line))}
@@ -761,6 +807,16 @@ def check_machine(folder: Path, specs: Path, docs_root: Path, problems: list[str
         )
     architecture = architectures[0] if len(architectures) == 1 else None
     designs = sorted(specs.rglob(f"{namespace}-design-*.md"))
+    designs_by_name: dict[str, list[Path]] = {}
+    for path in designs:
+        designs_by_name.setdefault(path.name, []).append(path)
+    for name, matches in designs_by_name.items():
+        if len(matches) > 1:
+            paths = ", ".join(str(path.relative_to(specs)) for path in matches)
+            problems.append(
+                f"{specs}: expected at most one {name}; found {len(matches)} "
+                f"({paths})"
+            )
     reports: list[dict[str, Any]] = []
     for path in sorted((folder / "breaking-changes").rglob("report.json")):
         check_record(path, folder, specs, problems)
