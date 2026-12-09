@@ -195,6 +195,32 @@ def block_boundary_indent(line: str) -> int | None:
     return None
 
 
+def indent_columns(line: str) -> tuple[int, int]:
+    """Return CommonMark indentation columns and the first content offset."""
+    columns = 0
+    offset = 0
+    while offset < len(line) and line[offset] in " \t":
+        if line[offset] == "\t":
+            columns += 4 - columns % 4
+        else:
+            columns += 1
+        offset += 1
+    return columns, offset
+
+
+def block_quote_line(
+    line: str, active_content_indents: list[int]
+) -> tuple[int, str] | None:
+    """Return a block quote's indent and content in an active container."""
+    indent, offset = indent_columns(line)
+    if offset >= len(line) or line[offset] != ">":
+        return None
+    containers = [0, *active_content_indents]
+    if not any(base <= indent <= base + 3 for base in containers):
+        return None
+    return indent, line[offset + 1 :].lstrip(" \t")
+
+
 def markdown_lines(text: str) -> list[tuple[int, str]]:
     """Numbered Markdown lines outside fenced code blocks."""
     result: list[tuple[int, str]] = []
@@ -203,8 +229,9 @@ def markdown_lines(text: str) -> list[tuple[int, str]]:
     list_content_indents: list[int] = []
     previous_blank = False
     can_start_indented = True
+    lazy_quote = False
     for number, line in enumerate(text.splitlines(), start=1):
-        indent = len(line) - len(line.lstrip(" "))
+        indent, _ = indent_columns(line)
         if indented_code_base is not None:
             if not line.strip() or indent >= indented_code_base + 4:
                 previous_blank = not line.strip()
@@ -221,20 +248,44 @@ def markdown_lines(text: str) -> list[tuple[int, str]]:
                 previous_blank = not line.strip()
                 continue
             fence = None
-        if BLOCK_QUOTE.match(line):
-            while list_content_indents and indent < list_content_indents[-1]:
+        if quote := block_quote_line(line, list_content_indents):
+            quote_indent, quote_content = quote
+            while (
+                list_content_indents
+                and quote_indent < list_content_indents[-1]
+            ):
                 list_content_indents.pop()
-            result.append((number, " " * indent + BLOCK_BOUNDARY))
+            result.append((number, " " * quote_indent + BLOCK_BOUNDARY))
             previous_blank = False
             can_start_indented = True
+            lazy_quote = bool(quote_content)
             continue
+        if lazy_quote:
+            lazy_prefixes = list_prefixes(line, list_content_indents)
+            lazy_content_start = lazy_prefixes[-1][3] if lazy_prefixes else None
+            if not line.strip():
+                lazy_quote = False
+            elif not (
+                lazy_prefixes
+                or atx_heading(line)
+                or block_boundary_indent(line) is not None
+                or open_fence(line, list_content_indents, lazy_content_start)
+            ):
+                previous_blank = False
+                continue
+            else:
+                lazy_quote = False
         heading = atx_heading(line)
         boundary_indent = block_boundary_indent(line)
         if heading or boundary_indent is not None:
             block_indent = indent if boundary_indent is None else boundary_indent
             while list_content_indents and block_indent < list_content_indents[-1]:
                 list_content_indents.pop()
-        prefixes = list_prefixes(line, list_content_indents)
+        prefixes = (
+            []
+            if heading or boundary_indent is not None
+            else list_prefixes(line, list_content_indents)
+        )
         if prefixes:
             for indent, _, _, content_indent in prefixes:
                 while list_content_indents and indent < list_content_indents[-1]:
