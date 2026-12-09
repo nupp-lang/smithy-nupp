@@ -123,7 +123,7 @@ def check(path: Path, document: str | None, problems: list[str]) -> list[str]:
     lines = path.read_text(encoding="utf-8").splitlines()
     headings: list[str] = []
     section = ""
-    rejected_level: int | None = None
+    heading_stack: list[tuple[int, str]] = []
     fence: tuple[str, int] | None = None
     entry_line = 0
     entry_ok = True
@@ -152,10 +152,9 @@ def check(path: Path, document: str | None, problems: list[str]) -> list[str]:
             continue
         if heading := HEADING.match(line):
             level = len(heading["marks"])
-            if rejected_level is not None and level <= rejected_level:
-                rejected_level = None
-            if "rejected alternatives" in heading["title"].lower():
-                rejected_level = level
+            while heading_stack and heading_stack[-1][0] >= level:
+                heading_stack.pop()
+            heading_stack.append((level, heading["title"]))
         if line.startswith("## "):
             close_entry()
             entry_line = 0
@@ -182,7 +181,10 @@ def check(path: Path, document: str | None, problems: list[str]) -> list[str]:
         prose = INLINE_CODE.sub("", line)
         if document and PLACEHOLDER.search(prose):
             problems.append(f"{path}:{number}: replace the placeholder")
-        if document in NAMED and rejected_level is None:
+        in_rejected = any(
+            "rejected alternatives" in title.lower() for _, title in heading_stack
+        )
+        if document in NAMED and not in_rejected:
             invented = INVENTED.search(line)
             if invented:
                 problems.append(
@@ -399,7 +401,7 @@ SPEC_ONLY = ("stub", "model")
 LEGACY_LINE = re.compile(r"^-\s+Legacy SDK:\s+`[^`]+`\s+at\s+`[^`]+`")
 TASK_SLUG = re.compile(r"^\s*- \[[ xX]\] `(?P<slug>[^`]+)`")
 REQUIREMENT = re.compile(r"^###\s+Requirement\s+AR(?P<n>\d+)\b")
-CRITERION = re.compile(r"^\d+\.\s")
+CRITERION = re.compile(r"^(?P<indent> {0,3})\d+\.\s")
 REQUIREMENT_CITE = re.compile(r"\bAR(?P<n>\d+)(?:\.(?P<m>\d+))?\b")
 DESIGN_SECTION = re.compile(r"^###\s+D(?P<n>\d+)\b")
 SECTION_CITE = re.compile(r"§D(?P<n>\d+)\b")
@@ -606,14 +608,21 @@ def check_citations(
     criteria: dict[int, int] = {}
     if architecture is not None:
         current = None
+        criterion_indent: int | None = None
         for _, _, line in prose_lines(architecture.read_text(encoding="utf-8")):
             if heading := REQUIREMENT.match(line):
                 current = int(heading["n"])
                 criteria[current] = 0
+                criterion_indent = None
             elif line.startswith("#"):
                 current = None
-            elif current is not None and CRITERION.match(line):
-                criteria[current] += 1
+                criterion_indent = None
+            elif current is not None and (criterion := CRITERION.match(line)):
+                indent = len(criterion["indent"])
+                if criterion_indent is None:
+                    criterion_indent = indent
+                if indent == criterion_indent:
+                    criteria[current] += 1
     for path in [*([architecture] if architecture else []), *designs]:
         lines = prose_lines(path.read_text(encoding="utf-8"))
         sections = {int(m["n"]) for _, _, line in lines if (m := DESIGN_SECTION.match(line))}
