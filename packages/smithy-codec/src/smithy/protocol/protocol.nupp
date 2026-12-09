@@ -1,0 +1,49 @@
+--[[
+The ClientProtocol contract, the HttpBindingFactory it is composed with, and
+the protocol error records. smithy.protocol never imports smithy.binding or
+smithy.client: bindings arrive through HttpBindingFactory, and failures are
+ProtocolFailure values rather than SdkError.
+]]
+module smithy.protocol.protocol
+
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const {type Codec, type SerdeError} = require("smithy.codec")
+
+--- A client-side serialization or response-parsing failure, with the member
+--- path and never the value. ClientPipeline maps it to category protocol.
+export record ProtocolError
+    @readonly reason: string
+    @readonly member: string? = nil
+    @readonly cause: SerdeError? = nil
+end
+
+--- A non-success response. schema and document are the matched modeled
+--- error and its Document, both nil for an unmodeled error; parseError is set
+--- when the error body could not be parsed.
+export record ProtocolFailure
+    @readonly httpStatus: integer
+    @readonly code: string?
+    @readonly schema: schema.Schema?
+    @readonly document: schema.Document?
+    @readonly requestId: string?
+    @readonly parseError: ProtocolError?
+end
+
+--- Routes members to HTTP locations; smithy.binding implements it. The
+--- protocol passes its own codec, so body format stays with the protocol.
+export interface HttpBindingFactory
+    serializeRequest: function(self: HttpBindingFactory, operation: schema.OperationSchema, input: schema.SerializableShape, codec: Codec, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
+    deserializeResponse: function(self: HttpBindingFactory, target: schema.Schema, response: http.HttpResponse, codec: Codec, builder: schema.ShapeBuilder<any>?): (any?, ProtocolError?)
+end
+
+--- Serializes requests and reads responses for one wire protocol.
+--- Immutable; built once per client and shared.
+export interface ClientProtocol
+    @readonly id: model.ShapeId
+    createRequest: function(self: ClientProtocol, operation: schema.OperationSchema, input: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
+    setServiceEndpoint: function(self: ClientProtocol, request: http.HttpRequest, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
+    deserializeResponse: function(self: ClientProtocol, operation: schema.OperationSchema, response: http.HttpResponse, builder: schema.ShapeBuilder<any>?): (any?, ProtocolFailure?)
+end

@@ -1,0 +1,376 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const documents = require("smithy.schema.document")
+const codec = require("smithy.codec")
+local suite = {}
+
+const NULL = serde.json.NULL
+const FIXTURE = "tests/fixtures/restjson1.json"
+const NS = "aws.protocoltests.restjson#"
+
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`missing fixture: ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function fixture(): any
+    const value, reason = serde.json.decodevalue(read(FIXTURE), NULL)
+    if reason ~= nil then
+        error(`cannot decode ${FIXTURE}: ${reason}`)
+    end
+    return value
+end
+
+local function registry(data: any): schema.SchemaRegistry
+    const loaded = model.ModelAssembler.create(model.LoadOptions(declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("restjson1.json", serde.json.encodevalue(data.model)):assemble():unwrap()
+    const built, problem = schema.SchemaRegistry.fromModel(loaded)
+    if built == nil then
+        error(problem?.message ?? "no registry")
+    end
+    return built as schema.SchemaRegistry
+end
+
+local function get(built: schema.SchemaRegistry, text: string): schema.Schema
+    return built:get(model.ShapeId.parse(text) as model.ShapeId) as schema.Schema
+end
+
+local function float(raw: any): any
+    if raw == "NaN" then
+        return 0 / 0
+    elseif raw == "Infinity" then
+        return math.huge
+    elseif raw == "-Infinity" then
+        return -math.huge
+    end
+    return raw
+end
+
+-- Builds the typed Document of upstream params; an explicit null member is
+-- kept as a listed name with no value.
+local function document(target: schema.Schema, raw: any): schema.Document?
+    if raw == NULL then
+        return nil
+    end
+    const kind = target.kind
+    if kind == "structure" or kind == "union" then
+        const members: {[string]: schema.Document} = {}
+        const names: {string} = {}
+        for name, value in pairs(raw as {[string]: any}) do
+            const member = target:member(name) as schema.MemberSchema
+            names[#names + 1] = name
+            const item = document(member.target, value)
+            if item ~= nil then
+                members[name] = item
+            end
+        end
+        return documents.structure(target, members, names)
+    elseif kind == "list" then
+        const items: {any} = {}
+        for index, value in ipairs(raw as {any}) do
+            items[index] = document(target.members[1].target, value)
+        end
+        return schema.Document.of(serde.json.asarray(items), target)
+    elseif kind == "map" then
+        const entries: {[string]: any} = {}
+        for key, value in pairs(raw as {[string]: any}) do
+            entries[key] = document(target.members[2].target, value)
+        end
+        return schema.Document.of(entries, target)
+    elseif kind == "float" or kind == "double" then
+        return schema.Document.of(float(raw), target)
+    end
+    return schema.Document.of(raw, target)
+end
+
+-- Normalizes a decoded value: floats to strings for NaN and infinities.
+local function normal(value: any): any
+    if type(value) == "number" then
+        if value ~= value then
+            return "NaN"
+        elseif value == math.huge then
+            return "Infinity"
+        elseif value == -math.huge then
+            return "-Infinity"
+        end
+        return value
+    elseif type(value) ~= "table" or value == NULL then
+        return value
+    end
+    const out: {[any]: any} = {}
+    for key, item in pairs(value as {[any]: any}) do
+        out[key] = normal(item)
+    end
+    return out
+end
+
+local function same(a: any, b: any): boolean
+    a = normal(a)
+    b = normal(b)
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return a == b
+    end
+    for key, value in pairs(a as {[any]: any}) do
+        if not same(value, (b as {[any]: any})[key]) then
+            return false
+        end
+    end
+    for key in pairs(b as {[any]: any}) do
+        if (a as {[any]: any})[key] == nil then
+            return false
+        end
+    end
+    return true
+end
+
+local function decoded(text: string): any
+    if text == "" then
+        return {}
+    end
+    return (serde.json.decodevalue(text, NULL))
+end
+
+-- Reads a value through the codec deserializer as plain Lua values: absent
+-- structure members are absent, and null members of structures are dropped,
+-- as a client does.
+local readplain: function(d: schema.ShapeDeserializer, target: schema.Schema): any = function(_: schema.ShapeDeserializer, _: schema.Schema): any
+    return nil
+end
+
+local record Fields is schema.StructMemberConsumer<{[string]: any}>
+    function accept(self, state: {[string]: any}, member: schema.MemberSchema, d: schema.ShapeDeserializer): nil
+        if not d:isNull() then
+            state[member.name] = readplain(d, member)
+        end
+        return nil
+    end
+
+    function unknownMember(self, state: {[string]: any}, name: string): nil
+        state[`$unknown:${name}`] = true
+        return nil
+    end
+end
+
+local record Items is schema.ListMemberConsumer<{any}>
+    @readonly element: schema.Schema
+
+    function accept(self, state: {any}, d: schema.ShapeDeserializer): nil
+        state[#state + 1] = d:isNull() and NULL or readplain(d, self.element)
+        return nil
+    end
+end
+
+local record Entries is schema.MapMemberConsumer<{[string]: any}>
+    @readonly element: schema.Schema
+
+    function accept(self, state: {[string]: any}, key: string, d: schema.ShapeDeserializer): nil
+        state[key] = d:isNull() and NULL or readplain(d, self.element)
+        return nil
+    end
+end
+
+readplain = function(d: schema.ShapeDeserializer, target: schema.Schema): any
+    const kind = target.kind
+    if kind == "structure" or kind == "union" then
+        const out: {[string]: any} = {}
+        d:readStruct(target, out, Fields())
+        return out
+    elseif kind == "list" then
+        const out: {any} = {}
+        d:readList(target, out, Items(element = target.members[1]))
+        return out
+    elseif kind == "map" then
+        const out: {[string]: any} = {}
+        d:readStringMap(target, out, Entries(element = target.members[2]))
+        return out
+    elseif kind == "boolean" then
+        return d:readBoolean(target)
+    elseif kind == "byte" then
+        return d:readByte(target)
+    elseif kind == "short" then
+        return d:readShort(target)
+    elseif kind == "integer" or kind == "intEnum" then
+        return d:readInteger(target)
+    elseif kind == "long" then
+        return d:readLong(target)
+    elseif kind == "float" or kind == "double" then
+        return d:readDouble(target)
+    elseif kind == "blob" then
+        return d:readBlob(target)
+    elseif kind == "timestamp" then
+        return d:readTimestamp(target)
+    end
+    return d:readString(target)
+end
+
+local function serialize(json: codec.Codec, value: schema.Document): (string, codec.SerdeError?)
+    const serializer = json:createSerializer()
+    value:serializeContents(serializer)
+    return serializer:output(), serializer:failure()
+end
+
+const JSON = codec.JsonCodec.new(codec.JsonPolicy())
+
+function suite.testJsonNameAndTimestampFormats(): nil
+    const data = fixture()
+    const built = registry(data)
+    -- Every upstream restJson1 request body case: params serialize to body.
+    for _, case in ipairs(data.requests as {any}) do
+        const target = get(built, case.shape as string)
+        const text, failure = serialize(JSON, document(target, case.params) as schema.Document)
+        test.eq(failure, nil, case.id)
+        test.eq(same(decoded(text), decoded(case.body as string)), true, `${case.id}: ${text}`)
+    end
+    -- Every upstream restJson1 response body case: body deserializes to params.
+    for _, case in ipairs(data.responses as {any}) do
+        const target = get(built, case.shape as string)
+        const d = JSON:createDeserializer(case.body as string)
+        const value = readplain(d, target)
+        test.eq(d:failure(), nil, case.id)
+        test.eq(same(value, case.params), true, case.id)
+    end
+    -- An unannotated timestamp round-trips to the same value.
+    const timestamps = get(built, `${NS}JsonTimestampsInputOutput`)
+    const text = serialize(JSON, document(timestamps, {normal = 1398796238.25}) as schema.Document)
+    test.eq(text, `{"normal":1398796238.25}`)
+    test.eq((readplain(JSON:createDeserializer(text), timestamps) as {[string]: any}).normal, 1398796238.25)
+    -- date-time keeps milliseconds: a sub-millisecond fraction drops, and
+    -- one that rounds up carries into the seconds.
+    test.eq(serialize(JSON, document(timestamps, {dateTime = 1398796238.0001}) as schema.Document), `{"dateTime":"2014-04-29T18:30:38Z"}`)
+    test.eq(serialize(JSON, document(timestamps, {dateTime = 1398796238.9996}) as schema.Document), `{"dateTime":"2014-04-29T18:30:39Z"}`)
+    test.eq(serialize(JSON, document(timestamps, {dateTime = 1398796238.125}) as schema.Document), `{"dateTime":"2014-04-29T18:30:38.125Z"}`)
+    -- Big numbers must be JSON number tokens.
+    const member = get(built, `${NS}SimpleScalarPropertiesInputOutput`).members[1]
+    for _, bad in ipairs({"0x10", "5.", ".5", "01", "1e", "NaN", ""}) do
+        const s = JSON:createSerializer()
+        s:writeBigDecimal(member, bad)
+        test.eq(s:failure() ~= nil, true, bad)
+    end
+    for _, good in ipairs({"0", "-1.25", "1e10", "1.5E-3"}) do
+        const s = JSON:createSerializer()
+        s:writeBigDecimal(member, good)
+        test.eq(s:failure(), nil, good)
+    end
+    const big = JSON:createSerializer()
+    big:writeBigInteger(member, "007")
+    test.eq(big:failure() ~= nil, true)
+    -- With jsonName off, the member name is the key.
+    const plain = codec.JsonCodec.new(codec.JsonPolicy(useJsonName = false))
+    const scalars = get(built, `${NS}SimpleScalarPropertiesInputOutput`)
+    test.eq(serialize(plain, document(scalars, {doubleValue = 1.5}) as schema.Document), `{"doubleValue":1.5}`)
+    test.raises(function(): nil
+        codec.JsonCodec.new(codec.JsonPolicy(maxDepth = 0))
+    end)
+end
+
+function suite.testUnknownUnionAndEnumPreserved(): nil
+    -- Hand-written: no upstream restJson1 client case sends an unknown union
+    -- variant or an unknown enum value.
+    const built = registry(fixture())
+    const holder = get(built, `${NS}UnionInputOutput`)
+    const myUnion = get(built, `${NS}MyUnion`)
+    const unknown = readplain(JSON:createDeserializer(`{"contents":{"triangleValue":{"sides":3}}}`), holder) as {[string]: any}
+    test.eq(unknown.contents["$unknown:triangleValue"], true)
+    -- Through a Document, construction keeps the Unknown variant's raw tag and value.
+    const raw = (JSON:createDeserializer(`{"triangleValue":{"sides":3}}`)):readDocument()
+    const variant = schema.Value.construct(myUnion, raw, schema.ValueLimits()) as schema.Document
+    const kept = variant:getMember("$unknown") as schema.Document
+    test.eq((kept:getMember("tag") as schema.Document):asString(), "triangleValue")
+    test.eq((((kept:getMember("value") as schema.Document):getMember("sides")) as schema.Document):asNumber(), 3)
+    -- An unknown enum value is read as its raw string.
+    const color = readplain(JSON:createDeserializer(`{"contents":{"enumValue":"Purple"}}`), holder) as {[string]: any}
+    test.eq(color.contents.enumValue, "Purple")
+end
+
+function suite.testDepthAndSizeLimits(): nil
+    -- Hand-written from the design: depth 65 fails at maxDepth 64.
+    const built = registry(fixture())
+    const holder = get(built, `${NS}UnionInputOutput`)
+    local deep = "1"
+    for _ = 1, 65 do
+        deep = `[${deep}]`
+    end
+    const tooDeep = JSON:createDeserializer(deep)
+    test.eq(tooDeep:failure()?.reason, "body nests deeper than maxDepth")
+    local fits = "1"
+    for _ = 1, 64 do
+        fits = `[${fits}]`
+    end
+    test.eq(JSON:createDeserializer(fits):failure(), nil)
+    const small = codec.JsonCodec.new(codec.JsonPolicy(maxBodyBytes = 16))
+    const big = small:createDeserializer(`{"contents":{"stringValue":"0123456789"}}`)
+    test.eq(big:failure()?.reason, "body exceeds maxBodyBytes")
+    test.eq(next(readplain(big, holder) as {[any]: any}) == nil, true)
+    const broken = JSON:createDeserializer(`{"contents":`)
+    test.eq(broken:failure()?.reason, "body is not valid JSON")
+    -- A type mismatch names the member path, never the value.
+    const mismatch = JSON:createDeserializer(`{"contents":{"numberValue":"secret-7f"}}`)
+    readplain(mismatch, holder)
+    test.eq(mismatch:failure()?.path, ".contents.numberValue")
+    test.eq(tostring(mismatch:failure()):find("secret", 1, true), nil)
+end
+
+-- Records whether accept saw the member, and whether it was null.
+local record Seen is schema.StructMemberConsumer<{[string]: any}>
+    function accept(self, state: {[string]: any}, member: schema.MemberSchema, d: schema.ShapeDeserializer): nil
+        state[member.name] = d:isNull() and "null" or "present"
+        return nil
+    end
+
+    function unknownMember(self, _: {[string]: any}, _: string): nil
+        return nil
+    end
+end
+
+function suite.testAbsentNullPresentDistinct(): nil
+    const data = fixture()
+    const built = registry(data)
+    const scalars = get(built, `${NS}SimpleScalarPropertiesInputOutput`)
+    local function seen(text: string): {[string]: any}
+        const out: {[string]: any} = {}
+        JSON:createDeserializer(text):readStruct(scalars, out, Seen())
+        return out
+    end
+    test.eq(seen(`{"stringValue":null}`).stringValue, "null")
+    test.eq(seen(`{}`).stringValue, nil)
+    test.eq(seen(`{"stringValue":"x"}`).stringValue, "present")
+    test.eq(same(seen(`{"stringValue":null}`), seen(`{}`)), false)
+    -- Upstream RestJsonDoesntSerializeNullStructureValues: a null member is
+    -- not written; only present members are.
+    test.eq(serialize(JSON, document(scalars, {stringValue = NULL}) as schema.Document), "{}")
+    test.eq(serialize(JSON, document(scalars, {stringValue = "a", integerValue = 1}) as schema.Document), `{"stringValue":"a","integerValue":1}`)
+    -- A sparse collection keeps an explicit null.
+    test.eq(serialize(JSON, schema.Document.of(serde.json.asarray({1, NULL, 3}))), "[1,null,3]")
+end
+
+function suite.testCodecNeverSeesHttpLocations(): nil
+    const built = registry(fixture())
+    const scalars = get(built, `${NS}SimpleScalarPropertiesInputOutput`)
+    -- A binding hands the codec only body members; the codec writes what it
+    -- is handed and has no notion of HTTP locations.
+    const full = document(scalars, {foo = "Foo", stringValue = "string"}) as schema.Document
+    const body: {[string]: schema.Document} = {}
+    for _, name in ipairs(full:getMemberNames()) do
+        const member = scalars:member(name) as schema.MemberSchema
+        if not member.traits:has("smithy.api#httpHeader") then
+            body[name] = full:getMember(name) as schema.Document
+        end
+    end
+    const text = serialize(JSON, schema.Document.ofStruct(scalars, body))
+    test.eq(text, `{"stringValue":"string"}`)
+    -- No smithy.codec source imports a binding, HTTP, transport or client module.
+    for _, file in ipairs({"init", "codec", "json"}) do
+        const source = read(`src/smithy/codec/${file}.nupp`)
+        for _, forbidden in ipairs({"smithy.binding", "smithy.http", "smithy.transport", "smithy.client"}) do
+            test.eq(source:find(`require("${forbidden}`, 1, true), nil, `${file} imports ${forbidden}`)
+        end
+    end
+end
+
+return suite

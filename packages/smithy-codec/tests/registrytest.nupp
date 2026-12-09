@@ -1,0 +1,51 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const codec = require("smithy.codec")
+const protocol = require("smithy.protocol")
+local suite = {}
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+local record NoBindings is protocol.HttpBindingFactory
+    function serializeRequest(self, _: schema.OperationSchema, _: schema.SerializableShape, _: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, protocol.ProtocolError?)
+        return nil, protocol.ProtocolError(reason = "unused")
+    end
+
+    function deserializeResponse(self, _: schema.Schema, _: http.HttpResponse, _: codec.Codec, _: schema.ShapeBuilder<any>?): (any?, protocol.ProtocolError?)
+        return nil, nil
+    end
+end
+
+local function restjson1(): protocol.ClientProtocol
+    return protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonPolicy()), NoBindings())
+end
+
+function suite.testSelectFirstSupported(): nil
+    const entries: {[string]: function(): protocol.ClientProtocol} = {["aws.protocols#restJson1"] = restjson1}
+    const registry = protocol.ProtocolRegistry(entries)
+    const selected, problem = registry:select({id("aws.protocols#awsJson1_0"), id("aws.protocols#restJson1")})
+    test.eq(problem, nil)
+    test.eq((selected as protocol.ClientProtocol).id:tostring(), "aws.protocols#restJson1")
+    -- Changing the caller's table after construction changes nothing.
+    entries["aws.protocols#awsJson1_0"] = restjson1
+    entries["aws.protocols#restJson1"] = nil
+    const again = registry:select({id("aws.protocols#awsJson1_0"), id("aws.protocols#restJson1")})
+    test.eq((again as protocol.ClientProtocol).id:tostring(), "aws.protocols#restJson1")
+end
+
+function suite.testUnsupportedProtocol(): nil
+    const empty: {[string]: function(): protocol.ClientProtocol} = {}
+    const registry = protocol.ProtocolRegistry(empty)
+    const selected, problem = registry:select({id("aws.protocols#awsJson1_0"), id("aws.protocols#restJson1")})
+    test.eq(selected, nil)
+    test.contains((problem as protocol.ProtocolError).reason, "unsupported-protocol")
+    test.contains((problem as protocol.ProtocolError).reason, "aws.protocols#awsJson1_0")
+    test.contains((problem as protocol.ProtocolError).reason, "aws.protocols#restJson1")
+end
+
+return suite
