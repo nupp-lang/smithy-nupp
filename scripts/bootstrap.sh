@@ -34,6 +34,7 @@ src_roots() {
         smithy-endpoint-compiler) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src" ;;
         smithy-aws) echo "$(src_roots smithy-client) ../smithy-binding/src ../smithy-client/src" ;;
         smithy-codegen) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src ../smithy-endpoint-compiler/src" ;;
+        smithy-conformance) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src" ;;
         *) echo "" ;;
     esac
 }

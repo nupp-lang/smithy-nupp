@@ -78,6 +78,8 @@ member path and never a value; unknown union members keep `$unknown`; and
 
 | Path | Holds | Lands with |
 | --- | --- | --- |
+| `scripts/bootstrap.sh` | build | spec |
+| `scripts/test-bootstrap.sh` | build | spec |
 | `packages/smithy-conformance/nupp.lua` | build | spec |
 | `packages/smithy-conformance/surface.json` | build | spec |
 | `packages/smithy-conformance/src/smithy/conformance/init.nupp` | stub | spec |
@@ -90,7 +92,9 @@ member path and never a value; unknown union members keep `$unknown`; and
 | `packages/smithy-schema/src/smithy/schema/apioperation.nupp` | stub | spec |
 | `packages/smithy-codec/src/smithy/codec/jsonsettings.nupp` | stub | spec |
 
-`casestest.nupp` exists so the package's `test` command has a case to run
+`scripts/bootstrap.sh` generates every package `nupp.lua`; this PR gives
+`smithy-conformance` the source roots `smithy-model`, `smithy-schema` and
+`smithy-http`, and `scripts/test-bootstrap.sh` expects them. `casestest.nupp` exists so the package's `test` command has a case to run
 while the other bodies are stubs; the corpus task replaces it with its own
 tests. The `ApiOperation` and `JsonSettings` modules are not exported from
 their package `init.nupp` until their tasks wire them, so the landed
@@ -142,7 +146,9 @@ and `smithy.http`. Its one production invoker is the segment's binding of
 `DynamicClient` over `ClientPipeline.execute`; this design's tests use a
 test-only invoker over `RestJson1Protocol` and `InMemoryTransport` in
 `packages/smithy-conformance/tests/helpers/`, which no production code
-imports.
+imports; the runner task gives `smithy-conformance` those helpers and the
+`smithy-endpoints` and `smithy-codec` sources as test roots in
+`scripts/bootstrap.sh`, which the boundary check does not scan as source.
 
 The runner task adds one rule to `defaults()` in
 `packages/smithy-compat/src/smithy/compat/boundaries.nupp`:
