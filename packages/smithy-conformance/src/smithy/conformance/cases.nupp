@@ -1,0 +1,67 @@
+--[[
+The protocol test case records, one per Smithy protocol test trait entry, as
+smithy-java's protocol-test-harness reads them: smithy.test#httpRequestTests
+and smithy.test#httpResponseTests on an operation, and httpResponseTests on
+an error shape. Values are plain data; nothing here sends a request.
+]]
+module smithy.conformance.cases
+
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+
+--- One smithy.test#httpRequestTests entry: what a client must send for
+--- params. Field names follow the trait's members.
+export record HttpRequestTestCase
+    @readonly id: string
+    @readonly protocol: model.ShapeId
+    @readonly method: string
+    @readonly uri: string
+    @readonly host: string? = nil
+    @readonly resolvedHost: string? = nil
+    @readonly queryParams: {string} = {}
+    @readonly forbidQueryParams: {string} = {}
+    @readonly requireQueryParams: {string} = {}
+    @readonly headers: {[string]: string} = {}
+    @readonly forbidHeaders: {string} = {}
+    @readonly requireHeaders: {string} = {}
+    @readonly body: string? = nil
+    @readonly bodyMediaType: string? = nil
+    @readonly params: schema.Document
+    @readonly tags: {string} = {}
+    @readonly appliesTo: "client" | "server" | nil = nil
+end
+
+--- One smithy.test#httpResponseTests entry: the output or modeled error a
+--- client must produce from a response. error names the error shape when the
+--- trait sits on an error structure, and is nil for an operation output.
+export record HttpResponseTestCase
+    @readonly id: string
+    @readonly protocol: model.ShapeId
+    @readonly code: integer
+    @readonly headers: {[string]: string} = {}
+    @readonly body: string? = nil
+    @readonly bodyMediaType: string? = nil
+    @readonly params: schema.Document
+    @readonly error: model.ShapeId? = nil
+    @readonly tags: {string} = {}
+    @readonly appliesTo: "client" | "server" | nil = nil
+end
+
+--- A case the corpus keeps but does not run, with the fixed reason a filter
+--- gave, as smithy-java's IgnoredTestCase.
+export record IgnoredTestCase
+    @readonly id: string
+    @readonly reason: string
+end
+
+--- One operation of a loaded test service and its cases, as smithy-java's
+--- HttpTestOperation. requestTests and responseTests keep trait order;
+--- errorTests hold the response cases of the operation's modeled errors.
+export record HttpTestOperation
+    @readonly service: model.ShapeId
+    @readonly operation: model.ShapeId
+    @readonly requestTests: {HttpRequestTestCase}
+    @readonly responseTests: {HttpResponseTestCase}
+    @readonly errorTests: {HttpResponseTestCase}
+    @readonly ignored: {IgnoredTestCase}
+end

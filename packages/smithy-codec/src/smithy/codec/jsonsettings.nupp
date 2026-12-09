@@ -1,0 +1,16 @@
+--[[
+JsonSettings, as smithy-java's JsonSettings: the immutable options a
+JsonCodec is built with. It replaces JsonPolicy under smithy-java's name with
+the same fields and defaults; useJsonName stands for smithy-java's field
+mapper choice and defaultTimestampFormat for its timestamp resolver.
+]]
+module smithy.codec.jsonsettings
+
+--- JSON codec options. maxDepth and maxBodyBytes bound one message and fail
+--- with SerdeError when exceeded.
+export record JsonSettings
+    @readonly useJsonName: boolean = true
+    @readonly defaultTimestampFormat: "epoch-seconds" | "date-time" | "http-date" = "epoch-seconds"
+    @readonly maxDepth: integer = 64
+    @readonly maxBodyBytes: integer = 16777216
+end

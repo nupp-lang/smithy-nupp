@@ -1,0 +1,64 @@
+--[[
+ApiOperation and ApiService, as smithy-java's core schema ApiOperation and
+ApiService: what protocols, bindings and the client pipeline read of one
+operation and its service. Generated operations and loaded operations both
+implement them, so no caller distinguishes the two.
+]]
+module smithy.schema.apioperation
+
+const model = require("smithy.model")
+const {type Schema, type MemberSchema} = require("smithy.schema.schema")
+const {type ShapeBuilder} = require("smithy.schema.serialization")
+const {type TypeRegistry} = require("smithy.schema.typeregistry")
+
+--- A service: its schema, whose traits carry protocols, auth and endpoint
+--- rules.
+export interface ApiService
+    schema: function(self): Schema
+end
+
+--- One operation. Every method returns a value fixed when the operation was
+--- built, so two calls return the same schema.
+export interface ApiOperation
+    --- The operation's own schema.
+    schema: function(self): Schema
+    inputSchema: function(self): Schema
+    outputSchema: function(self): Schema
+    --- The modeled errors in declaration order, operation errors first, then
+    --- service errors.
+    errorSchemas: function(self): {Schema}
+    --- Builders for the modeled errors of a generated operation; a loaded
+    --- operation returns an empty registry, and its errors read as Documents.
+    errorRegistry: function(self): TypeRegistry
+    --- Auth scheme shape IDs in the order smithy.api#auth resolves them.
+    effectiveAuthSchemes: function(self): {model.ShapeId}
+    service: function(self): ApiService
+    --- A builder of the input or output value for a generated operation, or
+    --- nil for a loaded operation, whose values are Documents read by schema.
+    inputBuilder: function(self): ShapeBuilder<any>?
+    outputBuilder: function(self): ShapeBuilder<any>?
+
+    --- The operation's shape name.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-api-operation" until that task lands.
+    function name(self): string
+        error("unimplemented: smithy-nupp-rewrite-core-api-operation")
+    end
+
+    --- The input member with smithy.api#idempotencyToken, or nil.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-api-operation" until that task lands.
+    function idempotencyTokenMember(self): MemberSchema?
+        error("unimplemented: smithy-nupp-rewrite-core-api-operation")
+    end
+
+    --- The input member with smithy.api#streaming, or nil.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-api-operation" until that task lands.
+    function inputStreamMember(self): MemberSchema?
+        error("unimplemented: smithy-nupp-rewrite-core-api-operation")
+    end
+
+    --- The output member with smithy.api#streaming, or nil.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-api-operation" until that task lands.
+    function outputStreamMember(self): MemberSchema?
+        error("unimplemented: smithy-nupp-rewrite-core-api-operation")
+    end
+end

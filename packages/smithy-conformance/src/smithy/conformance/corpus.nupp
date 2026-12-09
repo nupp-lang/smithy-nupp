@@ -1,0 +1,60 @@
+--[[
+ProtocolTestCorpus: loads protocol test cases from Smithy JSON AST models
+through smithy.model's ModelAssembler, the way smithy-java's
+ProtocolTestExtension reads them from the assembled model. The corpus is the
+models under packages/smithy-conformance/corpus/; the loader owns no copy of
+the cases.
+]]
+module smithy.conformance.corpus
+
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const {type HttpTestOperation} = require("smithy.conformance.cases")
+
+--- Which cases run, as smithy-java's TestFilter: a case runs when its
+--- protocol is in protocols, its ID is not in skip, and, when only is
+--- non-empty, its ID is in only. skip maps a case ID to the fixed reason the
+--- runner reports it UNSUPPORTED with; expectedFailures maps a case ID to the
+--- reason it is expected to fail, reported XFAIL, or XPASS when it passes.
+export record TestFilter
+    @readonly protocols: {model.ShapeId}
+    @readonly only: {string} = {}
+    @readonly skip: {[string]: string} = {}
+    @readonly expectedFailures: {[string]: string} = {}
+end
+
+--- A corpus that cannot be loaded: a broken model, a malformed test trait,
+--- or a case naming a shape the model lacks. source is the ModelSource
+--- label; it never holds case bodies.
+export record CorpusError
+    @readonly kind: "model" | "trait" | "shape" | "duplicate-id"
+    @readonly source: string
+    @readonly caseId: string? = nil
+    @readonly message: string
+end
+
+--- The loaded cases of one service, with the model and schema registry they
+--- were read from. Immutable after load.
+export record ProtocolTestCorpus
+    @readonly service: model.ShapeId
+    @readonly model: model.Model
+    @readonly registry: schema.SchemaRegistry
+    @readonly operations: {HttpTestOperation}
+
+    --- Assembles sources, selects service, and reads every
+    --- smithy.test#httpRequestTests and httpResponseTests entry of the
+    --- service's operations and their errors, in shape order then trait
+    --- order. Cases filter rejects are kept as IgnoredTestCase.
+    --- Fails with CorpusError on a broken model, a malformed trait value, a
+    --- duplicate case ID within the service, or a missing shape.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-corpus" until that task lands.
+    function load(sources: {model.ModelSource}, service: model.ShapeId, filter: TestFilter): (ProtocolTestCorpus?, CorpusError?)
+        error("unimplemented: smithy-nupp-rewrite-core-oracle-corpus")
+    end
+
+    --- Returns the operation with this shape ID, or nil.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-corpus" until that task lands.
+    function operation(self, id: model.ShapeId): HttpTestOperation?
+        error("unimplemented: smithy-nupp-rewrite-core-oracle-corpus")
+    end
+end
