@@ -101,6 +101,7 @@ INVENTED = re.compile(
 )
 BREAK_ID = re.compile(r"^###\s+`(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)`")
 SUBHEADING = re.compile(r"^###\s")
+HEADING = re.compile(r"^(?P<marks>#{2,6})\s+(?P<title>.+?)\s*$")
 RECOMMENDATION = re.compile(r"^-\s+Recommendation:\s+(?:keep|soften)\b", re.I)
 DISPOSITION = re.compile(r"^Disposition:\s+(advance|rework|blocked)\s*$")
 INLINE_CODE = re.compile(r"`[^`\n]*`")
@@ -122,6 +123,7 @@ def check(path: Path, document: str | None, problems: list[str]) -> list[str]:
     lines = path.read_text(encoding="utf-8").splitlines()
     headings: list[str] = []
     section = ""
+    rejected_level: int | None = None
     fence: tuple[str, int] | None = None
     entry_line = 0
     entry_ok = True
@@ -148,6 +150,12 @@ def check(path: Path, document: str | None, problems: list[str]) -> list[str]:
             value = opening.group("marker")
             fence = (value[0], len(value))
             continue
+        if heading := HEADING.match(line):
+            level = len(heading["marks"])
+            if rejected_level is not None and level <= rejected_level:
+                rejected_level = None
+            if "rejected alternatives" in heading["title"].lower():
+                rejected_level = level
         if line.startswith("## "):
             close_entry()
             entry_line = 0
@@ -174,7 +182,7 @@ def check(path: Path, document: str | None, problems: list[str]) -> list[str]:
         prose = INLINE_CODE.sub("", line)
         if document and PLACEHOLDER.search(prose):
             problems.append(f"{path}:{number}: replace the placeholder")
-        if document in NAMED and "rejected" not in section.lower():
+        if document in NAMED and rejected_level is None:
             invented = INVENTED.search(line)
             if invented:
                 problems.append(
@@ -391,7 +399,7 @@ SPEC_ONLY = ("stub", "model")
 LEGACY_LINE = re.compile(r"^-\s+Legacy SDK:\s+`[^`]+`\s+at\s+`[^`]+`")
 TASK_SLUG = re.compile(r"^\s*- \[[ xX]\] `(?P<slug>[^`]+)`")
 REQUIREMENT = re.compile(r"^###\s+Requirement\s+AR(?P<n>\d+)\b")
-CRITERION = re.compile(r"^\s*\d+\.\s")
+CRITERION = re.compile(r"^\d+\.\s")
 REQUIREMENT_CITE = re.compile(r"\bAR(?P<n>\d+)(?:\.(?P<m>\d+))?\b")
 DESIGN_SECTION = re.compile(r"^###\s+D(?P<n>\d+)\b")
 SECTION_CITE = re.compile(r"§D(?P<n>\d+)\b")
