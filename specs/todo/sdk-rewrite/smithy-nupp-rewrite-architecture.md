@@ -97,10 +97,10 @@ hierarchies, service loading, builders, Gradle, or a JVM host.
 
 | Floor | Minimum | Host | Required command |
 | --- | --- | --- | --- |
-| Compiler | Nupp `core-dev` at `6fd533a0bd2ab333ea1b4122627714e64002135b` | macOS arm64 and Ubuntu arm64 | `sh scripts/check-compiler-pin.sh` |
+| Compiler | Nupp `core-dev` at `6fd533a0bd2ab333ea1b4122627714e64002135b` | macOS arm64 and Ubuntu arm64 | `sh scripts/test-wrapper.sh` |
 | CI platform | Ubuntu 24.04 arm64 | `Smithy Nupp` runner | `sh scripts/check-all.sh` |
-| Local platform | macOS arm64 | pinned local toolchain | `sh scripts/test-all.sh` |
-| Shell | strict POSIX `sh` | CI and local | `sh scripts/test-shell.sh` |
+| Local platform | macOS arm64 | pinned local toolchain | `NUPP_TEST_JOBS=2 sh scripts/check-all.sh` |
+| Shell | POSIX `sh` | CI and local | `sh -n scripts/*.sh && sh scripts/test-bootstrap.sh && sh scripts/test-pkg.sh && sh scripts/test-wrapper.sh` |
 
 `nupp.pin.json`, `bin/nupp`, and `packages/smithy-compat` enforce the compiler
 pin. A floor raise is a reviewed architecture change, not an implementation
@@ -227,12 +227,48 @@ before-retry-loop work, per-attempt endpoint/auth/identity/signing, transport,
 deserialization, attempt completion, retry decision, and execution completion.
 `ClientCall` and `InvocationContext` live for one operation. A fresh
 `AttemptContext`, endpoint, identity, signed request, response, and retry token
-live for one attempt. Configuration is a construction-time immutable snapshot.
-Auth-property precedence is operation override, endpoint result, client
-preference, modeled default. Errors retain modeled/service metadata while
-redacting bodies, headers, credentials, signatures, and tokens. Telemetry
-allows service, operation, attempt, outcome, retry reason, and auth scheme;
-full URLs, headers, bodies, credentials, and arbitrary error text are banned.
+live for one attempt. Configuration is a construction-time immutable snapshot:
+request overrides overlay explicit client configuration, environment, shared
+configuration, provider defaults, then SDK defaults. Environment and shared
+files are read only during construction; unknown or conflicting values fail
+there. `smithy-nupp-rewrite-design-client` owns the typed keys and overlay
+mechanics.
+
+Auth resolution returns ordered options and selects the first option supported
+by the request and registered identity resolvers; anonymous access is an
+explicit no-auth scheme. Signer and identity properties merge in this order:
+scheme defaults, resolver-option overrides, then endpoint overrides. An
+endpoint-driven scheme replacement re-resolves identity. Identity and signing
+run after final endpoint selection on every attempt.
+
+The retry strategy acquires an initial token before attempt one. Before a
+retry it invalidates the prior token and acquires or refreshes the next token;
+success is recorded on the active token. Maximum attempts are enforced even
+when quota remains, while a bounded token bucket keyed by the provider-selected
+retry scope can stop retries before that limit. Retry classification combines
+modeled traits, provider and HTTP metadata, transfer state, and bounded
+`Retry-After` guidance; exponential full jitter is the default. A request whose
+non-replayable body or trailers began transmission is never retried. The
+transport exposes transfer-start and replayability state, and cancellation
+interrupts both backoff and active transmission. The client, transport, and
+provider designs own the algorithms and target-language signatures for these
+decisions.
+
+Errors retain modeled/service metadata while redacting bodies, headers,
+credentials, signatures, and tokens. Attempt and execution completion each run
+exactly once on success, failure, cancellation, or interceptor short circuit.
+Telemetry allows service, operation, attempt, outcome, retry reason, and auth
+scheme; full URLs, headers, bodies, credentials, and arbitrary error text are
+banned.
+
+## Cache and lifecycle decisions
+
+| State | Key and owner | Lifetime and bound | Invalidation and concurrency | Design owner |
+| --- | --- | --- | --- | --- |
+| Schema extension | Schema identity, extension key, and bounded settings variant; schema owns it | Schema/registry lifetime; one value per key plus the design's finite variant bound | Immutable after single publication; concurrent readers share the same value | core or binding |
+| Identity | Auth scheme, resolver/provider key, and explicit identity scope; client-scoped provider owns it | Earlier of client close, credential expiry, or configured bounded cache limit | Expiry, provider auth failure, explicit invalidation, or close; concurrent refresh coalesces and failures are not cached | provider |
+| Retry quota | Provider-selected retry scope; client retry strategy owns it | Client lifetime; bounded token capacity and refill | Attempt outcome updates the active token atomically; close discards state | client and provider |
+| Connection capacity | Origin, proxy, TLS, and protocol key; transport owns it | Client/transport lifetime; bounded total and per-key leases | Idle expiry, protocol failure, cancellation, response disposal, or close; admission is bounded and fair | transport |
 
 ## Transport
 
@@ -285,15 +321,18 @@ bounded slice of these areas but never becomes a second owner.
 
 ## Smithy-Java reference mappings
 
-| ID | Smithy-Java reference | Responsibility and invariant | Nupp target and idiom | Rejected literal mechanism | Validation owner |
-| --- | --- | --- | --- | --- | --- |
-| R1 | `core/.../schema/Schema.java`, `dynamic-schemas` | One runtime schema/trait graph for loaded and generated shapes | `smithy.schema`; interned records, typed keys, immutable registries | Java builders and class identity | core design parity and recursion cases |
-| R2 | `core` `ShapeSerializer`, `ShapeDeserializer`, `SerializableStruct` | Schema-driven serde shared by dynamic and generated values | `smithy.codec`; protocols plus Nupp records/documents | Per-shape per-protocol serializers | core design codec/model oracles |
-| R3 | `client-http-binding`, `aws-client-restjson` | Separate HTTP routing from body codecs | `smithy.binding`; two extension families and wrapper serializers | Standalone binding-plan cache or HTTP-aware JSON codec | segment and binding modeled-protocol cases |
-| R4 | `client-core/.../ClientPipeline.java` | One invocation path with fresh attempt state and exact completion | `smithy.client`; explicit contexts and suspendable functions | Class hierarchy or generated-only pipeline | segment and client phase-trace cases |
-| R5 | `endpoints`, `rulesengine` | One endpoint contract, validated bytecode, dynamic fallback | `smithy.endpoints`, `smithy.endpointcompiler`; records and bounded evaluator | Generated conditionals or provider branches in evaluator | endpoint vectors, differential, fuzzing |
-| R6 | `http-api`, `client-http`, `io` | Explicit message, stream, cancellation, pool, and disposal ownership | `smithy.http`, `smithy.transport`; body handles and explicit close | Hidden transport retries or unbounded pools | transport lifecycle/saturation suites |
-| R7 | `dynamic-client`, Smithy Java codegen integrations, AWS plugins | Dynamic proves capability; generated types and providers compose it | `smithy.dynamic`, `smithy.codegen`, `smithy.aws`; explicit registries | Java service loading, JVM generator, second provider path | loaded/generated/provider parity |
+| ID | Smithy-Java source and symbol | Responsibility and invariant | Smithy-PHP portability evidence | Nupp target and idiom | Rejected literal mechanism | Design and validation owner |
+| --- | --- | --- | --- | --- | --- | --- |
+| R1 | `core/.../schema/Schema.java`, `core/.../schema/ApiOperation.java`, `dynamic-schemas` | One runtime schema/trait/operation graph for loaded and generated shapes | `src/Core/Serde/Schema.php`, `src/Client/Dynamic/DynamicOperation.php` | `smithy.schema`; interned records, typed keys, immutable registries | Java builders and class identity | core; parity, recursion, and registry cases |
+| R2 | `core/.../serde/ShapeSerializer.java`, `ShapeDeserializer.java`, `SerializableStruct.java` | Schema-driven serde shared by dynamic and generated values | `src/Core/Serde/ShapeSerializerInterface.php`, `ShapeDeserializerInterface.php`, `SerializableStructInterface.php` | `smithy.codec`; protocols plus Nupp records/documents | Per-shape per-protocol serializers | core; codec/model oracles |
+| R3 | `client/client-http-binding/.../HttpBindingSerializer.java`, `HttpBindingDeserializer.java` | HTTP routing wraps rather than contaminates body codecs | `src/Protocol/HttpBindingSerializer.php`, `src/Protocol/HttpBindingDeserializer.php` | `smithy.binding`; two extension families and wrapper serializers | Standalone binding-plan cache or HTTP-aware JSON codec | segment and binding; modeled-protocol cases |
+| R4 | `client/client-core/.../ClientPipeline.java`, `ClientCall.java`, `ClientConfig.java` | One invocation path, fresh attempt state, immutable construction snapshot, exact completion | `src/Client/ClientPipeline.php`, `ClientConfig.php`, `RequestOverrideConfig.php` | `smithy.client`; explicit contexts and suspendable functions | Class hierarchy or generated-only pipeline | segment and client; phase, retry, configuration, and completion cases |
+| R5 | `retries-api/.../RetryStrategy.java`, `retries/.../StandardRetryStrategy.java` | Token lifecycle, bounded quota, retry classification, backoff, and attempt limits | `src/Client/Retry/RetryStrategyInterface.php`, `RetryState.php`; `aws-sdk-php/src/Core/Retry/TokenBucket.php` | `smithy.client` contracts plus provider retry registrations | Transport retries or an unscoped global quota | client and provider; quota, replay, and fake-clock cases |
+| R6 | `client/client-auth-api/.../AuthSchemeResolver.java`, `AuthSchemeOption.java`; `auth-api/.../IdentityResolver.java`, `Signer.java`; `aws/aws-sigv4/.../SigV4Signer.java` | First-supported auth selection, per-attempt identity/signing, endpoint override precedence, invalidation | `src/Client/Auth/AuthSchemeResolverInterface.php`, `src/Auth/IdentityResolverInterface.php`, `SignerInterface.php`, `Aws/SigV4Signer.php` | `smithy.client` contracts and `smithy.aws` implementations; protocols and explicit result records | Null-as-no-auth, cached failure, or signing before endpoint resolution | segment and provider; signing, expiry, invalidation, and redaction cases |
+| R7 | `rulesengine/.../Bytecode.java`, `BytecodeCompiler.java`, `BytecodeEvaluator.java`, `BytecodeEndpointResolver.java`, `DecisionTreeEndpointResolver.java` | One endpoint value, deterministic validated bytecode for generated clients, direct tree fallback for loaded models | `src/Client/Endpoint/Bytecode/Bytecode.php`, `Evaluator.php`, `BytecodeEndpointResolver.php`, `Compiler/BddCompiler.php` | `smithy.endpoints`, `smithy.endpointcompiler`; immutable records and bounded evaluator | Generated conditionals, provider branches in evaluator, or runtime code generation | endpoints; official vectors, differential, malformed-program, and bound cases |
+| R8 | `client/client-core/.../ClientTransport.java`; `http/http-client/.../DefaultHttpClient.java`, `HttpConnectionPool.java`, `H1ConnectionManager.java`, `H2ConnectionManager.java` | Explicit message, transfer, cancellation, admission, pool, and disposal ownership | `src/Core/Transport/TransportInterface.php`, `src/Http/Client/HttpClientTransport.php`, `CurlClient.php`, `Connection/FifoConnectionPool.php` | `smithy.http`, `smithy.transport`; body handles, leases, and explicit close | Hidden retries, unbounded pools, or transport-owned operation policy | transport; cancellation, saturation, timeout, proxy, and disposal cases |
+| R9 | `client/dynamic-client/.../DynamicClient.java`, `DynamicOperation.java`; `client/client-core/.../ClientPipeline.java` | Runtime model/service lookup and schema-backed invocation use the same operation capability model as generated clients | `src/Client/Dynamic/DynamicClient.php`, `DynamicService.php`, `DynamicOperation.php` | `smithy.dynamic`; loaded registries and document values adapt to `ClientCall` | Dynamic-only protocol, endpoint, auth, retry, or error path | segment and dynamic; loaded/generated parity |
+| R10 | `codegen/codegen-core/.../JavaCodegenIntegration.java`, `JavaWriter.java`; `codegen/codegen-plugin/.../DirectedJavaCodegen.java`, `JavaCodegenPlugin.java` | Direct model input, deterministic phases, one artifact owner, ordered integrations, reproducible manifests | `src/Codegen/CodeGenerator.php`, `CodegenContext.php`, `Integration/CodegenIntegrationInterface.php`, `CodegenIntegrationSorter.php` | `smithy.codegen`; Nupp-native symbols, writers, integrations, formatting, and manifest records | JVM generator, Java service loading, or hand-edited generated output | codegen; clean generation, collision, integration-order, and artifact cases |
 
 ## Idiom profile
 
@@ -369,17 +408,22 @@ The segment loads `services/slice/model/slice.json`, selects
 `example.slice#Slice`, accepts a document input for `GetItem`, expands the
 `/items/{id}` label plus optional query/header bindings, serializes and
 deserializes restJson1, resolves a deterministic endpoint through the direct
-decision tree, executes one shared `ClientPipeline` over `ScriptedTransport`,
-projects `ItemNotFound`, and closes every body and call exactly once.
+decision tree, selects the modeled SigV4 scheme, resolves a fixed in-memory
+test identity, signs with a fixed clock after endpoint selection, executes one
+shared `ClientPipeline` over `ScriptedTransport`, projects `ItemNotFound`, and
+closes every body and call exactly once. The scripted exchange asserts the
+canonical request, signed headers, authorization value, and response bytes;
+the fixed credentials are test fixtures and never a credential source.
 
 The segment design may name only symbols that this operation calls. Its first
 implementation leaf must contain
 `Depends on spec: smithy-nupp-rewrite-design-core`, so it cannot build on an
-unimplemented core contract. It does not implement native networking, SigV4,
-credential files, endpoint bytecode, broad generated clients, pagination,
-waiters, or publication. The coherence report must show each exchanged type,
-extension key, error, and ownership edge agrees between the core and segment
-designs before the checkpoint can complete.
+unimplemented core contract. It implements only the SigV4 signer and
+in-memory identity slice exercised by this request; credential files, provider
+chain breadth, native networking, endpoint bytecode, broad generated clients,
+pagination, waiters, and publication remain out of scope. The coherence report
+must show each exchanged type, extension key, error, and ownership edge agrees
+between the core and segment designs before the checkpoint can complete.
 
 The checkpoint requires:
 
@@ -387,6 +431,12 @@ The checkpoint requires:
   `ClientPipeline.execute` with the expected phase trace;
 - dynamic input, request bytes, response bytes, modeled error, and cleanup
   match the named target fixtures;
+- the offline behavioral scope is exactly `segment.model-load`,
+  `segment.schema-operation-lookup`, `segment.dynamic-input-coercion`,
+  `segment.restjson1-success`, `segment.restjson1-modeled-error`,
+  `segment.direct-endpoint`, `segment.sigv4-fixed-identity`,
+  `segment.pipeline-phase-order`, and `segment.cleanup-close-cancel`; each leaf
+  records the architecture IDs it covers;
 - every claimed architecture item is satisfied and every other item is
   explicitly out of scope;
 - the exact commit passes `Smithy Nupp` and an architecture checkpoint; and
@@ -430,46 +480,56 @@ reverted without deleting landed SDK code or GitHub history.
 
 - [ ] `smithy-nupp-rewrite-design-core` Write the core design spec (AR1, AR2, AR4, AR6, AR7, AR8)
   - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-core.md`
+  - Door: one-way: any missing or revised exported core stubs are consumed by the segment and every later runtime or generator design.
   - The spec audits the landed t01–t08b code, owns exactly the core areas in `## Major component contracts`, and creates correction tasks only where the code and current architecture differ.
   - It lands complete public stubs only for missing or revised contracts, uses existing implemented source as evidence for unchanged contracts, and quotes passing build and model-validation output.
   - Its oracle runner drives cases through the dynamic client and the one `ClientPipeline`; oracle preparation precedes any new protocol, codec, signer, or endpoint implementation task.
 - [ ] `smithy-nupp-rewrite-design-segment` Write the bounded dynamic segment design spec (AR1, AR3, AR4, AR5, AR6, AR8)
   - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-segment.md`
+  - Door: one-way: its exported binding, client, endpoint, signing, and dynamic contracts are consumed by later runtime designs and generated clients.
   - The spec contains only the symbols and files the loaded `GetItem` segment calls, lands their public stubs and `.smithy` model companions, and quotes passing stub-build and model-validation output.
   - Its first implementation leaf has `Depends on spec: smithy-nupp-rewrite-design-core`; it does not wait for the core build through this architecture task.
-  - Broad generation, native transport, AWS provider breadth, endpoint bytecode, pagination, waiters, and release work remain out of scope.
+  - The segment includes only fixed-identity SigV4 signing for the modeled request; broad generation, native transport, provider-chain breadth, endpoint bytecode, pagination, waiters, and release work remain out of scope.
 - [ ] `smithy-nupp-rewrite-design-coherence-segment` Check core and segment design coherence
   - `rewrites/smithy-nupp-rewrite/validation/design-coherence-segment.md` maps every exchanged type, extension key, error, ownership edge, oracle, and command between the core and segment specs and records no unresolved contradiction.
   - Any contradiction is corrected by a reviewed revision to the owning spec before this task closes.
 - [ ] `smithy-nupp-rewrite-segment-checkpoint` Check the implemented dynamic segment
   - Depends on spec: `smithy-nupp-rewrite-design-core`
   - Depends on spec: `smithy-nupp-rewrite-design-segment`
-  - `rewrites/smithy-nupp-rewrite/validation/segment.md` records the exact destination commit, its passing `Smithy Nupp` result, the architecture checkpoint, and the offline behavioral result required by `## Segment`.
+  - `rewrites/smithy-nupp-rewrite/validation/segment.md` records the exact destination commit, its passing `Smithy Nupp` result, the architecture checkpoint, and every named offline behavioral leaf required by `## Segment`.
   - The report proves loaded `GetItem` traverses `DynamicClient`, `ClientPipeline.execute`, restJson1, direct endpoint resolution, and `ScriptedTransport`, with modeled success/error and deterministic cleanup.
-- [ ] `smithy-nupp-rewrite-component-designs` Write the full-area component designs (**PARALLEL**)
+- [ ] `smithy-nupp-rewrite-component-designs` Write the dependency-ordered full-area component designs
   - [ ] `smithy-nupp-rewrite-design-binding` Write the HTTP binding design (AR1, AR3, AR4, AR6, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-binding.md`
+    - Door: one-way: its exported schema-extension and binding-wrapper contracts are consumed by client, protocol, dynamic, and generated-client code.
     - The spec owns `http-bindings-schema-extensions`, follows the checkpointed segment contracts, and names modeled protocol request and response oracle cases.
   - [ ] `smithy-nupp-rewrite-design-client` Write the client runtime design (AR3, AR4, AR6, AR7, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-client.md`
+    - Door: one-way: its exported pipeline, configuration, retry, error, telemetry, and concurrency contracts are consumed by dynamic, provider, transport, and generated clients.
     - The spec owns configuration, pipeline, concurrency, retry, errors, and telemetry and defines success, failure, cancellation, saturation, redaction, and phase-trace cases.
   - [ ] `smithy-nupp-rewrite-design-transport` Write the transport design (AR3, AR4, AR6, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-transport.md`
+    - Door: one-way: its exported transport, body, lease, and streaming contracts are consumed by the client runtime and provider integrations.
     - The spec owns streaming/checksum and native transport contracts and defines head/upload/body cancellation, abandonment, saturation, proxy, timeout, and disposal cases.
   - [ ] `smithy-nupp-rewrite-design-provider` Write the AWS provider design (AR3, AR4, AR6, AR7, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-provider.md`
+    - Door: one-way: its exported identity, credential, signing, retry, endpoint-function, and provider-plugin contracts are consumed by AWS clients and services.
     - The spec owns credentials, SigV4, AWS defaults/plugins, and service customizations and names official signing and provider behavior oracles; unavailable official inputs remain a blocker.
   - [ ] `smithy-nupp-rewrite-design-endpoints` Write the endpoint compiler and runtime design (AR3, AR4, AR6, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-endpoints.md`
+    - Door: one-way: its exported bytecode, compiler, evaluator, resolver, and parameter contracts are consumed by provider integrations and generated clients.
     - The spec owns endpoint resolution and names official vectors, direct/bytecode differential cases, malformed programs, bounds, and deterministic compilation assertions.
   - [ ] `smithy-nupp-rewrite-design-dynamic` Write the complete dynamic client design (AR1, AR3, AR5, AR6, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-dynamic.md`
+    - Door: one-way: its exported loaded-model client, service, operation, and document-invocation contracts are consumed by users and parity tests.
     - The spec extends the checkpointed slice across the supported runtime surface without adding a dynamic-only protocol, retry, endpoint, auth, or error path.
   - [ ] `smithy-nupp-rewrite-design-codegen` Write the generator and generated-client design (AR1, AR2, AR3, AR5, AR7, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-codegen.md`
+    - Door: one-way: its exported integration SPI, manifest, generated model, and generated client surfaces are consumed by provider plugins, service packages, and users.
     - The spec owns generation, symbols/types, generated models/clients, pagination, and waiters and proves the generated projection consumes the already checkpointed dynamic/runtime contracts.
   - [ ] `smithy-nupp-rewrite-design-release` Write the packaging and compatibility design (AR6, AR7, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-release.md`
+    - Door: one-way: its package names, dependency ranges, manifest compatibility, and preview release shape become contracts for generated services and downstream users.
     - The spec owns package publication shape, version ranges, compatibility checks, preview contents, and clean-install evidence; it does not authorize publication.
 - [ ] `smithy-nupp-rewrite-design-coherence` Check full component-design coherence
   - `rewrites/smithy-nupp-rewrite/validation/design-coherence.md` maps every cross-design public type, dependency, lifecycle owner, oracle, command, and compatibility promise and records no unresolved contradiction or duplicate major-component owner.
