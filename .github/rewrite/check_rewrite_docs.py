@@ -199,20 +199,32 @@ def markdown_lines(text: str) -> list[tuple[int, str]]:
     """Numbered Markdown lines outside fenced code blocks."""
     result: list[tuple[int, str]] = []
     fence: tuple[str, int, int] | None = None
+    indented_code_base: int | None = None
     list_content_indents: list[int] = []
     previous_blank = False
     for number, line in enumerate(text.splitlines(), start=1):
+        indent = len(line) - len(line.lstrip(" "))
+        if indented_code_base is not None:
+            if not line.strip() or indent >= indented_code_base + 4:
+                previous_blank = not line.strip()
+                continue
+            indented_code_base = None
         if fence:
             if closes_fence(line, fence):
                 fence = None
                 previous_blank = False
                 continue
             container_indent = fence[2]
-            indent = len(line) - len(line.lstrip(" "))
             if not line.strip() or container_indent == 0 or indent >= container_indent:
                 previous_blank = not line.strip()
                 continue
             fence = None
+        heading = atx_heading(line)
+        boundary_indent = block_boundary_indent(line)
+        if heading or boundary_indent is not None:
+            block_indent = indent if boundary_indent is None else boundary_indent
+            while list_content_indents and block_indent < list_content_indents[-1]:
+                list_content_indents.pop()
         prefixes = list_prefixes(line, list_content_indents)
         if prefixes:
             for indent, _, _, content_indent in prefixes:
@@ -220,9 +232,15 @@ def markdown_lines(text: str) -> list[tuple[int, str]]:
                     list_content_indents.pop()
                 list_content_indents.append(content_indent)
         elif line.strip() and previous_blank:
-            indent = len(line) - len(line.lstrip(" "))
             while list_content_indents and indent < list_content_indents[-1]:
                 list_content_indents.pop()
+        if line.strip() and (previous_blank or not result):
+            containers = [0, *list_content_indents]
+            code_base = max(base for base in containers if base <= indent)
+            if indent >= code_base + 4:
+                indented_code_base = code_base
+                previous_blank = False
+                continue
         content_start = prefixes[-1][3] if prefixes else None
         if opening := open_fence(line, list_content_indents, content_start):
             if prefixes:
@@ -594,7 +612,7 @@ def tables(lines: list[tuple[int, str, str]], section: str) -> list[tuple[list[s
     for number, name, line in lines:
         if name != section or not line.lstrip().startswith("|"):
             continue
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        cells = table_cells(line)
         if not found or number != previous + 1:
             found.append(([cell.lower() for cell in cells], []))
         elif not all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
@@ -602,6 +620,32 @@ def tables(lines: list[tuple[int, str, str]], section: str) -> list[tuple[list[s
             rows.append((number, dict(zip(header, cells))))
         previous = number
     return found
+
+
+def table_cells(line: str) -> list[str]:
+    """Split one Markdown table row without treating an escaped pipe as a cell."""
+    text = line.strip()
+    if text.startswith("|"):
+        text = text[1:]
+    cells: list[str] = []
+    cell: list[str] = []
+    escaped = False
+    for character in text:
+        if escaped:
+            cell.append(character)
+            escaped = False
+        elif character == "\\":
+            cell.append(character)
+            escaped = True
+        elif character == "|":
+            cells.append("".join(cell).strip())
+            cell = []
+        else:
+            cell.append(character)
+    cells.append("".join(cell).strip())
+    if cells and not cells[-1]:
+        cells.pop()
+    return cells
 
 
 def table_with(
@@ -736,7 +780,7 @@ def check_citations(
                 criteria[current] = 0
                 criterion_content_indent = None
                 other_list_content_indents = []
-            elif atx_heading(line):
+            elif (heading := atx_heading(line)) and heading[0] <= 3:
                 current = None
                 criterion_content_indent = None
                 other_list_content_indents = []
