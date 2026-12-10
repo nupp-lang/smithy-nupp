@@ -621,13 +621,15 @@ longer exports `JsonPolicy`.
 `ProtocolTestRunner:run(scope, corpus)`, for each operation, then each
 case in trait order:
 
-1. An ignored case is `UNSUPPORTED` with its reason and its kind. The
-   landed `IgnoredTestCase` holds no kind, so the runner reads it back from
-   the trait entries by ID, in request, response, error order. That can
-   name the wrong kind when a dropped entry, such as a `server` case, shares
+1. An ignored case is `UNSUPPORTED` with its reason and its kind.
+   `IgnoredTestCase` holds only the case ID and reason, as Smithy-Java's
+   holds only the ID, so the runner reads the kind back from the trait
+   entries by ID, in request, response, error order. The landed lookup
+   also counts entries whose `appliesTo` is `"server"`, which step 5 of
+   §D2 dropped, so it can name the wrong kind when a dropped case shares
    the ID of an ignored one; no corpus case does today.
-   `smithy-nupp-rewrite-core-protocol-contract` adds `kind` to
-   `IgnoredTestCase`, set by the loader, and the runner reads it.
+   `smithy-nupp-rewrite-core-protocol-contract` makes the lookup skip
+   `appliesTo: "server"` entries, with no public change.
 2. A request case scripts one `ScriptedExchange(status = 200)`; a response
    or error case scripts `ScriptedExchange(status = code, headers, body)`.
    The runner creates a fresh `InMemoryTransport` from the script.
@@ -910,12 +912,12 @@ PRs: split
       - It proves decision D4 for the codec: `JsonCodec` and `JsonSettings` hold only immutable settings and add no table keyed by schema outside a schema extension.
       - The JSON codec benchmark is not rerun: no algorithm changes. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-core-protocol-contract` Revise the protocol contract to Smithy-Java's shape (AR2, AR3, AR7, §D6)
-    - Door: one-way: `ClientProtocol`, `HttpBindingFactory`, `HttpBindingClientProtocol` and `HttpErrorDeserializer` signatures change, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `DEFAULT_ERROR_PAYLOAD_PARSER` is a new export, the public static `RestJson1Protocol.errorCode` is removed, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, `ProtocolFailure` gains `value`, error codes resolve by Smithy-Java's header and body rules (a body code only in the service namespace), and `KnownErrorFactory`, `UnknownErrorFactory` and `HttpBindingErrorFactory` are added; binding, client, dynamic and generated code call them. `smithy.conformance`'s `IgnoredTestCase` gains `kind`.
+    - Door: one-way: `ClientProtocol`, `HttpBindingFactory`, `HttpBindingClientProtocol` and `HttpErrorDeserializer` signatures change, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `DEFAULT_ERROR_PAYLOAD_PARSER` is a new export, the public static `RestJson1Protocol.errorCode` is removed, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, `ProtocolFailure` gains `value`, error codes resolve by Smithy-Java's header and body rules (a body code only in the service namespace), and `KnownErrorFactory`, `UnknownErrorFactory` and `HttpBindingErrorFactory` are added; binding, client, dynamic and generated code call them.
     - The signatures in D6 replace the landed ones in place in `smithy.protocol`, `payloadCodec` moves to `ClientProtocol`, `deserializeResponse` reads `operation:outputBuilder()`, `HttpErrorDeserializer` takes `knownErrorFactory` and `unknownErrorFactory` in place of the `bindings` argument, and `HttpBindingErrorFactory:createError` replaces its stub body.
     - `HttpErrorDeserializer` follows the §D6 steps and code-resolution table over the composed `typeRegistry` it is given, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `DEFAULT_ERROR_PAYLOAD_PARSER` is exported, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, and `ProtocolFailure` gains `value`.
     - Every landed implementer of a changed interface takes the new signatures: `AmznErrorHeaderExtractor` and the `HeaderErrorExtractor`, `HttpBindingFactory` and `ProtocolRegistry` stand-ins in `packages/smithy-codec/tests/restjson1test.nupp` and `registrytest.nupp`; `testErrorBodyParseFailure` expects the unknown-error failure, as §D6 says; `RestJson1Protocol.errorCode` is removed and `testErrorCodeSanitization` checks the same 11 fixture cases through `AmznErrorHeaderExtractor:errorCode`, `resolveId` and `DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType` with the §D6 expected IDs.
     - The conformance helpers gain a test-only `ApiOperation` over the corpus model and registry that meets the §D5 loaded-view contract, reading service errors from the model; the test-only invoker and body-only binding take the new signatures, and scope `core.restjson1` reports the same status for every case as before the change.
-    - `IgnoredTestCase` gains `kind`, which `ProtocolTestCorpus.load` sets and the runner reports in place of reading it back from the trait entries, and `packages/smithy-conformance/surface.json` is regenerated; the expected-failures helper lists a labeled operation's request cases only, as §D4 says; tests prove an ignored case that shares the ID of a dropped `server` case reports its own kind, and a response case of a labeled operation is not listed.
+    - The runner's ignored-case kind lookup skips `appliesTo: "server"` entries, and the expected-failures helper lists a labeled operation's request cases only, as §D4 says, with no change to `packages/smithy-conformance/surface.json`; tests prove an ignored case that shares the ID of a dropped `server` case reports its own kind, and a response case of a labeled operation is not listed.
     - A test over a model whose service declares an error proves a test-only loaded operation built from that model and its registry and a hand-built generated-style operation give the same `errorSchemas()`, `errorRegistry()` IDs and `ProtocolFailure` code and schema for it, and proves each header and body code-resolution case in `## Tests`.
     - `smithy.protocol` is exported from no package root, so the proof of the new signatures is `sh scripts/pkg.sh smithy-codec check` plus the landed restJson1 and registry tests passing through them in `sh scripts/pkg.sh smithy-codec test`, and `sh scripts/pkg.sh smithy-conformance test` passes; `packages/smithy-codec/surface.json` does not change.
     - It proves mapping R2 and the operation half of decision D3; rollback reverts this PR alone.
