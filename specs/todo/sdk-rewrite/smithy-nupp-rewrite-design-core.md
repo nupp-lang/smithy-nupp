@@ -141,7 +141,7 @@ form `smithy-lang/smithy` publishes them in. Its cases come from
 `smithy-lang/smithy` at `e346e442ca51d3674b71639b5665bd2cc7d83c62`; the 16
 cases that fixture lists under `skipped` become `TestFilter.skip` entries
 with the same reasons. The corpus holds those 16 cases too, with the shapes
-they name, so each can be reported; it records the source commit and the
+they name, so the 14 that step 5 keeps can be reported; it records the source commit and the
 reasons in the model's metadata, under `smithy.nupp.conformance#source` and
 `smithy.nupp.conformance#skipped`, a map from case ID to reason that the
 runner's scope reads to build `filter.skip`. Two of the 16 are `server-only`,
@@ -158,8 +158,9 @@ upstream file its `source.path` names at that commit, and keeps upstream
 `assertDocumentEquals`, `assertRequestMatches` and `assertResponseMatches`,
 the roles of Smithy-Java's `Assertions` and `ComparisonUtils`. Each returns
 a list of mismatches, empty on a match, instead of throwing.
-`assertUriEquals` follows the Smithy compliance-test spec where Smithy-Java's
-differs: `queryParams` applies no constraint on additional query parameters,
+`assertUriEquals` follows the Smithy compliance-test spec
+([HTTP request test case](https://smithy.io/2.0/additional-specs/http-protocol-compliance-tests.html))
+where Smithy-Java's differs, as the decision row under `## Integration` records: `queryParams` applies no constraint on additional query parameters,
 so each listed parameter must be present with its value and others are
 allowed, where Smithy-Java requires the whole query to equal the list. A
 case that must forbid or require a parameter says so with `forbidQueryParams`
@@ -201,8 +202,10 @@ the helper computes that list from the corpus, never by hand. `skip` and
 `expectedFailures` are keyed by case ID alone, so an ID that a request case
 and a response case share applies to both; the helper computes the list per
 case and fails its own test when the two cases of a shared ID disagree. The
-12 shared pairs of the corpus set the same `params` on the same shape, so
-they agree. The run then
+corpus holds 16 shared IDs. The 12 pairs that run set the same `params` on
+the same shape, so they agree; the other 4 are skipped, and one of them,
+the `server-only` `RestJsonServersDontSerializeNullStructureValues`, has
+different `params` and is dropped. The run then
 reports those cases `XFAIL` and every other case `PASS`, and an `XPASS`
 fails it. The segment and binding designs remove the list when the real
 binding lands. `RestJson1Protocol` builds its own `HttpBindingErrorFactory`
@@ -671,15 +674,22 @@ posted on #27; the protocol placement of §D8 already merged in #55.
   The core keeps the landed signature without one. `ClientProtocol` now
   lives in `smithy.client`, so the client design, which owns the
   invocation context, may add it as a revision of this contract.
-- Two Smithy-Java departures need decision rows, each with the reason
+- Three Smithy-Java departures need decision rows. Two have the reason
   "missing feature": the `HttpBindingFactory` seam stands in for
   `HttpBinding` until the segment builds binding code, and `ClientProtocol`
-  omits `Context` until the client design defines one. These rows are
-  proposals only, posted on #27, and are not in the architecture yet. The
-  architecture must take them in a reviewed revision before the segment's
-  binding tasks start; the segment design names that revision as their
-  prerequisite. This spec does not depend on them, because its tasks build
-  no binding code.
+  omits `Context` until the client design defines one. The third has the
+  reason "a bug": `assertUriEquals` lets a case's `queryParams` allow extra
+  query parameters, as the Smithy compliance-test spec says, where
+  Smithy-Java's `Assertions.assertQueryParamsEquals` requires the two sets
+  to be equal. The spec's `queryParams` entry reads "`queryParams` applies
+  no constraints on additional query parameters"
+  (https://smithy.io/2.0/additional-specs/http-protocol-compliance-tests.html,
+  HTTP request test case, `queryParams`). These rows are proposals only,
+  posted on #27, and are not in the architecture yet. The architecture must
+  take the first two in a reviewed revision before the segment's binding
+  tasks start; the segment design names that revision as their
+  prerequisite. This spec does not depend on any of them, because its tasks
+  build no binding code.
 - `model-ingestion` reads Smithy JSON AST only; the IDL is not supported.
   The edit states that JSON AST is the preview's model input format.
 
@@ -838,6 +848,7 @@ PRs: split
     - `ProtocolTestRunner:run`, `ProtocolTestReport:count` and `ProtocolTestReport:passed` replace their stub bodies with the D4 algorithm, keeping every stub signature.
     - `packages/smithy-conformance/tests/helpers/` holds the D4 body-only `HttpBindingFactory` and a test-only invoker over `RestJson1Protocol`, that binding and `InMemoryTransport`, and computes `expectedFailures` from the corpus by the D4 rule, failing its own test when the request and response cases of a shared ID disagree; `scripts/bootstrap.sh` gives `smithy-conformance` those helpers and the `smithy-endpoints` and `smithy-codec` sources as test roots.
     - Scope `core.restjson1` reports `PASS` for every case that exercises no HTTP binding trait and `XFAIL` with its trait for the rest, and no `FAIL`, `ERROR` or `XPASS`.
+    - The doc comment on `assertUriEquals` in `packages/smithy-conformance/src/smithy/conformance/assertions.nupp` no longer cites Smithy-Java for its query rule, as §D3 says.
     - Tests prove the `ERROR`, leaked-response `FAIL`, `XPASS` and single-close cases in `## Tests`.
     - `packages/smithy-compat/src/smithy/compat/boundaries.nupp` forbids `smithy.conformance` from importing `smithy.client`, `smithy.dynamic`, `smithy.aws`, `smithy.transport` and `smithy.codegen`, with a boundary test fixture; the compat `verify` command and `sh scripts/pkg.sh smithy-compat test` pass.
     - It proves decision D3 for the oracle: no source under `packages/smithy-conformance/src/` names a client type. Rollback reverts this PR alone.
