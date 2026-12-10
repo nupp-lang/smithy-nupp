@@ -275,8 +275,9 @@ Smithy-Java's `dynamic-schemas` in `smithy.schema`):
   stubbed), Smithy-Java's `dynamic-schemas` builder: a
   `ShapeBuilder<Document>` that builds a schema-backed structure Document.
 - `TypeRegistry` takes builders of any value: `Factory` becomes
-  `function(): ShapeBuilder<any>`, `createBuilder` returns
-  `ShapeBuilder<any>?`, and `deserialize` returns `any?`, so one registry
+  `function(): ShapeBuilder<any>`, so `TypeRegistryBuilder:putType`
+  accepts either kind, `createBuilder` returns `ShapeBuilder<any>?`, and
+  `deserialize` returns `any?`, so one registry
   holds generated builders or Document builders, as Smithy-Java's
   `TypeRegistry.createBuilder(id, type)` does. This changes landed
   signatures in `typeregistry.nupp`, so it is given here, not stubbed.
@@ -311,7 +312,8 @@ end
 -- HttpBindingClientProtocol: payloadCodec moves up to ClientProtocol;
 -- isSuccess and createRequest take schema.ApiOperation; deserializeResponse
 -- and createError take (operation, typeRegistry, request, response).
--- RestJson1Protocol: constructor(self, service: model.ShapeId, codec, bindings, requestIdHeader: string?).
+-- RestJson1Protocol: constructor(self, service: model.ShapeId, codec, bindings, requestIdHeader: string?);
+-- its landed static errorCode(headers, body) is removed (see below).
 
 export interface HeaderErrorExtractor
     hasHeader: function(self: HeaderErrorExtractor, headers: http.Headers): boolean
@@ -349,9 +351,13 @@ not from the operation.
 `createError` follows Smithy-Java's `HttpErrorDeserializer.createError`:
 
 1. Read the body in full, bounded by `maxBodyBytes`, and close the
-   response, then pass a buffered copy on; past the bound the result is the
-   unknown-error failure with the landed `parseError` reason. The bound is
-   the landed AR6 limit; the other steps match Smithy-Java.
+   response, then pass a buffered copy on. Smithy-Java has no such bound;
+   it is the landed AR6 limit, and the only step with no Smithy-Java
+   counterpart. Past the bound, `createError` builds the failure itself,
+   without `unknownErrorFactory`: the landed `ProtocolFailure` with the
+   status, the request ID, `errorCode(headers)` when the error header is
+   present (else nil), no schema or value, and `parseError` reason
+   `error body exceeds maxBodyBytes`, as the landed code and its test do.
 2. Header path, when `headerErrorExtractor:hasHeader(headers)`: the code
    is `errorCode(headers)`, and the ID is `resolveId(headers, namespace,
    typeRegistry)`. A builder from `typeRegistry:createBuilder(id)` is read
@@ -390,6 +396,24 @@ The two code paths resolve IDs differently, as Smithy-Java's do:
 | Header | `AmznErrorHeaderExtractor.resolveId` and `toShapeId` | Drop everything from the first `:`. If the rest has `#`, try it as an absolute ID and use it when the registry has it; then take the part after `#`. Try `<namespace>#<name>`; use it when the registry has it; else nil. |
 | Header code | `AmznErrorHeaderExtractor.errorCode`, `ErrorTypeUtils.removeNamespaceAndUri` | Drop everything up to the first `#`, then from the first `:`. |
 | Body | `DEFAULT_ERROR_PAYLOAD_PARSER`: `parseDiscriminator(removeNamespaceAndUri(readTypeAndCode(document)), namespace)` | Read `__type`, else `code`; drop everything up to the first `#`, then from the first `:`; the ID is always `<namespace>#<name>`, so a body never names another namespace. |
+
+Smithy-Java's `RestJsonClientProtocol` has no code-reading function, so
+the landed public static `RestJson1Protocol.errorCode(headers, body)` is
+removed, and the landed `ErrorPayloadParser.extractErrorType(body):
+string?` default gives way to the required Smithy-Java form above. Code
+reading lives only in `AmznErrorHeaderExtractor:errorCode` and
+`resolveId` and in `DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType`.
+`testErrorCodeSanitization` in `packages/smithy-codec/tests/restjson1test.nupp`
+keeps its 11 upstream `errors.smithy` cases from the fixture and checks
+them through those readers instead: for a header case
+`AmznErrorHeaderExtractor:errorCode` gives the fixture's `expect` and
+`resolveId` gives `aws.protocoltests.restjson#FooError` (the
+different-namespace case through the service-namespace fallback); for a
+body case `extractErrorType(document, "aws.protocoltests.restjson")`
+gives that ID, whose name is the `expect`. The new strip order changes no
+`expect` value: none of the 11 codes has a `#` after its `:`. The test's
+slice checks follow the same readers, with the header winning only
+because `createError` takes the header path first.
 
 This changes landed behavior. The landed matcher compared the bare name
 with every operation error in any namespace, and stripped `:` before `#`.
@@ -515,8 +539,10 @@ and `## Major component contracts` to match this decision.
 `smithy.codec.jsonsettings.JsonSettings` replaces `JsonPolicy` with the same
 fields and defaults. `JsonCodec.new(settings: JsonSettings): JsonCodec`
 replaces `JsonCodec.new(policy: JsonPolicy)`, and the field
-`JsonCodec.policy` becomes `JsonCodec.settings`. `smithy.codec` exports
-`JsonSettings` and no longer exports `JsonPolicy`.
+`JsonCodec.policy` becomes `JsonCodec.settings`. The constructors of
+`JsonShapeSerializer` and `JsonShapeDeserializer`, which take the policy
+today, take `JsonSettings`. `smithy.codec` exports `JsonSettings` and no
+longer exports `JsonPolicy`.
 
 ## Algorithms
 
@@ -801,21 +827,21 @@ PRs: split
       - Tests prove the `ApiOperation` assertions in `## Tests` through a test-only implementation; `sh scripts/pkg.sh smithy-schema test` passes.
       - It proves decision D1. Rollback reverts this PR alone.
     - [ ] `smithy-nupp-rewrite-core-document-builder` Add SchemaGuidedDocumentBuilder and widen TypeRegistry (AR1, AR2, AR7, §D5)
-      - Door: one-way: `SchemaGuidedDocumentBuilder` becomes an export of `smithy.schema`, and `TypeRegistry`'s `Factory`, `createBuilder` and `deserialize` signatures widen to any value; `DynamicOperation`, generated clients and `HttpErrorDeserializer` build values through them.
+      - Door: one-way: `SchemaGuidedDocumentBuilder` becomes an export of `smithy.schema`, and `TypeRegistry`'s `Factory`, `createBuilder` and `deserialize` signatures, and with them `TypeRegistryBuilder:putType`'s factory, widen to any value; `DynamicOperation`, generated clients and `HttpErrorDeserializer` build values through them.
       - `SchemaGuidedDocumentBuilder` replaces its stub bodies, `TypeRegistry` takes the §D5 signatures, `smithy.schema` exports the builder, and `packages/smithy-schema/surface.json` is regenerated.
       - Tests prove the document-builder assertions in `## Tests`, and the landed `TypeRegistry` tests pass with generated-style builders; `sh scripts/pkg.sh smithy-schema test` passes.
       - It proves mapping R1: loaded values and generated values use one `ShapeBuilder` and `TypeRegistry` path. Rollback reverts this PR alone.
     - [ ] `smithy-nupp-rewrite-core-json-settings` Rename JsonPolicy to JsonSettings (AR2, AR7, §D7)
-      - Door: one-way: `smithy.codec` replaces the export `JsonPolicy` with `JsonSettings` and `JsonCodec.new` takes it.
-      - `JsonCodec` takes `JsonSettings` as D7 gives; `JsonPolicy` is removed; `smithy.codec` exports `JsonSettings`; `packages/smithy-codec/surface.json` is regenerated.
+      - Door: one-way: `smithy.codec` replaces the export `JsonPolicy` with `JsonSettings`, and `JsonCodec.new` and the `JsonShapeSerializer` and `JsonShapeDeserializer` constructors take it.
+      - `JsonCodec`, `JsonShapeSerializer` and `JsonShapeDeserializer` take `JsonSettings` as D7 gives; `JsonPolicy` is removed; `smithy.codec` exports `JsonSettings`; `packages/smithy-codec/surface.json` is regenerated.
       - The landed JSON codec and restJson1 tests pass unchanged in behavior, and `sh scripts/pkg.sh smithy-codec test` passes.
       - It proves decision D4 for the codec: `JsonCodec` and `JsonSettings` hold only immutable settings and add no table keyed by schema outside a schema extension.
       - The JSON codec benchmark is not rerun: no algorithm changes. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-core-protocol-contract` Revise the protocol contract to Smithy-Java's shape (AR2, AR3, AR7, §D6)
-    - Door: one-way: `ClientProtocol`, `HttpBindingFactory`, `HttpBindingClientProtocol` and `HttpErrorDeserializer` signatures change, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, `ProtocolFailure` gains `value`, error codes resolve by Smithy-Java's header and body rules (a body code only in the service namespace), and `KnownErrorFactory`, `UnknownErrorFactory` and `HttpBindingErrorFactory` are added; binding, client, dynamic and generated code call them.
+    - Door: one-way: `ClientProtocol`, `HttpBindingFactory`, `HttpBindingClientProtocol` and `HttpErrorDeserializer` signatures change, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `DEFAULT_ERROR_PAYLOAD_PARSER` is a new export, the public static `RestJson1Protocol.errorCode` is removed, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, `ProtocolFailure` gains `value`, error codes resolve by Smithy-Java's header and body rules (a body code only in the service namespace), and `KnownErrorFactory`, `UnknownErrorFactory` and `HttpBindingErrorFactory` are added; binding, client, dynamic and generated code call them.
     - The signatures in D6 replace the landed ones in place in `smithy.protocol`, `payloadCodec` moves to `ClientProtocol`, `deserializeResponse` reads `operation:outputBuilder()`, `HttpErrorDeserializer` takes `knownErrorFactory` and `unknownErrorFactory` in place of the `bindings` argument, and `HttpBindingErrorFactory:createError` replaces its stub body.
     - `HttpErrorDeserializer` follows the §D6 steps and code-resolution table over the composed `typeRegistry` it is given, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `DEFAULT_ERROR_PAYLOAD_PARSER` is exported, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, and `ProtocolFailure` gains `value`.
-    - Every landed implementer of a changed interface takes the new signatures: `AmznErrorHeaderExtractor` and the `HeaderErrorExtractor`, `HttpBindingFactory` and `ProtocolRegistry` stand-ins in `packages/smithy-codec/tests/restjson1test.nupp` and `registrytest.nupp`; `testErrorBodyParseFailure` expects the unknown-error failure, as §D6 says.
+    - Every landed implementer of a changed interface takes the new signatures: `AmznErrorHeaderExtractor` and the `HeaderErrorExtractor`, `HttpBindingFactory` and `ProtocolRegistry` stand-ins in `packages/smithy-codec/tests/restjson1test.nupp` and `registrytest.nupp`; `testErrorBodyParseFailure` expects the unknown-error failure, as §D6 says; `RestJson1Protocol.errorCode` is removed and `testErrorCodeSanitization` checks the same 11 fixture cases through `AmznErrorHeaderExtractor:errorCode`, `resolveId` and `DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType` with the §D6 expected IDs.
     - The conformance helpers gain a test-only `ApiOperation` over the corpus model and registry that meets the §D5 loaded-view contract, reading service errors from the model; the test-only invoker and body-only binding take the new signatures, and scope `core.restjson1` reports the same status for every case as before the change.
     - A test over a model whose service declares an error proves a test-only loaded operation built from that model and its registry and a hand-built generated-style operation give the same `errorSchemas()`, `errorRegistry()` IDs and `ProtocolFailure` code and schema for it, and proves each header and body code-resolution case in `## Tests`.
     - `smithy.protocol` is exported from no package root, so the proof of the new signatures is `sh scripts/pkg.sh smithy-codec check` plus the landed restJson1 and registry tests passing through them in `sh scripts/pkg.sh smithy-codec test`, and `sh scripts/pkg.sh smithy-conformance test` passes; `packages/smithy-codec/surface.json` does not change.
