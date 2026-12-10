@@ -1,0 +1,50 @@
+--[[
+SchemaGuidedDocumentBuilder, as smithy-java's dynamic-schemas
+SchemaGuidedDocumentBuilder: a ShapeBuilder that builds a schema-backed
+Document, so a loaded operation's input, output and errors use the same
+ShapeBuilder path as generated types.
+]]
+module smithy.schema.documentbuilder
+
+const {type Schema, type MemberSchema} = require("smithy.schema.schema")
+const {type ShapeBuilder, type ShapeDeserializer} = require("smithy.schema.serialization")
+const {type Document} = require("smithy.schema.document")
+
+--- Builds one Document of target, a structure, union or error schema. One
+--- builder builds one value; it is not shared between calls.
+export record SchemaGuidedDocumentBuilder is ShapeBuilder<Document>
+    @readonly target: Schema
+
+    --- Returns target.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
+    function schema(self): Schema
+        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+    end
+
+    --- Reads target's members from deserializer, keeping an unknown union
+    --- member under $unknown, and returns self.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
+    function deserialize(self, deserializer: ShapeDeserializer): ShapeBuilder<Document>
+        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+    end
+
+    --- Sets one member to value, a Document or a raw value Document.of accepts.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
+    function setMemberValue(self, member: MemberSchema, value: any): nil
+        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+    end
+
+    --- Fills each required member that is still absent with its Smithy
+    --- error-correction default, as smithy-java's errorCorrection, and
+    --- returns self.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
+    function errorCorrection(self): ShapeBuilder<Document>
+        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+    end
+
+    --- Returns the structure Document of target with the members set so far.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
+    function build(self): Document
+        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+    end
+end

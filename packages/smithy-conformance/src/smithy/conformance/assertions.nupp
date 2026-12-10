@@ -1,0 +1,77 @@
+--[[
+Protocol test comparators, as smithy-java's Assertions and ComparisonUtils.
+Each returns the mismatches it found instead of throwing, so one runner
+records every difference of a case. A mismatch names the part and keeps at
+most 256 bytes of each text; a sensitive member's texts are ***.
+]]
+module smithy.conformance.assertions
+
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const {type HttpRequestTestCase, type HttpResponseTestCase} = require("smithy.conformance.cases")
+
+--- One difference between a case and what the client did. part is one of
+--- method, uri, host, query, header, body, output or error; name is the
+--- header, query key or member path when there is one.
+export record Mismatch
+    @readonly part: "method" | "uri" | "host" | "query" | "header" | "body" | "output" | "error"
+    @readonly name: string? = nil
+    @readonly expected: string
+    @readonly actual: string
+end
+
+--- Method and path equal, and every expected query parameter present, as
+--- smithy-java's assertUriEquals; forbidQueryParams absent and
+--- requireQueryParams present by key. Query order is ignored.
+--- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
+export function assertUriEquals(case: HttpRequestTestCase, request: http.HttpRequest): {Mismatch}
+    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+end
+
+--- The request host equals resolvedHost when the case sets it.
+--- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
+export function assertHostEquals(case: HttpRequestTestCase, request: http.HttpRequest): {Mismatch}
+    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+end
+
+--- Every expected header present with the comma-joined value smithy-java's
+--- assertHeadersEqual compares; forbidHeaders absent and requireHeaders
+--- present. Header names compare case-insensitively.
+--- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
+export function assertHeadersEqual(expected: {[string]: string}, forbid: {string}, require: {string}, headers: http.Headers): {Mismatch}
+    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+end
+
+--- Compares bodies as smithy-java's ComparisonUtils does by media type:
+--- application/json and its +json forms as parsed JSON values, where object
+--- key order is ignored and numbers compare by value; any other media type,
+--- or none, byte for byte. An absent expected body matches any body.
+--- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
+export function assertBodyEquals(mediaType: string?, expected: string?, actual: string): {Mismatch}
+    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+end
+
+--- Compares a produced output or error Document with a case's params by
+--- target schema, as smithy-java's ProtocolTestDocument equality: members
+--- absent in both are equal, NaN equals NaN, blobs and timestamps compare by
+--- value, and a member path names each difference.
+--- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
+export function assertDocumentEquals(target: schema.Schema, expected: schema.Document, actual: schema.Document): {Mismatch}
+    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+end
+
+--- The request case comparison the runner applies to one captured request:
+--- the union of assertUriEquals, assertHostEquals, assertHeadersEqual and
+--- assertBodyEquals, in that order.
+--- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
+export function assertRequestMatches(case: HttpRequestTestCase, request: http.HttpRequest, body: string): {Mismatch}
+    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+end
+
+--- The response case comparison of one invocation: for an output case the
+--- output Document against params; for an error case that the error shape
+--- is case.error and its Document equals params.
+--- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
+export function assertResponseMatches(case: HttpResponseTestCase, target: schema.Schema, errorShape: string?, actual: schema.Document?): {Mismatch}
+    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+end

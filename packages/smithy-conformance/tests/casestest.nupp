@@ -1,0 +1,28 @@
+local test = require("assert")
+const model = require("smithy.model")
+const conformance = require("smithy.conformance")
+local suite = {}
+
+const RESTJSON1 = model.ShapeId.parse("aws.protocols#restJson1") as model.ShapeId
+
+-- The case records are plain data: optional members take the defaults the
+-- design gives, so a corpus entry needs only what its trait sets.
+function suite.requestCaseDefaults(): nil
+    const case = conformance.HttpRequestTestCase(
+        id = "RestJsonGetItem", protocol = RESTJSON1, method = "GET", uri = "/items/a",
+        params = {}
+    )
+    test.eq(case.host, nil)
+    test.eq(#case.queryParams, 0)
+    test.eq(case.body, nil)
+    test.eq(case.appliesTo, nil)
+end
+
+function suite.filterDefaults(): nil
+    const filter = conformance.TestFilter(protocols = {RESTJSON1})
+    test.eq(#filter.only, 0)
+    test.eq(next(filter.skip), nil)
+    test.eq(next(filter.expectedFailures), nil)
+end
+
+return suite

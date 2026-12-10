@@ -1,0 +1,100 @@
+--[[
+ProtocolTestRunner: runs a ProtocolTestCorpus through an injected operation
+invoker, the role smithy-java's HttpClientRequestProtocolTestProvider and
+HttpClientResponseProtocolTestProvider give MockClient. The invoker is a
+function value, so this package imports no client package: its one
+production invoker is DynamicClient over ClientPipeline.execute, which the
+segment design binds. The runner owns each case's InMemoryTransport and
+closes it exactly once.
+]]
+module smithy.conformance.runner
+
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const {type TestFilter, type ProtocolTestCorpus} = require("smithy.conformance.corpus")
+const {type Mismatch} = require("smithy.conformance.assertions")
+
+--- What one invocation runs: the loaded model, the service and operation by
+--- shape ID, the input Document, the endpoint URL the case implies, and the
+--- transport the client must send through. The invoker borrows transport
+--- and must not close it.
+export record InvocationRequest
+    @readonly model: model.Model
+    @readonly service: model.ShapeId
+    @readonly operation: model.ShapeId
+    @readonly input: schema.Document
+    @readonly endpoint: string
+    @readonly transport: http.HttpTransport
+end
+
+--- A failed invocation as the runner compares it. shape is the matched
+--- modeled error's shape ID text and document its value, both nil for an
+--- unmodeled error. category is the client's error category text, kept
+--- only for the report.
+export record InvocationError
+    @readonly category: string
+    @readonly shape: string? = nil
+    @readonly document: schema.Document? = nil
+end
+
+--- The result of one invocation: output on success, error otherwise;
+--- exactly one is set.
+export record InvocationOutcome
+    @readonly output: schema.Document? = nil
+    @readonly error: InvocationError? = nil
+end
+
+--- Invokes one operation and returns its outcome. It may suspend. A raised
+--- error is reported as the case's ERROR, never as a mismatch.
+export type OperationInvoker = function(request: InvocationRequest): InvocationOutcome
+
+--- A case result in the statuses assess-sdk-behavior reports.
+export type TestStatus = "PASS" | "FAIL" | "ERROR" | "XFAIL" | "XPASS" | "UNSUPPORTED"
+
+--- One case's result: its ID, kind, status, the mismatches behind a FAIL or
+--- XFAIL, and the reason behind ERROR, XFAIL, XPASS or UNSUPPORTED.
+export record ProtocolTestResult
+    @readonly id: string
+    @readonly kind: "request" | "response" | "error"
+    @readonly operation: model.ShapeId
+    @readonly status: TestStatus
+    @readonly mismatches: {Mismatch} = {}
+    @readonly reason: string? = nil
+end
+
+--- Every case result of one run in corpus order, and the scope name the run
+--- reports under, such as core.restjson1 or segment.restjson1-success.
+export record ProtocolTestReport
+    @readonly scope: string
+    @readonly results: {ProtocolTestResult}
+
+    --- Returns how many results have status.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-runner" until that task lands.
+    function count(self, status: TestStatus): integer
+        error("unimplemented: smithy-nupp-rewrite-core-oracle-runner")
+    end
+
+    --- Whether no result is FAIL, ERROR or XPASS.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-runner" until that task lands.
+    function passed(self): boolean
+        error("unimplemented: smithy-nupp-rewrite-core-oracle-runner")
+    end
+end
+
+--- Runs the cases of a corpus through invoker. Immutable.
+export record ProtocolTestRunner
+    @readonly invoker: OperationInvoker
+    @readonly filter: TestFilter
+
+    --- Request case: scripts a 200 response with an empty body, invokes with
+    --- params, and compares the one request the transport recorded.
+    --- Response and error case: scripts the case's code, headers and body,
+    --- invokes with the operation's empty input, and compares the outcome.
+    --- Each case gets a fresh transport, closed after the comparison; a
+    --- response left undisposed is the case's FAIL.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-runner" until that task lands.
+    function run(self, scope: string, corpus: ProtocolTestCorpus): ProtocolTestReport
+        error("unimplemented: smithy-nupp-rewrite-core-oracle-runner")
+    end
+end

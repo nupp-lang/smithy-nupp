@@ -1,0 +1,45 @@
+--[[
+smithy.conformance: the protocol test oracle. It loads Smithy protocol test
+cases from models, compares requests and outcomes, and runs cases through an
+injected OperationInvoker. It imports smithy.model, smithy.schema and
+smithy.http only, never smithy.client or smithy.dynamic, and no package
+imports it.
+]]
+module smithy.conformance
+
+const cases = require("smithy.conformance.cases")
+const corpus = require("smithy.conformance.corpus")
+const assertions = require("smithy.conformance.assertions")
+const runner = require("smithy.conformance.runner")
+
+export type HttpRequestTestCase = cases.HttpRequestTestCase
+export const HttpRequestTestCase = cases.HttpRequestTestCase
+export type HttpResponseTestCase = cases.HttpResponseTestCase
+export const HttpResponseTestCase = cases.HttpResponseTestCase
+export type IgnoredTestCase = cases.IgnoredTestCase
+export const IgnoredTestCase = cases.IgnoredTestCase
+export type HttpTestOperation = cases.HttpTestOperation
+export const HttpTestOperation = cases.HttpTestOperation
+export type TestFilter = corpus.TestFilter
+export const TestFilter = corpus.TestFilter
+export type CorpusError = corpus.CorpusError
+export const CorpusError = corpus.CorpusError
+export type ProtocolTestCorpus = corpus.ProtocolTestCorpus
+export const ProtocolTestCorpus = corpus.ProtocolTestCorpus
+export type Mismatch = assertions.Mismatch
+export const Mismatch = assertions.Mismatch
+export const Assertions = assertions
+export type InvocationRequest = runner.InvocationRequest
+export const InvocationRequest = runner.InvocationRequest
+export type InvocationError = runner.InvocationError
+export const InvocationError = runner.InvocationError
+export type InvocationOutcome = runner.InvocationOutcome
+export const InvocationOutcome = runner.InvocationOutcome
+export type OperationInvoker = runner.OperationInvoker
+export type TestStatus = runner.TestStatus
+export type ProtocolTestResult = runner.ProtocolTestResult
+export const ProtocolTestResult = runner.ProtocolTestResult
+export type ProtocolTestReport = runner.ProtocolTestReport
+export const ProtocolTestReport = runner.ProtocolTestReport
+export type ProtocolTestRunner = runner.ProtocolTestRunner
+export const ProtocolTestRunner = runner.ProtocolTestRunner
