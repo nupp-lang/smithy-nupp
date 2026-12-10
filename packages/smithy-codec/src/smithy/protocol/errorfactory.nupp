@@ -15,11 +15,12 @@ const http = require("smithy.http")
 const {type Codec} = require("smithy.codec")
 const {type ProtocolError, type ProtocolFailure, type HttpBindingFactory} = require("smithy.protocol.protocol")
 
---- Reads one modeled error from a buffered error response: into builder
---- for a generated client, or as a Document of target when builder is nil.
---- The response body is a ByteBody the caller closes.
+--- Reads one modeled error from a buffered error response into builder,
+--- which the operation's errorRegistry made for the matched error ID, and
+--- returns builder's built value: a generated error, or a Document for a
+--- loaded operation. The response body is a ByteBody the caller closes.
 export interface KnownErrorFactory
-    createError: function(self: KnownErrorFactory, codec: Codec, response: http.HttpResponse, target: schema.Schema, builder: schema.ShapeBuilder<any>?): (any?, ProtocolError?)
+    createError: function(self: KnownErrorFactory, codec: Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
 end
 
 --- Builds the ProtocolFailure of an error no modeled error matches, from the
@@ -34,9 +35,10 @@ end
 export record HttpBindingErrorFactory is KnownErrorFactory
     @readonly bindings: HttpBindingFactory
 
-    --- Calls bindings:deserializeResponse(target, response, codec, builder).
+    --- Calls bindings:deserializeResponse(builder:schema(), response, codec,
+    --- builder) and returns its value.
     --- @raises string "unimplemented: smithy-nupp-rewrite-core-protocol-contract" until that task lands.
-    function createError(self, codec: Codec, response: http.HttpResponse, target: schema.Schema, builder: schema.ShapeBuilder<any>?): (any?, ProtocolError?)
+    function createError(self, codec: Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
         error("unimplemented: smithy-nupp-rewrite-core-protocol-contract")
     end
 end

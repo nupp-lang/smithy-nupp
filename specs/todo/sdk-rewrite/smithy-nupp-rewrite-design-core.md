@@ -69,7 +69,7 @@ stub for it.
 | Area | Landed source | Evidence | Verdict |
 | --- | --- | --- | --- |
 | `model-ingestion` | `packages/smithy-model/src/smithy/model/` (`ModelAssembler`, `ModelSource`, `LoadOptions`, `LoadLimits`, `ValidatedResult`, `ValidationEvent`, `ModelProvenance`) | PRs #4 and #8; `packages/smithy-model/surface.json`; loader, closure, malformed and determinism tests | Unchanged |
-| `runtime-schemas` | `packages/smithy-schema/src/smithy/schema/schema.nupp`, `registry.nupp`, `traits.nupp`, `extension.nupp`, `operation.nupp`, `typeregistry.nupp` | PR #15; identity, registry, extension and type registry tests | Revised: `ApiOperation` and `ApiService` are missing (§D5) |
+| `runtime-schemas` | `packages/smithy-schema/src/smithy/schema/schema.nupp`, `registry.nupp`, `traits.nupp`, `extension.nupp`, `operation.nupp`, `typeregistry.nupp` | PR #15; identity, registry, extension and type registry tests | Revised: `ApiOperation`, `ApiService` and Smithy-Java's `SchemaGuidedDocumentBuilder` are missing, and `TypeRegistry` holds only generated builders (§D5) |
 | `runtime-values` | `packages/smithy-schema/src/smithy/schema/value.nupp`, `document.nupp`, `serialization.nupp` | PR #15; value, document and redaction tests | Unchanged |
 | `http-message-primitives` | `packages/smithy-http/src/smithy/http/request.nupp`, `response.nupp`, `headers.nupp`, `body.nupp`, `testing/memory.nupp` | PR #17; body, headers and memory tests | Unchanged |
 | `codec-primitives` | `packages/smithy-codec/src/smithy/codec/codec.nupp`, `json.nupp` | PR #23; JSON codec tests and `bench/jsoncodec.bench.nupp` | Revised: `JsonPolicy` is Smithy-Java's `JsonSettings` (§D7) |
@@ -102,7 +102,7 @@ member path and never a value; unknown union members keep `$unknown`; and
 | `packages/smithy-conformance/tests/casestest.nupp` | build | spec |
 | `packages/smithy-conformance/corpus/restjson1.json` | oracle | `smithy-nupp-rewrite-core-oracle-corpus` |
 | `packages/smithy-schema/src/smithy/schema/apioperation.nupp` | stub | spec |
-| `packages/smithy-schema/src/smithy/schema/service.nupp` | stub | spec |
+| `packages/smithy-schema/src/smithy/schema/documentbuilder.nupp` | stub | spec |
 | `packages/smithy-codec/src/smithy/protocol/errorfactory.nupp` | stub | spec |
 | `packages/smithy-codec/src/smithy/codec/jsonsettings.nupp` | stub | spec |
 
@@ -110,7 +110,7 @@ member path and never a value; unknown union members keep `$unknown`; and
 `smithy-conformance` the source roots `smithy-model`, `smithy-schema` and
 `smithy-http`, and `scripts/test-bootstrap.sh` expects them. `casestest.nupp` exists so the package's `test` command has a case to run
 while the other bodies are stubs; the corpus task replaces it with its own
-tests. The `ApiOperation`, `ServiceSchema` and `JsonSettings` modules are
+tests. The `ApiOperation`, `SchemaGuidedDocumentBuilder` and `JsonSettings` modules are
 not exported from their package `init.nupp` until their tasks wire them,
 and `smithy.protocol.errorfactory` sits in a module no package root
 exports, so the landed `surface.json` files of `smithy-schema` and
@@ -189,15 +189,19 @@ set a member with one of those traits or whose operation URI has a label;
 the helper computes that list from the corpus, never by hand. The run then
 reports those cases `XFAIL` and every other case `PASS`, and an `XPASS`
 fails it. The segment and binding designs remove the list when the real
-binding lands. After §D6 the same helper also supplies the
-`HttpBindingErrorFactory` the error deserializer needs.
+binding lands. `RestJson1Protocol` builds its own `HttpBindingErrorFactory`
+from the binding it is given (§D6), so the helper supplies only the
+binding. Before the segment lands `DynamicOperation`, the helper also holds
+a test-only `ApiOperation` over the corpus registry that meets the §D5
+loaded-view contract, which the invoker passes to the protocol after
+§D6.
 
 The runner task adds one rule to `defaults()` in
 `packages/smithy-compat/src/smithy/compat/boundaries.nupp`:
 `smithy.conformance` may not import `smithy.client`, `smithy.dynamic`,
 `smithy.aws`, `smithy.transport` or `smithy.codegen`.
 
-### D5 ApiOperation and ApiService
+### D5 ApiOperation, ApiService and the loaded views
 
 `smithy.schema.apioperation`: `ApiService` and `ApiOperation`, with
 Smithy-Java's method names (`schema`, `inputSchema`, `outputSchema`,
@@ -205,35 +209,64 @@ Smithy-Java's method names (`schema`, `inputSchema`, `outputSchema`,
 `inputBuilder`, `outputBuilder`, `name`, `idempotencyTokenMember`,
 `inputStreamMember`, `outputStreamMember`). As in Smithy-Java,
 `ApiOperation.schema()` is the operation shape's own schema and
-`ApiService.schema()` the service shape's, both from the registry that
-built them.
-
-For a loaded model, `SchemaRegistry` is the implementer, as Smithy-Java's
-dynamic client builds its operation and service views over loaded schemas:
-
-- `ServiceSchema` (`smithy.schema.service`, stubbed) implements
-  `ApiService` over `shape`, the registry's schema for the service shape.
-- The landed `OperationSchema` implements `ApiOperation`. Its field
-  `service: model.ShapeId` clashes with the method `service()`, so it is
-  replaced by `@readonly serviceSchema: ServiceSchema`, which `service()`
-  returns, and the record gains `@readonly shape: Schema`, the operation's
-  own schema, which `schema()` returns. `inputSchema`, `outputSchema`,
-  `errorSchemas` and `effectiveAuthSchemes` return the landed `input`,
-  `output`, `errors` and `auth`; `errorRegistry` returns an empty
-  `TypeRegistry`, since loaded errors read as Documents; `inputBuilder` and
-  `outputBuilder` return nil.
-- `SchemaRegistry.build` fills both from schemas it already interns. When
-  a model binds the operation to no service, the landed fallback stays:
-  the descriptor names the operation itself, so `service():schema()` is the
-  operation's schema.
-
-Removing the `ShapeId`-typed `service` field breaks one exported field of
-the `0.y` surface: code reads `operation:service():schema().id` where it
-read `operation.service`. `packages/smithy-schema/tests/registrytest.nupp`
-changes the same way, and `smithy.schema` exports `ApiOperation`,
-`ApiService` and `ServiceSchema`. `core-api-operation` does all of it. Smithy-Java's `boundResource`, event builder suppliers and
+`ApiService.schema()` the service shape's. `smithy.schema` exports both.
+Smithy-Java's `boundResource`, `getOperation`, event builder suppliers and
 `ApiResource` are out of scope: no preview operation binds a resource or an
-event stream.
+event stream, and no caller looks an operation up through its service.
+
+Errors follow Smithy-Java's split between the two methods:
+
+- `errorSchemas()` lists the operation's own modeled errors, in
+  declaration order, and never the service's.
+- `errorRegistry()` is a `TypeRegistry` of builders for the operation's
+  errors composed first with the service's errors, as Smithy-Java's
+  `TypeRegistry.compose(operationErrors, serviceErrors)`.
+
+So for a model whose service declares an error, a generated operation and
+a loaded one give the same `errorSchemas()` (operation errors only) and
+the same `errorRegistry()` IDs (operation errors, then service errors),
+and `HttpErrorDeserializer` matches a service-level error through
+`errorRegistry()` on both paths (§D6).
+
+The loaded views are Smithy-Java's `DynamicOperation`, which implements
+`ApiOperation`, and its module-local `DynamicApiService`, which implements
+`ApiService`, both over a loaded `SchemaRegistry`. They belong to the
+`dynamic-clients` area, which the architecture's mapping R9 places in
+`smithy.dynamic`, so this design neither stubs nor implements them: the
+segment design lands them as part of its `DynamicClient` slice. This
+design fixes the contract they must meet:
+
+- `schema()`, `inputSchema()` and `outputSchema()` are the registry's
+  interned schemas; `effectiveAuthSchemes()` is the operation's landed
+  `auth`; `service()` returns a `DynamicApiService` over the registry's
+  schema for the operation's landed `service` ID.
+- `errorSchemas()` is the landed `OperationSchema.errors`, which
+  `SchemaRegistry` already lowers from the operation's own errors.
+- `errorRegistry()` maps each operation error, then each error the
+  service shape declares, to a `SchemaGuidedDocumentBuilder` of its
+  schema; `inputBuilder()` and `outputBuilder()` return a new
+  `SchemaGuidedDocumentBuilder` of the input and output schemas, as
+  Smithy-Java's `SchemaConverter.createDocumentBuilder` does.
+
+The landed `OperationSchema` stays a schema-layer record, as Smithy-Java
+keeps operation data in its schema graph and builds `DynamicOperation` on
+top. Its fields, `service: model.ShapeId` included, and
+`SchemaRegistry:operation` keep their landed signatures; nothing in this
+design renames them.
+
+Two core contracts make the loaded views buildable, and both are this
+design's (runtime-values and runtime-schemas, mapping R1, which places
+Smithy-Java's `dynamic-schemas` in `smithy.schema`):
+
+- `SchemaGuidedDocumentBuilder` (`smithy.schema.documentbuilder`,
+  stubbed), Smithy-Java's `dynamic-schemas` builder: a
+  `ShapeBuilder<Document>` that builds a schema-backed structure Document.
+- `TypeRegistry` takes builders of any value: `Factory` becomes
+  `function(): ShapeBuilder<any>`, `createBuilder` returns
+  `ShapeBuilder<any>?`, and `deserialize` returns `any?`, so one registry
+  holds generated builders or Document builders, as Smithy-Java's
+  `TypeRegistry.createBuilder(id, type)` does. This changes landed
+  signatures in `typeregistry.nupp`, so it is given here, not stubbed.
 
 ### D6 Protocol contract revision
 
@@ -273,10 +306,15 @@ end
 ```
 
 `HttpErrorDeserializer` takes Smithy-Java's error seams in place of the
-landed `bindings: HttpBindingFactory` argument: it reads a matched modeled
-error through `knownErrorFactory:createError(codec, buffered, matched, nil)`
-and builds an unmatched one with `unknownErrorFactory`, whose default
-returns the landed unmodeled `ProtocolFailure`. `KnownErrorFactory`,
+landed `bindings: HttpBindingFactory` argument. As Smithy-Java's does, it
+resolves the extracted code to a shape ID in the service's namespace,
+`operation:service():schema().id.namespace`, unless the code names one,
+asks `operation:errorRegistry():createBuilder(id)` for a builder, and reads
+a matched error through `knownErrorFactory:createError(codec, buffered,
+builder)`. A code with no builder goes to `unknownErrorFactory`, whose
+default returns the landed unmodeled `ProtocolFailure`. `ProtocolFailure`
+gains `@readonly value: any? = nil`, the built error, and keeps `schema`
+as `builder:schema()` and `document` as the value when it is a Document. `KnownErrorFactory`,
 `UnknownErrorFactory` and `HttpBindingErrorFactory`, the binding's
 implementation, are stubbed in `smithy.protocol.errorfactory`.
 `RestJson1Protocol`'s constructor builds its error deserializer with
@@ -287,9 +325,10 @@ put it in `smithy.client.http` and `HttpBindingErrorFactory` in
 `smithy.binding`, as Smithy-Java's `client-http` and `client-http-binding`
 split them.
 
-`deserializeResponse` reads `operation:outputBuilder()` where the landed
-code took a `builder` argument, as Smithy-Java's protocol does; a nil
-builder reads a Document, as the landed nil `builder` did.
+`deserializeResponse` reads into `operation:outputBuilder()` where the
+landed code took a `builder` argument, as Smithy-Java's protocol does; a
+loaded operation's builder is a `SchemaGuidedDocumentBuilder`, so its
+output is the Document the landed nil `builder` produced.
 `RestJson1Protocol` keeps its name and constructor in this revision, with
 its `createRequest` and `deserializeResponse` taking `schema.ApiOperation`;
 §D8 moves and renames it.
@@ -465,7 +504,8 @@ D7 revisions add no state and change no lifetime.
 
 | Exchanged type or contract | Producer | Consumer |
 | --- | --- | --- |
-| `ApiOperation`, `ApiService`, `ServiceSchema` | core (§D5); generated operations and services from the codegen design | protocols (§D6), binding, client pipeline, dynamic client |
+| `ApiOperation`, `ApiService` | core (§D5); generated operations from the codegen design, and `DynamicOperation` and `DynamicApiService` from the segment in `smithy.dynamic` | protocols (§D6), binding, client pipeline |
+| `SchemaGuidedDocumentBuilder`, `TypeRegistry` | core (§D5) | `DynamicOperation`'s builders and error registry; `HttpErrorDeserializer` |
 | `ClientProtocol`, `ProtocolRegistry` in `smithy.client` | core (§D6, §D8) | the client pipeline calls `ClientProtocol`; clients select through `ProtocolRegistry` |
 | `KnownErrorFactory`, `UnknownErrorFactory` in `smithy.client.http` | core (§D6, §D8) | `HttpErrorDeserializer` calls them; `smithy.binding` implements `KnownErrorFactory` |
 | `HttpBindingClientProtocol`, `HttpBindingErrorFactory`, `HttpBindingFactory` in `smithy.binding` | core (§D6, §D8) | protocols that extend `HttpBindingClientProtocol`; the segment replaces `HttpBindingFactory` with the binding area's `HttpBinding` |
@@ -495,7 +535,9 @@ posted on #27; the protocol placement of §D8 already merged in #55.
 - Two Smithy-Java departures need decision rows, each with the reason
   "missing feature": the `HttpBindingFactory` seam stands in for
   `HttpBinding` until the segment builds binding code, and `ClientProtocol`
-  omits `Context` until the client design defines one.
+  omits `Context` until the client design defines one. The rows must land
+  in the architecture before the segment's binding tasks, and the segment
+  design names that revision as their prerequisite.
 - `model-ingestion` reads Smithy JSON AST only; the IDL is not supported.
   The edit states that JSON AST is the preview's model input format.
 
@@ -519,26 +561,34 @@ posted on #27; the protocol placement of §D8 already merged in #55.
   `expectedFailures` entry that passes gives `XPASS`; every transport is
   closed once; the `smithy.compat` boundary check fails a fixture where
   `smithy.conformance` imports `smithy.client`.
-- ApiOperation (§D5): a loaded `OperationSchema` and a hand-built
-  generated-style operation answer every method alike for the same model;
-  `service():schema()` is the slice's `example.slice#Slice` schema and
-  `schema()` the `GetItem` schema, each identical to the registry's;
-  `idempotencyTokenMember` and the stream members find and miss as the
-  traits say.
+- ApiOperation (§D5): a test-only implementation answers `name`,
+  `idempotencyTokenMember` and the stream members by the traits, finding
+  and missing as they say.
+- Document builder (§D5): `SchemaGuidedDocumentBuilder` deserializes the
+  slice's `GetItemOutput` from JSON into a Document equal to the one
+  `Document.ofStruct` gives, keeps an unknown union member under
+  `$unknown`, and fills required members in `errorCorrection`; a
+  `TypeRegistry` composed from generated-style and Document factories
+  returns each by ID, operation entries first.
 - Protocol revision (§D6): the landed restJson1 tests pass with
   `ApiOperation`; `payloadCodec` returns the JSON codec; a modeled error
   reads through the `KnownErrorFactory` it was given and an unmatched one
   through `UnknownErrorFactory`, and `httperror.nupp` names no
-  `HttpBindingFactory`; the
+  `HttpBindingFactory`; for a model whose service declares an error, a
+  test-only loaded operation and a hand-built generated-style operation
+  give the same `errorSchemas()` and the same `ProtocolFailure` code and
+  schema for that service error; the
   `core.restjson1` scope gives the same statuses before and after.
 - Protocol move (§D8): the moved restJson1 and registry tests pass in
   their new packages through `RestJsonClientProtocol`; the boundary check
-  fails a fixture where `smithy.client` imports `smithy.binding` and one
-  where `smithy.codec` imports `smithy.client`; `smithy.protocol` no longer
+  fails a fixture where `smithy.codec` imports `smithy.client`; `smithy.protocol` no longer
   resolves; the new `surface.json` snapshots of `smithy-client`,
   `smithy-binding` and `smithy-aws` list every moved name with its D6
   signature; the `core.restjson1` scope gives the same statuses before and
   after.
+- Build order (§D8): the boundary check fails a fixture where
+  `smithy.client` imports `smithy.binding`, and the generated manifests
+  match the new order.
 - JsonSettings (§D7): the landed JSON codec tests pass with `JsonSettings`
   and the default values are unchanged.
 
@@ -574,15 +624,16 @@ Each claim names the task that proves it.
 - D1 (Nupp-native runtime): `core-api-operation` proves it, building its
   new and revised modules with the pinned compiler through `bin/nupp`.
 - D3 (one `ClientPipeline`): `core-oracle-runner` proves the oracle runs
-  only through an injected invoker, and `core-api-operation` that loaded
-  and generated-style operations give protocols one `ApiOperation` view.
+  only through an injected invoker, and `core-protocol-contract` that
+  loaded and generated-style operations give protocols one `ApiOperation`
+  view with the same error answers.
 - D4 (schema-owned extensions): `core-json-settings` proves the negative
   invariant for codec state: `JsonCodec` and `JsonSettings` hold only
   immutable settings and no table keyed by schema.
 - D5 (binding wraps codecs): `core-protocol-move` proves
   `HttpBindingClientProtocol` sits with the binding code and passes its
   codec to it, as Smithy-Java's does (§D8).
-- Mappings: `core-api-operation` proves R1, `core-protocol-contract` R2,
+- Mappings: `core-document-builder` proves R1, `core-protocol-contract` R2,
   and `core-protocol-move` R11 and the protocol half of R3.
 
 Requirements AR1, AR2, AR4, AR6, AR7 and AR8 are carried out as
@@ -595,8 +646,9 @@ corpus and the comparators depend only on the case records this PR lands,
 so they run in parallel, and the runner needs both. The corrections run
 after the oracle so that the protocol revision is proved by the
 `core.restjson1` scope before and after its change. `ApiOperation` and
-`JsonSettings` touch different packages and run in parallel; the protocol
-revision needs `ApiOperation`. The build-order change then moves
+`JsonSettings` and `SchemaGuidedDocumentBuilder` run in parallel; the
+protocol revision needs all three, since error matching reads
+`errorRegistry()` and loaded outputs build through the document builder. The build-order change then moves
 `smithy-client` ahead of `smithy-binding` while both packages are still
 empty, so the code move that follows changes no script order. The package
 move comes last so that it is a
@@ -610,8 +662,8 @@ revised protocol contract, not the landed one.
 ## Breaking changes from previous version
 
 None. Smithy Nupp has no released version, so the renames of
-`JsonPolicy` and `RestJson1Protocol`, the protocol signature changes and
-the removal of `smithy.protocol`
+`JsonPolicy` and `RestJson1Protocol`, the protocol and `TypeRegistry`
+signature changes and the removal of `smithy.protocol`
 break no published surface; each is recorded in `## Symbols and signatures`
 and moves the next `0.y` minor under the architecture's compatibility
 policy.
@@ -639,12 +691,17 @@ PRs: split
     - `packages/smithy-compat/src/smithy/compat/boundaries.nupp` forbids `smithy.conformance` from importing `smithy.client`, `smithy.dynamic`, `smithy.aws`, `smithy.transport` and `smithy.codegen`, with a boundary test fixture; the compat `verify` command and `sh scripts/pkg.sh smithy-compat test` pass.
     - It proves decision D3 for the oracle: no source under `packages/smithy-conformance/src/` names a client type. Rollback reverts this PR alone.
 - [ ] `smithy-nupp-rewrite-core-corrections` Align the landed contracts with Smithy-Java
-  - [ ] `smithy-nupp-rewrite-core-corrections-base` Add the missing operation view and settings name (**PARALLEL**)
+  - [ ] `smithy-nupp-rewrite-core-corrections-base` Add the missing operation view, document builder and settings name (**PARALLEL**)
     - [ ] `smithy-nupp-rewrite-core-api-operation` Add ApiOperation and ApiService (AR1, AR2, AR7, §D5)
-      - Door: one-way: `ApiOperation`, `ApiService` and `ServiceSchema` become exports of `smithy.schema` that protocols, bindings, clients and generated operations implement or call, and `OperationSchema`'s `service: model.ShapeId` field becomes `serviceSchema: ServiceSchema`.
-      - The four default methods of `ApiOperation` and `ServiceSchema:schema` replace their stub bodies; `OperationSchema` implements `ApiOperation` with the D5 fields and methods, `SchemaRegistry.build` fills `shape` and `serviceSchema`, `packages/smithy-schema/tests/registrytest.nupp` reads `operation:service():schema().id`, and `smithy.schema` exports the three names; `packages/smithy-schema/surface.json` is regenerated with the compat `surface --update` command.
-      - Tests prove the loaded and generated-style parity, the schema identities and the member lookups in `## Tests`; `sh scripts/pkg.sh smithy-schema test` passes.
-      - It proves mapping R1, decision D1 and the operation half of decision D3. `SchemaRegistry:operation` keeps its signature; rollback reverts this PR alone.
+      - Door: one-way: `ApiOperation` and `ApiService` become exports of `smithy.schema` that protocols, bindings, clients, generated operations and `smithy.dynamic`'s `DynamicOperation` implement or call.
+      - The four default methods of `ApiOperation` replace their stub bodies, `smithy.schema` exports `ApiOperation` and `ApiService`, and `packages/smithy-schema/surface.json` is regenerated with the compat `surface --update` command; `OperationSchema` and `SchemaRegistry` keep every landed field and signature.
+      - Tests prove the `ApiOperation` assertions in `## Tests` through a test-only implementation; `sh scripts/pkg.sh smithy-schema test` passes.
+      - It proves decision D1. Rollback reverts this PR alone.
+    - [ ] `smithy-nupp-rewrite-core-document-builder` Add SchemaGuidedDocumentBuilder and widen TypeRegistry (AR1, AR2, AR7, §D5)
+      - Door: one-way: `SchemaGuidedDocumentBuilder` becomes an export of `smithy.schema`, and `TypeRegistry`'s `Factory`, `createBuilder` and `deserialize` signatures widen to any value; `DynamicOperation`, generated clients and `HttpErrorDeserializer` build values through them.
+      - `SchemaGuidedDocumentBuilder` replaces its stub bodies, `TypeRegistry` takes the §D5 signatures, `smithy.schema` exports the builder, and `packages/smithy-schema/surface.json` is regenerated.
+      - Tests prove the document-builder assertions in `## Tests`, and the landed `TypeRegistry` tests pass with generated-style builders; `sh scripts/pkg.sh smithy-schema test` passes.
+      - It proves mapping R1: loaded values and generated values use one `ShapeBuilder` and `TypeRegistry` path. Rollback reverts this PR alone.
     - [ ] `smithy-nupp-rewrite-core-json-settings` Rename JsonPolicy to JsonSettings (AR2, AR7, §D7)
       - Door: one-way: `smithy.codec` replaces the export `JsonPolicy` with `JsonSettings` and `JsonCodec.new` takes it.
       - `JsonCodec` takes `JsonSettings` as D7 gives; `JsonPolicy` is removed; `smithy.codec` exports `JsonSettings`; `packages/smithy-codec/surface.json` is regenerated.
@@ -652,11 +709,13 @@ PRs: split
       - It proves decision D4 for the codec: `JsonCodec` and `JsonSettings` hold only immutable settings and add no table keyed by schema outside a schema extension.
       - The JSON codec benchmark is not rerun: no algorithm changes. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-core-protocol-contract` Revise the protocol contract to Smithy-Java's shape (AR2, AR3, AR7, §D6)
-    - Door: one-way: `ClientProtocol`, `HttpBindingFactory`, `HttpBindingClientProtocol` and `HttpErrorDeserializer` signatures change and `KnownErrorFactory`, `UnknownErrorFactory` and `HttpBindingErrorFactory` are added; binding, client, dynamic and generated code call them.
+    - Door: one-way: `ClientProtocol`, `HttpBindingFactory`, `HttpBindingClientProtocol` and `HttpErrorDeserializer` signatures change, `ProtocolFailure` gains `value`, and `KnownErrorFactory`, `UnknownErrorFactory` and `HttpBindingErrorFactory` are added; binding, client, dynamic and generated code call them.
     - The signatures in D6 replace the landed ones in place in `smithy.protocol`, `payloadCodec` moves to `ClientProtocol`, `deserializeResponse` reads `operation:outputBuilder()`, `HttpErrorDeserializer` takes `knownErrorFactory` and `unknownErrorFactory` in place of the `bindings` argument, and `HttpBindingErrorFactory:createError` replaces its stub body.
-    - The test-only invoker and body-only binding take the new signatures, and scope `core.restjson1` reports the same status for every case as before the change.
+    - `HttpErrorDeserializer` matches codes through `operation:errorRegistry()` as §D6 says, and `ProtocolFailure` gains `value`.
+    - The conformance helpers gain a test-only `ApiOperation` over the corpus registry that meets the §D5 loaded-view contract; the test-only invoker and body-only binding take the new signatures, and scope `core.restjson1` reports the same status for every case as before the change.
+    - A test with a service-level error proves a test-only loaded operation and a hand-built generated-style operation give the same `errorSchemas()` and the same `ProtocolFailure` code and schema for it.
     - `smithy.protocol` is exported from no package root, so the proof of the new signatures is `sh scripts/pkg.sh smithy-codec check` plus the landed restJson1 and registry tests passing through them in `sh scripts/pkg.sh smithy-codec test`, and `sh scripts/pkg.sh smithy-conformance test` passes; `packages/smithy-codec/surface.json` does not change.
-    - It proves mapping R2; rollback reverts this PR alone.
+    - It proves mapping R2 and the operation half of decision D3; rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-core-protocol-build-order` Build smithy-client before smithy-binding (AR4, AR8, §D8)
     - `scripts/bootstrap.sh`, `scripts/check-all.sh` and `scripts/test-bootstrap.sh` use the D8 package order, and `smithy-binding`'s source roots add `smithy-client`; `sh scripts/bootstrap.sh --verify`, `sh scripts/test-bootstrap.sh` and `sh scripts/check-all.sh` pass.
     - `packages/smithy-compat/src/smithy/compat/boundaries.nupp` forbids `smithy.client` from importing `smithy.binding` and `smithy.dynamic`, with a failing fixture; the compat `verify` command and `sh scripts/pkg.sh smithy-compat test` pass.

@@ -1,8 +1,10 @@
 --[[
 ApiOperation and ApiService, as smithy-java's core schema ApiOperation and
 ApiService: what protocols, bindings and the client pipeline read of one
-operation and its service. Generated operations and loaded operations both
-implement them, so no caller distinguishes the two.
+operation and its service. Generated operations and services implement
+them; for a loaded model, smithy.dynamic's DynamicOperation and its
+DynamicApiService do, as smithy-java's dynamic client does. No caller
+distinguishes the two.
 ]]
 module smithy.schema.apioperation
 
@@ -24,19 +26,23 @@ export interface ApiOperation
     schema: function(self): Schema
     inputSchema: function(self): Schema
     outputSchema: function(self): Schema
-    --- The modeled errors in declaration order, operation errors first, then
-    --- service errors.
+    --- The operation's own modeled errors, in declaration order. The
+    --- service's errors are not listed here; they reach the caller through
+    --- errorRegistry, as in smithy-java.
     errorSchemas: function(self): {Schema}
-    --- Builders for the modeled errors of a generated operation; a loaded
-    --- operation returns an empty registry, and its errors read as Documents.
+    --- Builders for every error the operation can return: its own errors
+    --- composed first with the service's errors, as smithy-java's
+    --- TypeRegistry.compose(operationErrors, serviceErrors). A generated
+    --- operation registers generated builders; a loaded one registers
+    --- SchemaGuidedDocumentBuilder factories, so both answer the same IDs.
     errorRegistry: function(self): TypeRegistry
     --- Auth scheme shape IDs in the order smithy.api#auth resolves them.
     effectiveAuthSchemes: function(self): {model.ShapeId}
     service: function(self): ApiService
-    --- A builder of the input or output value for a generated operation, or
-    --- nil for a loaded operation, whose values are Documents read by schema.
-    inputBuilder: function(self): ShapeBuilder<any>?
-    outputBuilder: function(self): ShapeBuilder<any>?
+    --- A new builder of the input or output value: a generated shape
+    --- builder, or a SchemaGuidedDocumentBuilder for a loaded operation.
+    inputBuilder: function(self): ShapeBuilder<any>
+    outputBuilder: function(self): ShapeBuilder<any>
 
     --- The operation's shape name.
     --- @raises string "unimplemented: smithy-nupp-rewrite-core-api-operation" until that task lands.
