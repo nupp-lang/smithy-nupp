@@ -6,6 +6,7 @@ most 256 bytes of each text; a sensitive member's texts are ***.
 ]]
 module smithy.conformance.assertions
 
+const model = require("smithy.model")
 const schema = require("smithy.schema")
 const http = require("smithy.http")
 const {type HttpRequestTestCase, type HttpResponseTestCase} = require("smithy.conformance.cases")
@@ -20,58 +21,431 @@ export record Mismatch
     @readonly actual: string
 end
 
+-- The most bytes of an expected or actual text a Mismatch keeps.
+const MAX_TEXT = 256
+const SENSITIVE = "smithy.api#sensitive"
+const MISSING = "<missing>"
+const ABSENT = "<absent>"
+const PRESENT = "<present>"
+
+local function clip(text: string): string
+    if #text > MAX_TEXT then
+        return text:sub(1, MAX_TEXT)
+    end
+    return text
+end
+
+local function mismatch(part: "method" | "uri" | "host" | "query" | "header" | "body" | "output" | "error", name: string?, expected: string, actual: string): Mismatch
+    return Mismatch(part = part, name = name, expected = clip(expected), actual = clip(actual))
+end
+
+local function append(out: {Mismatch}, more: {Mismatch}): nil
+    for _, item in ipairs(more) do
+        out[#out + 1] = item
+    end
+    return nil
+end
+
+-- Splits a query string, or a "name=value" case entry, into the pair the
+-- case compares: a name with no "=" has an empty value.
+local function pair(text: string): (string, string)
+    const at = text:find("=", 1, true)
+    if at == nil then
+        return text, ""
+    end
+    return text:sub(1, at - 1), text:sub(at + 1)
+end
+
+-- The "name=value" texts of a query string and the names it holds.
+local function parsequery(query: string?): ({[string]: boolean}, {[string]: boolean})
+    const entries: {[string]: boolean} = {}
+    const names: {[string]: boolean} = {}
+    if query == nil or query == "" then
+        return entries, names
+    end
+    for part in (query as string):gmatch("[^&]+") do
+        const name, value = pair(part)
+        entries[`${name}=${value}`] = true
+        names[name] = true
+    end
+    return entries, names
+end
+
 --- Method and path equal, and every expected query parameter present, as
 --- smithy-java's assertUriEquals; forbidQueryParams absent and
 --- requireQueryParams present by key. Query order is ignored.
---- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
 export function assertUriEquals(case: HttpRequestTestCase, request: http.HttpRequest): {Mismatch}
-    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+    const out: {Mismatch} = {}
+    if case.method ~= request.method then
+        out[#out + 1] = mismatch("method", nil, case.method, request.method)
+    end
+    const path = request.uri:path()
+    if case.uri ~= path then
+        out[#out + 1] = mismatch("uri", nil, case.uri, path)
+    end
+    const query = request.uri:query()
+    const entries, names = parsequery(query)
+    for _, text in ipairs(case.queryParams) do
+        const name, value = pair(text)
+        if not entries[`${name}=${value}`] then
+            out[#out + 1] = mismatch("query", name, `${name}=${value}`, query ?? MISSING)
+        end
+    end
+    for _, name in ipairs(case.forbidQueryParams) do
+        if names[name] then
+            out[#out + 1] = mismatch("query", name, ABSENT, query ?? "")
+        end
+    end
+    for _, name in ipairs(case.requireQueryParams) do
+        if not names[name] then
+            out[#out + 1] = mismatch("query", name, PRESENT, query ?? MISSING)
+        end
+    end
+    return out
 end
 
 --- The request host equals resolvedHost when the case sets it.
---- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
 export function assertHostEquals(case: HttpRequestTestCase, request: http.HttpRequest): {Mismatch}
-    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+    const out: {Mismatch} = {}
+    if case.resolvedHost == nil then
+        return out
+    end
+    const host = request.uri:host() ?? ""
+    const port = request.uri:port()
+    local actual = host
+    if port ~= nil then
+        actual = `${host}:${port}`
+    end
+    if actual ~= case.resolvedHost then
+        out[#out + 1] = mismatch("host", nil, case.resolvedHost as string, actual)
+    end
+    return out
+end
+
+-- Characters that make an x-stringlist value need quoting, as smithy-java's
+-- HEADER_DELIMS.
+local function needsquote(value: string): boolean
+    return value:find("[%s\"%(%),/:;<=>%?@%[\\%]{}]") ~= nil
+end
+
+-- The text a header's values compare as: values joined with ", ", except that
+-- smithy-java quotes each x-stringlist value that holds a delimiter or
+-- whitespace, escaping each whitespace character and quote with a backslash.
+local function headertext(name: string, headers: http.Headers): string?
+    const values = headers:all(name)
+    if #values == 0 then
+        return nil
+    end
+    if name:lower() ~= "x-stringlist" then
+        return table.concat(values, ", ")
+    end
+    const quoted: {string} = {}
+    for _, value in ipairs(values) do
+        if needsquote(value) then
+            const escaped = (value:gsub("[%s\"]", "\\%0"))
+            quoted[#quoted + 1] = `"${escaped}"`
+        else
+            quoted[#quoted + 1] = value
+        end
+    end
+    return table.concat(quoted, ", ")
 end
 
 --- Every expected header present with the comma-joined value smithy-java's
 --- assertHeadersEqual compares; forbidHeaders absent and requireHeaders
 --- present. Header names compare case-insensitively.
---- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
 export function assertHeadersEqual(expected: {[string]: string}, forbid: {string}, require: {string}, headers: http.Headers): {Mismatch}
-    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+    const out: {Mismatch} = {}
+    const names: {string} = {}
+    for name in pairs(expected) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        const actual = headertext(name, headers)
+        if actual ~= expected[name] then
+            out[#out + 1] = mismatch("header", name, expected[name] as string, actual ?? MISSING)
+        end
+    end
+    for _, name in ipairs(forbid) do
+        const actual = headertext(name, headers)
+        if actual ~= nil then
+            out[#out + 1] = mismatch("header", name, ABSENT, actual as string)
+        end
+    end
+    for _, name in ipairs(require) do
+        if headertext(name, headers) == nil then
+            out[#out + 1] = mismatch("header", name, PRESENT, MISSING)
+        end
+    end
+    return out
+end
+
+local function isjson(mediaType: string?): boolean
+    if mediaType == nil then
+        return false
+    end
+    const base = (((mediaType as string):match("^[^;]*") as string):lower():gsub("%s", ""))
+    return base == "application/json" or base:sub(-5) == "+json"
+end
+
+-- Whether two decoded JSON values are equal: objects by key set and value,
+-- arrays by position, numbers by numeric value.
+local function jsonequal(left: any, right: any): boolean
+    if type(left) ~= type(right) then
+        return false
+    end
+    if type(left) ~= "table" then
+        return left == right
+    end
+    if left == serde.json.NULL or right == serde.json.NULL then
+        return left == right
+    end
+    const leftList = serde.json.isarray(left)
+    if leftList ~= serde.json.isarray(right) then
+        return false
+    end
+    if leftList then
+        if #(left as {any}) ~= #(right as {any}) then
+            return false
+        end
+        for index, item in ipairs(left as {any}) do
+            if not jsonequal(item, (right as {any})[index]) then
+                return false
+            end
+        end
+        return true
+    end
+    for key, item in pairs(left as {[any]: any}) do
+        if not jsonequal(item, (right as {[any]: any})[key]) then
+            return false
+        end
+    end
+    for key, _ in pairs(right as {[any]: any}) do
+        if (left as {[any]: any})[key] == nil then
+            return false
+        end
+    end
+    return true
 end
 
 --- Compares bodies as smithy-java's ComparisonUtils does by media type:
 --- application/json and its +json forms as parsed JSON values, where object
 --- key order is ignored and numbers compare by value; any other media type,
 --- or none, byte for byte. An absent expected body matches any body.
---- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
 export function assertBodyEquals(mediaType: string?, expected: string?, actual: string): {Mismatch}
-    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+    const out: {Mismatch} = {}
+    if expected == nil then
+        return out
+    end
+    if isjson(mediaType) then
+        const want = serde.json.decodevalue(expected as string, serde.json.NULL)
+        const got = serde.json.decodevalue(actual, serde.json.NULL)
+        if want ~= nil and got ~= nil then
+            if not jsonequal(want, got) then
+                out[#out + 1] = mismatch("body", nil, expected as string, actual)
+            end
+            return out
+        elseif want ~= nil then
+            out[#out + 1] = mismatch("body", nil, expected as string, actual)
+            return out
+        end
+    end
+    if expected ~= actual then
+        out[#out + 1] = mismatch("body", nil, expected as string, actual)
+    end
+    return out
+end
+
+local function sensitive(target: schema.Schema?): boolean
+    if target == nil then
+        return false
+    end
+    if target.traits:has(SENSITIVE) then
+        return true
+    end
+    return target is schema.MemberSchema and (target as schema.MemberSchema).target.traits:has(SENSITIVE)
+end
+
+local function scalartext(value: any): string
+    return tostring(value)
+end
+
+local function samescalar(left: any, right: any): boolean
+    if type(left) == "number" and type(right) == "number" then
+        return left == right or (left ~= left and right ~= right)
+    end
+    return left == right
+end
+
+local function present(value: schema.Document?): boolean
+    return value ~= nil and not schema.Document.isNull(value)
+end
+
+-- A short text for one value: a scalar's own text, a collection's kind.
+local function text(value: schema.Document?): string
+    if not present(value) then
+        return ABSENT
+    end
+    const kind = (value as schema.Document):type()
+    if kind == "structure" or kind == "union" or kind == "map" or kind == "list" then
+        return kind
+    end
+    return scalartext(schema.Document.scalar(value))
+end
+
+-- The name a mismatch carries for a member path: none for the root value.
+local function named(path: string): string?
+    if path == "" then
+        return nil
+    end
+    return path
+end
+
+local function difference(part: "output" | "error", path: string, target: schema.Schema?, expected: schema.Document?, actual: schema.Document?): Mismatch
+    if sensitive(target) then
+        return mismatch(part, named(path), "***", "***")
+    end
+    return mismatch(part, named(path), text(expected), text(actual))
+end
+
+local function childpath(path: string, name: string): string
+    return path == "" and name or `${path}.${name}`
+end
+
+local compare: function(part: "output" | "error", path: string, target: schema.Schema?, expected: schema.Document?, actual: schema.Document?, out: {Mismatch}): nil
+
+local function iscontainer(kind: string): boolean
+    return kind == "structure" or kind == "union" or kind == "map"
+end
+
+-- Compares the members of two structures, unions or maps, in declaration
+-- order and then the names only one side declares, sorted.
+local function comparemembers(part: "output" | "error", path: string, target: schema.Schema?, left: schema.Document, right: schema.Document, out: {Mismatch}): nil
+    const ismap = left:type() == "map"
+    const names: {string} = {}
+    const seen: {[string]: boolean} = {}
+    if target ~= nil and not ismap then
+        for _, member in ipairs(target.members) do
+            names[#names + 1] = member.name
+            seen[member.name] = true
+        end
+    end
+    const extra: {string} = {}
+    for _, side in ipairs({left, right}) do
+        for _, name in ipairs(side:getMemberNames()) do
+            if not seen[name] then
+                seen[name] = true
+                extra[#extra + 1] = name
+            end
+        end
+    end
+    table.sort(extra)
+    for _, name in ipairs(extra) do
+        names[#names + 1] = name
+    end
+    for _, name in ipairs(names) do
+        local child: schema.Schema? = nil
+        if target ~= nil then
+            if ismap then
+                child = target.members[2]
+            else
+                child = target:member(name)
+            end
+        end
+        compare(part, childpath(path, name), child, left:getMember(name), right:getMember(name), out)
+    end
+    return nil
+end
+
+compare = function(part: "output" | "error", path: string, target: schema.Schema?, expected: schema.Document?, actual: schema.Document?, out: {Mismatch}): nil
+    const wanted = present(expected)
+    const found = present(actual)
+    if not wanted and not found then
+        return nil
+    end
+    if wanted ~= found then
+        out[#out + 1] = difference(part, path, target, expected, actual)
+        return nil
+    end
+    const left = expected as schema.Document
+    const right = actual as schema.Document
+    const kind = left:type()
+    if (iscontainer(kind) ~= iscontainer(right:type())) or ((kind == "list") ~= (right:type() == "list")) then
+        out[#out + 1] = difference(part, path, target, left, right)
+        return nil
+    end
+    if sensitive(target) then
+        -- One difference for the whole value: nothing inside it is shown.
+        const inner: {Mismatch} = {}
+        compare(part, path, nil, left, right, inner)
+        if #inner > 0 then
+            out[#out + 1] = difference(part, path, target, left, right)
+        end
+        return nil
+    end
+    if iscontainer(kind) then
+        comparemembers(part, path, target, left, right, out)
+    elseif kind == "list" then
+        const items = left:asList()
+        const others = right:asList()
+        if left:size() ~= right:size() then
+            out[#out + 1] = mismatch(part, named(path), `${left:size()} items`, `${right:size()} items`)
+        end
+        local element: schema.Schema? = nil
+        if target ~= nil then
+            element = target.members[1]
+        end
+        for index = 1, math.min(left:size(), right:size()) do
+            compare(part, `${path}[${index}]`, element, items[index], others[index], out)
+        end
+    elseif not samescalar(schema.Document.scalar(left), schema.Document.scalar(right)) then
+        out[#out + 1] = difference(part, path, target, left, right)
+    end
+    return nil
 end
 
 --- Compares a produced output or error Document with a case's params by
 --- target schema, as smithy-java's ProtocolTestDocument equality: members
 --- absent in both are equal, NaN equals NaN, blobs and timestamps compare by
 --- value, and a member path names each difference.
---- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
 export function assertDocumentEquals(target: schema.Schema, expected: schema.Document, actual: schema.Document): {Mismatch}
-    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+    const out: {Mismatch} = {}
+    compare("output", "", target, expected, actual, out)
+    return out
 end
 
 --- The request case comparison the runner applies to one captured request:
 --- the union of assertUriEquals, assertHostEquals, assertHeadersEqual and
 --- assertBodyEquals, in that order.
---- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
 export function assertRequestMatches(case: HttpRequestTestCase, request: http.HttpRequest, body: string): {Mismatch}
-    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+    const out: {Mismatch} = {}
+    append(out, assertUriEquals(case, request))
+    append(out, assertHostEquals(case, request))
+    append(out, assertHeadersEqual(case.headers, case.forbidHeaders, case.requireHeaders, request.headers))
+    append(out, assertBodyEquals(case.bodyMediaType, case.body, body))
+    return out
 end
 
 --- The response case comparison of one invocation: for an output case the
 --- output Document against params; for an error case that the error shape
 --- is case.error and its Document equals params.
---- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-assertions" until that task lands.
 export function assertResponseMatches(case: HttpResponseTestCase, target: schema.Schema, errorShape: string?, actual: schema.Document?): {Mismatch}
-    error("unimplemented: smithy-nupp-rewrite-core-oracle-assertions")
+    const out: {Mismatch} = {}
+    local part: "output" | "error" = "output"
+    local expectedShape: string? = nil
+    if case.error ~= nil then
+        part = "error"
+        expectedShape = (case.error as model.ShapeId):tostring()
+    end
+    if errorShape ~= expectedShape then
+        out[#out + 1] = mismatch("error", nil, expectedShape ?? "<none>", errorShape ?? "<none>")
+        return out
+    end
+    if not present(actual) then
+        out[#out + 1] = mismatch(part, nil, "a value", MISSING)
+        return out
+    end
+    compare(part, "", target, case.params, actual, out)
+    return out
 end

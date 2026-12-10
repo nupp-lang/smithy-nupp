@@ -1,0 +1,2097 @@
+{
+  "smithy": "2.0",
+  "metadata": {
+    "smithy.nupp.conformance#source": {
+      "repository": "smithy-lang/smithy",
+      "commit": "e346e442ca51d3674b71639b5665bd2cc7d83c62",
+      "paths": [
+        "smithy-aws-protocol-tests/model/restJson1/errors.smithy",
+        "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
+        "smithy-aws-protocol-tests/model/restJson1/unions.smithy"
+      ],
+      "fixture": "packages/smithy-codec/tests/fixtures/restjson1.json"
+    },
+    "smithy.nupp.conformance#skipped": {
+      "RestJsonServersDontSerializeNullStructureValues": "server-only",
+      "RestJsonJsonEnums": "shape outside the fixture",
+      "RestJsonJsonIntEnums": "shape outside the fixture",
+      "RestJsonRecursiveShapes": "shape outside the fixture",
+      "RestJsonSerializeRenamedStructureUnionValue": "shape outside the fixture",
+      "RestJsonInputUnionWithUnitMember": "shape outside the fixture",
+      "RestJsonOutputUnionWithUnitMember": "shape outside the fixture",
+      "RestJsonGreetingWithErrors": "needs header and body binding of modeled error members (t09b)",
+      "RestJsonGreetingWithErrorsNoPayload": "needs header and body binding of modeled error members (t09b)",
+      "RestJsonInvalidGreetingError": "needs header and body binding of modeled error members (t09b)",
+      "RestJsonComplexErrorWithNoMessage": "needs header and body binding of modeled error members (t09b)",
+      "RestJsonEmptyComplexErrorWithNoMessage": "needs header and body binding of modeled error members (t09b)"
+    }
+  },
+  "shapes": {
+    "aws.protocoltests.restjson#SimpleScalarProperties": {
+      "type": "operation",
+      "input": {
+        "target": "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput"
+      },
+      "output": {
+        "target": "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput"
+      },
+      "traits": {
+        "smithy.api#http": {
+          "method": "PUT",
+          "uri": "/SimpleScalarProperties"
+        },
+        "smithy.api#idempotent": {},
+        "smithy.test#httpRequestTests": [
+          {
+            "id": "RestJsonSimpleScalarProperties",
+            "documentation": "Serializes simple scalar properties",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/SimpleScalarProperties",
+            "body": "{\n    \"stringValue\": \"string\",\n    \"trueBooleanValue\": true,\n    \"falseBooleanValue\": false,\n    \"byteValue\": 1,\n    \"shortValue\": 2,\n    \"integerValue\": 3,\n    \"longValue\": 4,\n    \"floatValue\": 5.5,\n    \"DoubleDribble\": 6.5\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Foo": "Foo"
+            },
+            "params": {
+              "foo": "Foo",
+              "stringValue": "string",
+              "trueBooleanValue": true,
+              "falseBooleanValue": false,
+              "byteValue": 1,
+              "shortValue": 2,
+              "integerValue": 3,
+              "longValue": 4,
+              "floatValue": 5.5,
+              "doubleValue": 6.5
+            }
+          },
+          {
+            "id": "RestJsonDoesntSerializeNullStructureValues",
+            "documentation": "Rest Json should not serialize null structure values",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/SimpleScalarProperties",
+            "body": "{}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "stringValue": null
+            },
+            "appliesTo": "client"
+          },
+          {
+            "id": "RestJsonServersDontSerializeNullStructureValues",
+            "documentation": "Rest Json should not deserialize null structure values",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/SimpleScalarProperties",
+            "body": "{\n    \"stringValue\": null\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {},
+            "appliesTo": "server"
+          },
+          {
+            "id": "RestJsonSupportsNaNFloatInputs",
+            "documentation": "Supports handling NaN float values.",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/SimpleScalarProperties",
+            "body": "{\n    \"floatValue\": \"NaN\",\n    \"DoubleDribble\": \"NaN\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "floatValue": "NaN",
+              "doubleValue": "NaN"
+            }
+          },
+          {
+            "id": "RestJsonSupportsInfinityFloatInputs",
+            "documentation": "Supports handling Infinity float values.",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/SimpleScalarProperties",
+            "body": "{\n    \"floatValue\": \"Infinity\",\n    \"DoubleDribble\": \"Infinity\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "floatValue": "Infinity",
+              "doubleValue": "Infinity"
+            }
+          },
+          {
+            "id": "RestJsonSupportsNegativeInfinityFloatInputs",
+            "documentation": "Supports handling -Infinity float values.",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/SimpleScalarProperties",
+            "body": "{\n    \"floatValue\": \"-Infinity\",\n    \"DoubleDribble\": \"-Infinity\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "floatValue": "-Infinity",
+              "doubleValue": "-Infinity"
+            }
+          }
+        ],
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "RestJsonSimpleScalarProperties",
+            "documentation": "Serializes simple scalar properties",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"stringValue\": \"string\",\n    \"trueBooleanValue\": true,\n    \"falseBooleanValue\": false,\n    \"byteValue\": 1,\n    \"shortValue\": 2,\n    \"integerValue\": 3,\n    \"longValue\": 4,\n    \"floatValue\": 5.5,\n    \"DoubleDribble\": 6.5\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Foo": "Foo"
+            },
+            "params": {
+              "foo": "Foo",
+              "stringValue": "string",
+              "trueBooleanValue": true,
+              "falseBooleanValue": false,
+              "byteValue": 1,
+              "shortValue": 2,
+              "integerValue": 3,
+              "longValue": 4,
+              "floatValue": 5.5,
+              "doubleValue": 6.5
+            }
+          },
+          {
+            "id": "RestJsonDoesntDeserializeNullStructureValues",
+            "documentation": "Rest Json should not deserialize null structure values",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"stringValue\": null\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {},
+            "appliesTo": "client"
+          },
+          {
+            "id": "RestJsonServersDontSerializeNullStructureValues",
+            "documentation": "Rest Json should not serialize null structure values",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "stringValue": null
+            },
+            "appliesTo": "server"
+          },
+          {
+            "id": "RestJsonSupportsNaNFloatInputs",
+            "documentation": "Supports handling NaN float values.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"floatValue\": \"NaN\",\n    \"DoubleDribble\": \"NaN\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "floatValue": "NaN",
+              "doubleValue": "NaN"
+            }
+          },
+          {
+            "id": "RestJsonSupportsInfinityFloatInputs",
+            "documentation": "Supports handling Infinity float values.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"floatValue\": \"Infinity\",\n    \"DoubleDribble\": \"Infinity\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "floatValue": "Infinity",
+              "doubleValue": "Infinity"
+            }
+          },
+          {
+            "id": "RestJsonSupportsNegativeInfinityFloatInputs",
+            "documentation": "Supports handling -Infinity float values.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"floatValue\": \"-Infinity\",\n    \"DoubleDribble\": \"-Infinity\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "floatValue": "-Infinity",
+              "doubleValue": "-Infinity"
+            }
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson#JsonBlobs": {
+      "type": "operation",
+      "input": {
+        "target": "aws.protocoltests.restjson#JsonBlobsInputOutput"
+      },
+      "output": {
+        "target": "aws.protocoltests.restjson#JsonBlobsInputOutput"
+      },
+      "traits": {
+        "smithy.api#http": {
+          "method": "POST",
+          "uri": "/JsonBlobs"
+        },
+        "smithy.test#httpRequestTests": [
+          {
+            "id": "RestJsonJsonBlobs",
+            "documentation": "Blobs are base64 encoded",
+            "protocol": "aws.protocols#restJson1",
+            "method": "POST",
+            "uri": "/JsonBlobs",
+            "body": "{\n    \"data\": \"dmFsdWU=\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "data": "value"
+            }
+          }
+        ],
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "RestJsonJsonBlobs",
+            "documentation": "Blobs are base64 encoded",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"data\": \"dmFsdWU=\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "data": "value"
+            }
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson#JsonTimestamps": {
+      "type": "operation",
+      "input": {
+        "target": "aws.protocoltests.restjson#JsonTimestampsInputOutput"
+      },
+      "output": {
+        "target": "aws.protocoltests.restjson#JsonTimestampsInputOutput"
+      },
+      "traits": {
+        "smithy.api#http": {
+          "method": "POST",
+          "uri": "/JsonTimestamps"
+        },
+        "smithy.test#httpRequestTests": [
+          {
+            "id": "RestJsonJsonTimestamps",
+            "documentation": "Tests how normal timestamps are serialized",
+            "protocol": "aws.protocols#restJson1",
+            "method": "POST",
+            "uri": "/JsonTimestamps",
+            "body": "{\n    \"normal\": 1398796238\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "normal": 1398796238
+            }
+          },
+          {
+            "id": "RestJsonJsonTimestampsWithDateTimeFormat",
+            "documentation": "Ensures that the timestampFormat of date-time works like normal timestamps",
+            "protocol": "aws.protocols#restJson1",
+            "method": "POST",
+            "uri": "/JsonTimestamps",
+            "body": "{\n    \"dateTime\": \"2014-04-29T18:30:38Z\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "dateTime": 1398796238
+            }
+          },
+          {
+            "id": "RestJsonJsonTimestampsWithDateTimeOnTargetFormat",
+            "documentation": "Ensures that the timestampFormat of date-time on the target shape works like normal timestamps",
+            "protocol": "aws.protocols#restJson1",
+            "method": "POST",
+            "uri": "/JsonTimestamps",
+            "body": "{\n    \"dateTimeOnTarget\": \"2014-04-29T18:30:38Z\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "dateTimeOnTarget": 1398796238
+            }
+          },
+          {
+            "id": "RestJsonJsonTimestampsWithEpochSecondsFormat",
+            "documentation": "Ensures that the timestampFormat of epoch-seconds works",
+            "protocol": "aws.protocols#restJson1",
+            "method": "POST",
+            "uri": "/JsonTimestamps",
+            "body": "{\n    \"epochSeconds\": 1398796238\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "epochSeconds": 1398796238
+            }
+          },
+          {
+            "id": "RestJsonJsonTimestampsWithEpochSecondsOnTargetFormat",
+            "documentation": "Ensures that the timestampFormat of epoch-seconds on the target shape works",
+            "protocol": "aws.protocols#restJson1",
+            "method": "POST",
+            "uri": "/JsonTimestamps",
+            "body": "{\n    \"epochSecondsOnTarget\": 1398796238\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "epochSecondsOnTarget": 1398796238
+            }
+          },
+          {
+            "id": "RestJsonJsonTimestampsWithHttpDateFormat",
+            "documentation": "Ensures that the timestampFormat of http-date works",
+            "protocol": "aws.protocols#restJson1",
+            "method": "POST",
+            "uri": "/JsonTimestamps",
+            "body": "{\n    \"httpDate\": \"Tue, 29 Apr 2014 18:30:38 GMT\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "httpDate": 1398796238
+            }
+          },
+          {
+            "id": "RestJsonJsonTimestampsWithHttpDateOnTargetFormat",
+            "documentation": "Ensures that the timestampFormat of http-date on the target shape works",
+            "protocol": "aws.protocols#restJson1",
+            "method": "POST",
+            "uri": "/JsonTimestamps",
+            "body": "{\n    \"httpDateOnTarget\": \"Tue, 29 Apr 2014 18:30:38 GMT\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "httpDateOnTarget": 1398796238
+            }
+          }
+        ],
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "RestJsonJsonTimestamps",
+            "documentation": "Tests how normal timestamps are serialized",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"normal\": 1398796238\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "normal": 1398796238
+            }
+          },
+          {
+            "id": "RestJsonJsonTimestampsWithDateTimeFormat",
+            "documentation": "Ensures that the timestampFormat of date-time works like normal timestamps",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"dateTime\": \"2014-04-29T18:30:38Z\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "dateTime": 1398796238
+            }
+          },
+          {
+            "id": "RestJsonJsonTimestampsWithDateTimeOnTargetFormat",
+            "documentation": "Ensures that the timestampFormat of date-time on the target shape works like normal timestamps",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"dateTimeOnTarget\": \"2014-04-29T18:30:38Z\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "dateTimeOnTarget": 1398796238
+            }
+          },
+          {
+            "id": "RestJsonJsonTimestampsWithEpochSecondsFormat",
+            "documentation": "Ensures that the timestampFormat of epoch-seconds works",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"epochSeconds\": 1398796238\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "epochSeconds": 1398796238
+            }
+          },
+          {
+            "id": "RestJsonJsonTimestampsWithEpochSecondsOnTargetFormat",
+            "documentation": "Ensures that the timestampFormat of epoch-seconds on the target shape works",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"epochSecondsOnTarget\": 1398796238\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "epochSecondsOnTarget": 1398796238
+            }
+          },
+          {
+            "id": "RestJsonJsonTimestampsWithHttpDateFormat",
+            "documentation": "Ensures that the timestampFormat of http-date works",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"httpDate\": \"Tue, 29 Apr 2014 18:30:38 GMT\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "httpDate": 1398796238
+            }
+          },
+          {
+            "id": "RestJsonJsonTimestampsWithHttpDateOnTargetFormat",
+            "documentation": "Ensures that the timestampFormat of http-date on the target shape works",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"httpDateOnTarget\": \"Tue, 29 Apr 2014 18:30:38 GMT\"\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "httpDateOnTarget": 1398796238
+            }
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson#JsonEnums": {
+      "type": "operation",
+      "input": {
+        "target": "aws.protocoltests.restjson#JsonEnumsInputOutput"
+      },
+      "output": {
+        "target": "aws.protocoltests.restjson#JsonEnumsInputOutput"
+      },
+      "traits": {
+        "smithy.api#http": {
+          "method": "PUT",
+          "uri": "/JsonEnums"
+        },
+        "smithy.api#idempotent": {},
+        "smithy.test#httpRequestTests": [
+          {
+            "id": "RestJsonJsonEnums",
+            "documentation": "Serializes simple scalar properties",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonEnums",
+            "body": "{\n    \"fooEnum1\": \"Foo\",\n    \"fooEnum2\": \"0\",\n    \"fooEnum3\": \"1\",\n    \"fooEnumList\": [\n        \"Foo\",\n        \"0\"\n    ],\n    \"fooEnumSet\": [\n        \"Foo\",\n        \"0\"\n    ],\n    \"fooEnumMap\": {\n        \"hi\": \"Foo\",\n        \"zero\": \"0\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "fooEnum1": "Foo",
+              "fooEnum2": "0",
+              "fooEnum3": "1",
+              "fooEnumList": [
+                "Foo",
+                "0"
+              ],
+              "fooEnumSet": [
+                "Foo",
+                "0"
+              ],
+              "fooEnumMap": {
+                "hi": "Foo",
+                "zero": "0"
+              }
+            }
+          }
+        ],
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "RestJsonJsonEnums",
+            "documentation": "Serializes simple scalar properties",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"fooEnum1\": \"Foo\",\n    \"fooEnum2\": \"0\",\n    \"fooEnum3\": \"1\",\n    \"fooEnumList\": [\n        \"Foo\",\n        \"0\"\n    ],\n    \"fooEnumSet\": [\n        \"Foo\",\n        \"0\"\n    ],\n    \"fooEnumMap\": {\n        \"hi\": \"Foo\",\n        \"zero\": \"0\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "fooEnum1": "Foo",
+              "fooEnum2": "0",
+              "fooEnum3": "1",
+              "fooEnumList": [
+                "Foo",
+                "0"
+              ],
+              "fooEnumSet": [
+                "Foo",
+                "0"
+              ],
+              "fooEnumMap": {
+                "hi": "Foo",
+                "zero": "0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson#JsonIntEnums": {
+      "type": "operation",
+      "input": {
+        "target": "aws.protocoltests.restjson#JsonIntEnumsInputOutput"
+      },
+      "output": {
+        "target": "aws.protocoltests.restjson#JsonIntEnumsInputOutput"
+      },
+      "traits": {
+        "smithy.api#http": {
+          "method": "PUT",
+          "uri": "/JsonIntEnums"
+        },
+        "smithy.api#idempotent": {},
+        "smithy.test#httpRequestTests": [
+          {
+            "id": "RestJsonJsonIntEnums",
+            "documentation": "Serializes intEnums as integers",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonIntEnums",
+            "body": "{\n    \"integerEnum1\": 1,\n    \"integerEnum2\": 2,\n    \"integerEnum3\": 3,\n    \"integerEnumList\": [\n        1,\n        2,\n        3\n    ],\n    \"integerEnumSet\": [\n        1,\n        2\n    ],\n    \"integerEnumMap\": {\n        \"abc\": 1,\n        \"def\": 2\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "integerEnum1": 1,
+              "integerEnum2": 2,
+              "integerEnum3": 3,
+              "integerEnumList": [
+                1,
+                2,
+                3
+              ],
+              "integerEnumSet": [
+                1,
+                2
+              ],
+              "integerEnumMap": {
+                "abc": 1,
+                "def": 2
+              }
+            }
+          }
+        ],
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "RestJsonJsonIntEnums",
+            "documentation": "Serializes intEnums as integers",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"integerEnum1\": 1,\n    \"integerEnum2\": 2,\n    \"integerEnum3\": 3,\n    \"integerEnumList\": [\n        1,\n        2,\n        3\n    ],\n    \"integerEnumSet\": [\n        1,\n        2\n    ],\n    \"integerEnumMap\": {\n        \"abc\": 1,\n        \"def\": 2\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "integerEnum1": 1,
+              "integerEnum2": 2,
+              "integerEnum3": 3,
+              "integerEnumList": [
+                1,
+                2,
+                3
+              ],
+              "integerEnumSet": [
+                1,
+                2
+              ],
+              "integerEnumMap": {
+                "abc": 1,
+                "def": 2
+              }
+            }
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson#RecursiveShapes": {
+      "type": "operation",
+      "input": {
+        "target": "aws.protocoltests.restjson#RecursiveShapesInputOutput"
+      },
+      "output": {
+        "target": "aws.protocoltests.restjson#RecursiveShapesInputOutput"
+      },
+      "traits": {
+        "smithy.api#http": {
+          "method": "PUT",
+          "uri": "/RecursiveShapes"
+        },
+        "smithy.api#idempotent": {},
+        "smithy.test#httpRequestTests": [
+          {
+            "id": "RestJsonRecursiveShapes",
+            "documentation": "Serializes recursive structures",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/RecursiveShapes",
+            "body": "{\n    \"nested\": {\n        \"foo\": \"Foo1\",\n        \"nested\": {\n            \"bar\": \"Bar1\",\n            \"recursiveMember\": {\n                \"foo\": \"Foo2\",\n                \"nested\": {\n                    \"bar\": \"Bar2\"\n                }\n            }\n        }\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "nested": {
+                "foo": "Foo1",
+                "nested": {
+                  "bar": "Bar1",
+                  "recursiveMember": {
+                    "foo": "Foo2",
+                    "nested": {
+                      "bar": "Bar2"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "RestJsonRecursiveShapes",
+            "documentation": "Serializes recursive structures",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"nested\": {\n        \"foo\": \"Foo1\",\n        \"nested\": {\n            \"bar\": \"Bar1\",\n            \"recursiveMember\": {\n                \"foo\": \"Foo2\",\n                \"nested\": {\n                    \"bar\": \"Bar2\"\n                }\n            }\n        }\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "nested": {
+                "foo": "Foo1",
+                "nested": {
+                  "bar": "Bar1",
+                  "recursiveMember": {
+                    "foo": "Foo2",
+                    "nested": {
+                      "bar": "Bar2"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson#JsonUnions": {
+      "type": "operation",
+      "input": {
+        "target": "aws.protocoltests.restjson#UnionInputOutput"
+      },
+      "output": {
+        "target": "aws.protocoltests.restjson#UnionInputOutput"
+      },
+      "traits": {
+        "smithy.api#http": {
+          "method": "PUT",
+          "uri": "/JsonUnions"
+        },
+        "smithy.api#idempotent": {},
+        "smithy.test#httpRequestTests": [
+          {
+            "id": "RestJsonSerializeStringUnionValue",
+            "documentation": "Serializes a string union value",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonUnions",
+            "body": "{\n    \"contents\": {\n        \"stringValue\": \"foo\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "stringValue": "foo"
+              }
+            }
+          },
+          {
+            "id": "RestJsonSerializeBooleanUnionValue",
+            "documentation": "Serializes a boolean union value",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonUnions",
+            "body": "{\n    \"contents\": {\n        \"booleanValue\": true\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "booleanValue": true
+              }
+            }
+          },
+          {
+            "id": "RestJsonSerializeNumberUnionValue",
+            "documentation": "Serializes a number union value",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonUnions",
+            "body": "{\n    \"contents\": {\n        \"numberValue\": 1\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "numberValue": 1
+              }
+            }
+          },
+          {
+            "id": "RestJsonSerializeBlobUnionValue",
+            "documentation": "Serializes a blob union value",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonUnions",
+            "body": "{\n    \"contents\": {\n        \"blobValue\": \"Zm9v\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "blobValue": "foo"
+              }
+            }
+          },
+          {
+            "id": "RestJsonSerializeTimestampUnionValue",
+            "documentation": "Serializes a timestamp union value",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonUnions",
+            "body": "{\n    \"contents\": {\n        \"timestampValue\": 1398796238\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "timestampValue": 1398796238
+              }
+            }
+          },
+          {
+            "id": "RestJsonSerializeEnumUnionValue",
+            "documentation": "Serializes an enum union value",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonUnions",
+            "body": "{\n    \"contents\": {\n        \"enumValue\": \"Foo\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "enumValue": "Foo"
+              }
+            }
+          },
+          {
+            "id": "RestJsonSerializeListUnionValue",
+            "documentation": "Serializes a list union value",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonUnions",
+            "body": "{\n    \"contents\": {\n        \"listValue\": [\"foo\", \"bar\"]\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "listValue": [
+                  "foo",
+                  "bar"
+                ]
+              }
+            }
+          },
+          {
+            "id": "RestJsonSerializeMapUnionValue",
+            "documentation": "Serializes a map union value",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonUnions",
+            "body": "{\n    \"contents\": {\n        \"mapValue\": {\n            \"foo\": \"bar\",\n            \"spam\": \"eggs\"\n        }\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "mapValue": {
+                  "foo": "bar",
+                  "spam": "eggs"
+                }
+              }
+            }
+          },
+          {
+            "id": "RestJsonSerializeStructureUnionValue",
+            "documentation": "Serializes a structure union value",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonUnions",
+            "body": "{\n    \"contents\": {\n        \"structureValue\": {\n            \"hi\": \"hello\"\n        }\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "structureValue": {
+                  "hi": "hello"
+                }
+              }
+            }
+          },
+          {
+            "id": "RestJsonSerializeRenamedStructureUnionValue",
+            "documentation": "Serializes a renamed structure union value",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonUnions",
+            "body": "{\n    \"contents\": {\n        \"renamedStructureValue\": {\n            \"salutation\": \"hello!\"\n        }\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "renamedStructureValue": {
+                  "salutation": "hello!"
+                }
+              }
+            }
+          },
+          {
+            "id": "RestJsonSerializeNestedUnionValue",
+            "documentation": "Serializes a nested union value",
+            "protocol": "aws.protocols#restJson1",
+            "method": "PUT",
+            "uri": "/JsonUnions",
+            "body": "{\n    \"contents\": {\n        \"unionValue\": {\n            \"stringValue\": \"foo\"\n        }\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "unionValue": {
+                  "stringValue": "foo"
+                }
+              }
+            }
+          }
+        ],
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "RestJsonDeserializeStringUnionValue",
+            "documentation": "Deserializes a string union value",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"contents\": {\n        \"stringValue\": \"foo\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "stringValue": "foo"
+              }
+            }
+          },
+          {
+            "id": "RestJsonDeserializeBooleanUnionValue",
+            "documentation": "Deserializes a boolean union value",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"contents\": {\n        \"booleanValue\": true\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "booleanValue": true
+              }
+            }
+          },
+          {
+            "id": "RestJsonDeserializeNumberUnionValue",
+            "documentation": "Deserializes a number union value",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"contents\": {\n        \"numberValue\": 1\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "numberValue": 1
+              }
+            }
+          },
+          {
+            "id": "RestJsonDeserializeBlobUnionValue",
+            "documentation": "Deserializes a blob union value",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"contents\": {\n        \"blobValue\": \"Zm9v\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "blobValue": "foo"
+              }
+            }
+          },
+          {
+            "id": "RestJsonDeserializeTimestampUnionValue",
+            "documentation": "Deserializes a timestamp union value",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"contents\": {\n        \"timestampValue\": 1398796238\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "timestampValue": 1398796238
+              }
+            }
+          },
+          {
+            "id": "RestJsonDeserializeEnumUnionValue",
+            "documentation": "Deserializes an enum union value",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"contents\": {\n        \"enumValue\": \"Foo\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "enumValue": "Foo"
+              }
+            }
+          },
+          {
+            "id": "RestJsonDeserializeListUnionValue",
+            "documentation": "Deserializes a list union value",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"contents\": {\n        \"listValue\": [\"foo\", \"bar\"]\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "listValue": [
+                  "foo",
+                  "bar"
+                ]
+              }
+            }
+          },
+          {
+            "id": "RestJsonDeserializeMapUnionValue",
+            "documentation": "Deserializes a map union value",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"contents\": {\n        \"mapValue\": {\n            \"foo\": \"bar\",\n            \"spam\": \"eggs\"\n        }\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "mapValue": {
+                  "foo": "bar",
+                  "spam": "eggs"
+                }
+              }
+            }
+          },
+          {
+            "id": "RestJsonDeserializeStructureUnionValue",
+            "documentation": "Deserializes a structure union value",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"contents\": {\n        \"structureValue\": {\n            \"hi\": \"hello\"\n        }\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "structureValue": {
+                  "hi": "hello"
+                }
+              }
+            }
+          },
+          {
+            "id": "RestJsonDeserializeNestedUnionValue",
+            "documentation": "Deserializes a nested union value",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"contents\": {\n        \"unionValue\": {\n            \"stringValue\": \"foo\"\n        }\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "unionValue": {
+                  "stringValue": "foo"
+                }
+              }
+            }
+          },
+          {
+            "id": "RestJsonDeserializeIgnoreType",
+            "appliesTo": "client",
+            "documentation": "Ignores an unrecognized __type property",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"contents\": {\n        \"__type\": \"aws.protocoltests.json10#MyUnion\",\n        \"structureValue\": {\n            \"hi\": \"hello\"\n        }\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "contents": {
+                "structureValue": {
+                  "hi": "hello"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson#PostPlayerAction": {
+      "type": "operation",
+      "input": {
+        "target": "aws.protocoltests.restjson#PostPlayerActionInput"
+      },
+      "output": {
+        "target": "aws.protocoltests.restjson#PostPlayerActionOutput"
+      },
+      "traits": {
+        "smithy.api#http": {
+          "method": "POST",
+          "uri": "/PostPlayerAction"
+        },
+        "smithy.test#httpRequestTests": [
+          {
+            "id": "RestJsonInputUnionWithUnitMember",
+            "documentation": "Unit types in unions are serialized like normal structures in requests.",
+            "protocol": "aws.protocols#restJson1",
+            "method": "POST",
+            "uri": "/PostPlayerAction",
+            "body": "{\n    \"action\": {\n        \"quit\": {}\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "action": {
+                "quit": {}
+              }
+            }
+          }
+        ],
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "RestJsonOutputUnionWithUnitMember",
+            "documentation": "Unit types in unions are serialized like normal structures in responses.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"action\": {\n        \"quit\": {}\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "action": {
+                "quit": {}
+              }
+            }
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson#PostUnionWithJsonName": {
+      "type": "operation",
+      "input": {
+        "target": "aws.protocoltests.restjson#PostUnionWithJsonNameInput"
+      },
+      "output": {
+        "target": "aws.protocoltests.restjson#PostUnionWithJsonNameOutput"
+      },
+      "traits": {
+        "smithy.api#http": {
+          "method": "POST",
+          "uri": "/PostUnionWithJsonName"
+        },
+        "smithy.test#httpRequestTests": [
+          {
+            "id": "PostUnionWithJsonNameRequest1",
+            "documentation": "Tests that jsonName works with union members.",
+            "protocol": "aws.protocols#restJson1",
+            "method": "POST",
+            "uri": "/PostUnionWithJsonName",
+            "body": "{\n    \"value\": {\n        \"FOO\": \"hi\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "value": {
+                "foo": "hi"
+              }
+            }
+          },
+          {
+            "id": "PostUnionWithJsonNameRequest2",
+            "documentation": "Tests that jsonName works with union members.",
+            "protocol": "aws.protocols#restJson1",
+            "method": "POST",
+            "uri": "/PostUnionWithJsonName",
+            "body": "{\n    \"value\": {\n        \"_baz\": \"hi\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "value": {
+                "baz": "hi"
+              }
+            }
+          },
+          {
+            "id": "PostUnionWithJsonNameRequest3",
+            "documentation": "Tests that jsonName works with union members.",
+            "protocol": "aws.protocols#restJson1",
+            "method": "POST",
+            "uri": "/PostUnionWithJsonName",
+            "body": "{\n    \"value\": {\n        \"bar\": \"hi\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "value": {
+                "bar": "hi"
+              }
+            }
+          }
+        ],
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "PostUnionWithJsonNameResponse1",
+            "documentation": "Tests that jsonName works with union members.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"value\": {\n        \"FOO\": \"hi\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "value": {
+                "foo": "hi"
+              }
+            }
+          },
+          {
+            "id": "PostUnionWithJsonNameResponse2",
+            "documentation": "Tests that jsonName works with union members.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"value\": {\n        \"_baz\": \"hi\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "value": {
+                "baz": "hi"
+              }
+            }
+          },
+          {
+            "id": "PostUnionWithJsonNameResponse3",
+            "documentation": "Tests that jsonName works with union members.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{\n    \"value\": {\n        \"bar\": \"hi\"\n    }\n}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "params": {
+              "value": {
+                "bar": "hi"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson#GreetingWithErrors": {
+      "type": "operation",
+      "output": {
+        "target": "aws.protocoltests.restjson#GreetingWithErrorsOutput"
+      },
+      "errors": [
+        {
+          "target": "aws.protocoltests.restjson#InvalidGreeting"
+        },
+        {
+          "target": "aws.protocoltests.restjson#ComplexError"
+        },
+        {
+          "target": "aws.protocoltests.restjson#FooError"
+        }
+      ],
+      "traits": {
+        "smithy.api#http": {
+          "method": "PUT",
+          "uri": "/GreetingWithErrors"
+        },
+        "smithy.api#idempotent": {},
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "RestJsonGreetingWithErrors",
+            "documentation": "Ensures that operations with errors successfully know how\nto deserialize a successful response. As of January 2021,\nserver implementations are expected to respond with a\nJSON object regardless of if the output parameters are\nempty.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "{}",
+            "bodyMediaType": "application/json",
+            "headers": {
+              "X-Greeting": "Hello"
+            },
+            "params": {
+              "greeting": "Hello"
+            }
+          },
+          {
+            "id": "RestJsonGreetingWithErrorsNoPayload",
+            "documentation": "This test is similar to RestJsonGreetingWithErrors, but it\nensures that clients can gracefully deal with a server\nomitting a response payload.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "body": "",
+            "headers": {
+              "X-Greeting": "Hello"
+            },
+            "params": {
+              "greeting": "Hello"
+            },
+            "appliesTo": "client"
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput": {
+      "type": "structure",
+      "members": {
+        "foo": {
+          "target": "smithy.api#String",
+          "traits": {
+            "smithy.api#httpHeader": "X-Foo"
+          }
+        },
+        "stringValue": {
+          "target": "smithy.api#String"
+        },
+        "trueBooleanValue": {
+          "target": "smithy.api#Boolean"
+        },
+        "falseBooleanValue": {
+          "target": "smithy.api#Boolean"
+        },
+        "byteValue": {
+          "target": "smithy.api#Byte"
+        },
+        "shortValue": {
+          "target": "smithy.api#Short"
+        },
+        "integerValue": {
+          "target": "smithy.api#Integer"
+        },
+        "longValue": {
+          "target": "smithy.api#Long"
+        },
+        "floatValue": {
+          "target": "smithy.api#Float"
+        },
+        "doubleValue": {
+          "target": "smithy.api#Double",
+          "traits": {
+            "smithy.api#jsonName": "DoubleDribble"
+          }
+        }
+      }
+    },
+    "aws.protocoltests.restjson#JsonBlobsInputOutput": {
+      "type": "structure",
+      "members": {
+        "data": {
+          "target": "smithy.api#Blob"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#JsonTimestampsInputOutput": {
+      "type": "structure",
+      "members": {
+        "normal": {
+          "target": "smithy.api#Timestamp"
+        },
+        "dateTime": {
+          "target": "smithy.api#Timestamp",
+          "traits": {
+            "smithy.api#timestampFormat": "date-time"
+          }
+        },
+        "dateTimeOnTarget": {
+          "target": "aws.protocoltests.shared#DateTime"
+        },
+        "epochSeconds": {
+          "target": "smithy.api#Timestamp",
+          "traits": {
+            "smithy.api#timestampFormat": "epoch-seconds"
+          }
+        },
+        "epochSecondsOnTarget": {
+          "target": "aws.protocoltests.shared#EpochSeconds"
+        },
+        "httpDate": {
+          "target": "smithy.api#Timestamp",
+          "traits": {
+            "smithy.api#timestampFormat": "http-date"
+          }
+        },
+        "httpDateOnTarget": {
+          "target": "aws.protocoltests.shared#HttpDate"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#JsonEnumsInputOutput": {
+      "type": "structure",
+      "members": {
+        "fooEnum1": {
+          "target": "aws.protocoltests.shared#FooEnum"
+        },
+        "fooEnum2": {
+          "target": "aws.protocoltests.shared#FooEnum"
+        },
+        "fooEnum3": {
+          "target": "aws.protocoltests.shared#FooEnum"
+        },
+        "fooEnumList": {
+          "target": "aws.protocoltests.shared#FooEnumList"
+        },
+        "fooEnumSet": {
+          "target": "aws.protocoltests.shared#FooEnumSet"
+        },
+        "fooEnumMap": {
+          "target": "aws.protocoltests.shared#FooEnumMap"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#JsonIntEnumsInputOutput": {
+      "type": "structure",
+      "members": {
+        "integerEnum1": {
+          "target": "aws.protocoltests.shared#IntegerEnum"
+        },
+        "integerEnum2": {
+          "target": "aws.protocoltests.shared#IntegerEnum"
+        },
+        "integerEnum3": {
+          "target": "aws.protocoltests.shared#IntegerEnum"
+        },
+        "integerEnumList": {
+          "target": "aws.protocoltests.shared#IntegerEnumList"
+        },
+        "integerEnumSet": {
+          "target": "aws.protocoltests.shared#IntegerEnumSet"
+        },
+        "integerEnumMap": {
+          "target": "aws.protocoltests.shared#IntegerEnumMap"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#RecursiveShapesInputOutput": {
+      "type": "structure",
+      "members": {
+        "nested": {
+          "target": "aws.protocoltests.restjson#RecursiveShapesInputOutputNested1"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#RecursiveShapesInputOutputNested1": {
+      "type": "structure",
+      "members": {
+        "foo": {
+          "target": "smithy.api#String"
+        },
+        "nested": {
+          "target": "aws.protocoltests.restjson#RecursiveShapesInputOutputNested2"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#RecursiveShapesInputOutputNested2": {
+      "type": "structure",
+      "members": {
+        "bar": {
+          "target": "smithy.api#String"
+        },
+        "recursiveMember": {
+          "target": "aws.protocoltests.restjson#RecursiveShapesInputOutputNested1"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#UnionInputOutput": {
+      "type": "structure",
+      "members": {
+        "contents": {
+          "target": "aws.protocoltests.restjson#MyUnion"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#MyUnion": {
+      "type": "union",
+      "members": {
+        "stringValue": {
+          "target": "smithy.api#String"
+        },
+        "booleanValue": {
+          "target": "smithy.api#Boolean"
+        },
+        "numberValue": {
+          "target": "smithy.api#Integer"
+        },
+        "blobValue": {
+          "target": "smithy.api#Blob"
+        },
+        "timestampValue": {
+          "target": "smithy.api#Timestamp"
+        },
+        "enumValue": {
+          "target": "aws.protocoltests.shared#FooEnum"
+        },
+        "listValue": {
+          "target": "aws.protocoltests.shared#StringList"
+        },
+        "mapValue": {
+          "target": "aws.protocoltests.shared#StringMap"
+        },
+        "structureValue": {
+          "target": "aws.protocoltests.shared#GreetingStruct"
+        },
+        "renamedStructureValue": {
+          "target": "aws.protocoltests.restjson.nested#GreetingStruct"
+        },
+        "unionValue": {
+          "target": "aws.protocoltests.restjson#NestedUnion"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#NestedUnion": {
+      "type": "union",
+      "members": {
+        "stringValue": {
+          "target": "smithy.api#String"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#PostPlayerActionInput": {
+      "type": "structure",
+      "members": {
+        "action": {
+          "target": "aws.protocoltests.restjson#PlayerAction"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#PostPlayerActionOutput": {
+      "type": "structure",
+      "members": {
+        "action": {
+          "target": "aws.protocoltests.restjson#PlayerAction",
+          "traits": {
+            "smithy.api#required": {}
+          }
+        }
+      }
+    },
+    "aws.protocoltests.restjson#PlayerAction": {
+      "type": "union",
+      "members": {
+        "quit": {
+          "target": "smithy.api#Unit"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#PostUnionWithJsonNameInput": {
+      "type": "structure",
+      "members": {
+        "value": {
+          "target": "aws.protocoltests.restjson#UnionWithJsonName"
+        }
+      }
+    },
+    "aws.protocoltests.restjson#PostUnionWithJsonNameOutput": {
+      "type": "structure",
+      "members": {
+        "value": {
+          "target": "aws.protocoltests.restjson#UnionWithJsonName",
+          "traits": {
+            "smithy.api#required": {}
+          }
+        }
+      }
+    },
+    "aws.protocoltests.restjson#UnionWithJsonName": {
+      "type": "union",
+      "members": {
+        "foo": {
+          "target": "smithy.api#String",
+          "traits": {
+            "smithy.api#jsonName": "FOO"
+          }
+        },
+        "bar": {
+          "target": "smithy.api#String"
+        },
+        "baz": {
+          "target": "smithy.api#String",
+          "traits": {
+            "smithy.api#jsonName": "_baz"
+          }
+        }
+      }
+    },
+    "aws.protocoltests.restjson#GreetingWithErrorsOutput": {
+      "type": "structure",
+      "members": {
+        "greeting": {
+          "target": "smithy.api#String",
+          "traits": {
+            "smithy.api#httpHeader": "X-Greeting"
+          }
+        }
+      }
+    },
+    "aws.protocoltests.restjson#InvalidGreeting": {
+      "type": "structure",
+      "members": {
+        "Message": {
+          "target": "smithy.api#String"
+        }
+      },
+      "traits": {
+        "smithy.api#error": "client",
+        "smithy.api#httpError": 400,
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "RestJsonInvalidGreetingError",
+            "documentation": "Parses simple JSON errors",
+            "protocol": "aws.protocols#restJson1",
+            "params": {
+              "Message": "Hi"
+            },
+            "code": 400,
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Amzn-Errortype": "InvalidGreeting"
+            },
+            "body": "{\n    \"Message\": \"Hi\"\n}",
+            "bodyMediaType": "application/json"
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson#ComplexError": {
+      "type": "structure",
+      "members": {
+        "Header": {
+          "target": "smithy.api#String",
+          "traits": {
+            "smithy.api#httpHeader": "X-Header"
+          }
+        },
+        "TopLevel": {
+          "target": "smithy.api#String"
+        },
+        "Nested": {
+          "target": "aws.protocoltests.restjson#ComplexNestedErrorData"
+        }
+      },
+      "traits": {
+        "smithy.api#error": "client",
+        "smithy.api#httpError": 403,
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "RestJsonComplexErrorWithNoMessage",
+            "documentation": "Serializes a complex error with no message member",
+            "protocol": "aws.protocols#restJson1",
+            "params": {
+              "Header": "Header",
+              "TopLevel": "Top level",
+              "Nested": {
+                "Foo": "bar"
+              }
+            },
+            "code": 403,
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Header": "Header",
+              "X-Amzn-Errortype": "ComplexError"
+            },
+            "body": "{\n    \"TopLevel\": \"Top level\",\n    \"Nested\": {\n        \"Fooooo\": \"bar\"\n    }\n}",
+            "bodyMediaType": "application/json"
+          },
+          {
+            "id": "RestJsonEmptyComplexErrorWithNoMessage",
+            "protocol": "aws.protocols#restJson1",
+            "params": {},
+            "code": 403,
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Amzn-Errortype": "ComplexError"
+            },
+            "body": "{}",
+            "bodyMediaType": "application/json"
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson#ComplexNestedErrorData": {
+      "type": "structure",
+      "members": {
+        "Foo": {
+          "target": "smithy.api#String",
+          "traits": {
+            "smithy.api#jsonName": "Fooooo"
+          }
+        }
+      }
+    },
+    "aws.protocoltests.restjson#FooError": {
+      "type": "structure",
+      "members": {},
+      "traits": {
+        "smithy.api#error": "server",
+        "smithy.api#httpError": 500,
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "RestJsonFooErrorUsingXAmznErrorType",
+            "documentation": "Serializes the X-Amzn-ErrorType header. For an example service, see Amazon EKS.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 500,
+            "headers": {
+              "X-Amzn-Errortype": "FooError"
+            },
+            "appliesTo": "client"
+          },
+          {
+            "id": "RestJsonFooErrorUsingXAmznErrorTypeWithUri",
+            "documentation": "Some X-Amzn-Errortype headers contain URLs. Clients need to split the URL on ':' and take only the first half of the string. For example, 'ValidationException:http://internal.amazon.com/coral/com.amazon.coral.validate/'\nis to be interpreted as 'ValidationException'.\n\nFor an example service see Amazon Polly.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 500,
+            "headers": {
+              "X-Amzn-Errortype": "FooError:http://internal.amazon.com/coral/com.amazon.coral.validate/"
+            },
+            "appliesTo": "client"
+          },
+          {
+            "id": "RestJsonFooErrorUsingXAmznErrorTypeWithUriAndNamespace",
+            "documentation": "X-Amzn-Errortype might contain a URL and a namespace. Client should extract only the shape name. This is a pathalogical case that might not actually happen in any deployed AWS service.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 500,
+            "headers": {
+              "X-Amzn-Errortype": "aws.protocoltests.restjson#FooError:http://internal.amazon.com/coral/com.amazon.coral.validate/"
+            },
+            "appliesTo": "client"
+          },
+          {
+            "id": "RestJsonFooErrorUsingXAmznErrorTypeWithUriAndDifferentNamespace",
+            "documentation": "Because namespace and URL are ignored, an unrecognized namespace should not make a difference.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 500,
+            "headers": {
+              "X-Amzn-Errortype": "aws.different.namespace#FooError:http://internal.amazon.com/coral/com.amazon.coral.validate/"
+            },
+            "appliesTo": "client"
+          },
+          {
+            "id": "RestJsonFooErrorUsingCode",
+            "documentation": "This example uses the 'code' property in the output rather than X-Amzn-Errortype. Some services do this though it's preferable to send the X-Amzn-Errortype. Client implementations must first check for the X-Amzn-Errortype and then check for a top-level 'code' property.\n\nFor example service see Amazon S3 Glacier.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 500,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\n    \"code\": \"FooError\"\n}",
+            "bodyMediaType": "application/json",
+            "appliesTo": "client"
+          },
+          {
+            "id": "RestJsonFooErrorUsingCodeAndNamespace",
+            "documentation": "Some services serialize errors using code, and it might contain a namespace. Clients should just take the last part of the string after '#'.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 500,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\n    \"code\": \"aws.protocoltests.restjson#FooError\"\n}",
+            "bodyMediaType": "application/json",
+            "appliesTo": "client"
+          },
+          {
+            "id": "RestJsonFooErrorUsingCodeUriAndNamespace",
+            "documentation": "Some services serialize errors using code, and it might contain a namespace. It also might contain a URI. Clients should just take the last part of the string after '#' and before \":\". This is a pathalogical case that might not occur in any deployed AWS service.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 500,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\n    \"code\": \"aws.protocoltests.restjson#FooError:http://internal.amazon.com/coral/com.amazon.coral.validate/\"\n}",
+            "bodyMediaType": "application/json",
+            "appliesTo": "client"
+          },
+          {
+            "id": "RestJsonFooErrorWithDunderType",
+            "documentation": "Some services serialize errors using __type.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 500,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\n    \"__type\": \"FooError\"\n}",
+            "bodyMediaType": "application/json",
+            "appliesTo": "client"
+          },
+          {
+            "id": "RestJsonFooErrorWithDunderTypeAndNamespace",
+            "documentation": "Some services serialize errors using __type, and it might contain a namespace. Clients should just take the last part of the string after '#'.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 500,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\n    \"__type\": \"aws.protocoltests.restjson#FooError\"\n}",
+            "bodyMediaType": "application/json",
+            "appliesTo": "client"
+          },
+          {
+            "id": "RestJsonFooErrorWithDunderTypeUriAndNamespace",
+            "documentation": "Some services serialize errors using __type, and it might contain a namespace. It also might contain a URI. Clients should just take the last part of the string after '#' and before \":\". This is a pathalogical case that might not occur in any deployed AWS service.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 500,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\n    \"__type\": \"aws.protocoltests.restjson#FooError:http://internal.amazon.com/coral/com.amazon.coral.validate/\"\n}",
+            "bodyMediaType": "application/json",
+            "appliesTo": "client"
+          },
+          {
+            "id": "RestJsonFooErrorWithNestedTypeProperty",
+            "documentation": "Some services serialize errors using __type, and if the response includes additional shapes that belong to a different namespace there'll be a nested __type property that must not be considered when determining which error to be surfaced.\n\nFor an example service see Amazon DynamoDB.",
+            "protocol": "aws.protocols#restJson1",
+            "code": 500,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\n    \"__type\": \"aws.protocoltests.restjson#FooError\",\n    \"ErrorDetails\": [\n      {\n          \"__type\": \"com.amazon.internal#ErrorDetails\",\n          \"reason\": \"Some reason\"\n      }\n    ]\n}",
+            "bodyMediaType": "application/json",
+            "appliesTo": "client"
+          }
+        ]
+      }
+    },
+    "aws.protocoltests.restjson.nested#GreetingStruct": {
+      "type": "structure",
+      "members": {
+        "salutation": {
+          "target": "smithy.api#String"
+        }
+      }
+    },
+    "aws.protocoltests.shared#StringList": {
+      "type": "list",
+      "member": {
+        "target": "smithy.api#String"
+      }
+    },
+    "aws.protocoltests.shared#StringMap": {
+      "type": "map",
+      "key": {
+        "target": "smithy.api#String"
+      },
+      "value": {
+        "target": "smithy.api#String"
+      }
+    },
+    "aws.protocoltests.shared#GreetingStruct": {
+      "type": "structure",
+      "members": {
+        "hi": {
+          "target": "smithy.api#String"
+        }
+      }
+    },
+    "aws.protocoltests.shared#DateTime": {
+      "type": "timestamp",
+      "traits": {
+        "smithy.api#timestampFormat": "date-time"
+      }
+    },
+    "aws.protocoltests.shared#EpochSeconds": {
+      "type": "timestamp",
+      "traits": {
+        "smithy.api#timestampFormat": "epoch-seconds"
+      }
+    },
+    "aws.protocoltests.shared#HttpDate": {
+      "type": "timestamp",
+      "traits": {
+        "smithy.api#timestampFormat": "http-date"
+      }
+    },
+    "aws.protocoltests.shared#FooEnum": {
+      "type": "enum",
+      "members": {
+        "FOO": {
+          "target": "smithy.api#Unit",
+          "traits": {
+            "smithy.api#enumValue": "Foo"
+          }
+        },
+        "BAZ": {
+          "target": "smithy.api#Unit",
+          "traits": {
+            "smithy.api#enumValue": "Baz"
+          }
+        },
+        "BAR": {
+          "target": "smithy.api#Unit",
+          "traits": {
+            "smithy.api#enumValue": "Bar"
+          }
+        },
+        "ONE": {
+          "target": "smithy.api#Unit",
+          "traits": {
+            "smithy.api#enumValue": "1"
+          }
+        },
+        "ZERO": {
+          "target": "smithy.api#Unit",
+          "traits": {
+            "smithy.api#enumValue": "0"
+          }
+        }
+      }
+    },
+    "aws.protocoltests.shared#FooEnumList": {
+      "type": "list",
+      "member": {
+        "target": "aws.protocoltests.shared#FooEnum"
+      }
+    },
+    "aws.protocoltests.shared#FooEnumSet": {
+      "type": "list",
+      "member": {
+        "target": "aws.protocoltests.shared#FooEnum"
+      },
+      "traits": {
+        "smithy.api#uniqueItems": {}
+      }
+    },
+    "aws.protocoltests.shared#FooEnumMap": {
+      "type": "map",
+      "key": {
+        "target": "smithy.api#String"
+      },
+      "value": {
+        "target": "aws.protocoltests.shared#FooEnum"
+      }
+    },
+    "aws.protocoltests.shared#IntegerEnum": {
+      "type": "intEnum",
+      "members": {
+        "A": {
+          "target": "smithy.api#Unit",
+          "traits": {
+            "smithy.api#enumValue": 1
+          }
+        },
+        "B": {
+          "target": "smithy.api#Unit",
+          "traits": {
+            "smithy.api#enumValue": 2
+          }
+        },
+        "C": {
+          "target": "smithy.api#Unit",
+          "traits": {
+            "smithy.api#enumValue": 3
+          }
+        }
+      }
+    },
+    "aws.protocoltests.shared#IntegerEnumList": {
+      "type": "list",
+      "member": {
+        "target": "aws.protocoltests.shared#IntegerEnum"
+      }
+    },
+    "aws.protocoltests.shared#IntegerEnumSet": {
+      "type": "list",
+      "member": {
+        "target": "aws.protocoltests.shared#IntegerEnum"
+      },
+      "traits": {
+        "smithy.api#uniqueItems": {}
+      }
+    },
+    "aws.protocoltests.shared#IntegerEnumMap": {
+      "type": "map",
+      "key": {
+        "target": "smithy.api#String"
+      },
+      "value": {
+        "target": "aws.protocoltests.shared#IntegerEnum"
+      }
+    },
+    "aws.protocoltests.restjson#RestJson": {
+      "type": "service",
+      "version": "2019-12-16",
+      "operations": [
+        {
+          "target": "aws.protocoltests.restjson#SimpleScalarProperties"
+        },
+        {
+          "target": "aws.protocoltests.restjson#JsonBlobs"
+        },
+        {
+          "target": "aws.protocoltests.restjson#JsonTimestamps"
+        },
+        {
+          "target": "aws.protocoltests.restjson#JsonEnums"
+        },
+        {
+          "target": "aws.protocoltests.restjson#JsonIntEnums"
+        },
+        {
+          "target": "aws.protocoltests.restjson#RecursiveShapes"
+        },
+        {
+          "target": "aws.protocoltests.restjson#JsonUnions"
+        },
+        {
+          "target": "aws.protocoltests.restjson#PostPlayerAction"
+        },
+        {
+          "target": "aws.protocoltests.restjson#PostUnionWithJsonName"
+        },
+        {
+          "target": "aws.protocoltests.restjson#GreetingWithErrors"
+        }
+      ],
+      "rename": {
+        "aws.protocoltests.restjson.nested#GreetingStruct": "RenamedGreeting"
+      },
+      "traits": {
+        "aws.protocols#restJson1": {}
+      }
+    }
+  }
+}

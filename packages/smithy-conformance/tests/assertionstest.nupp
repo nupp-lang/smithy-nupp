@@ -1,0 +1,322 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const conformance = require("smithy.conformance")
+local suite = {}
+
+const A = conformance.Assertions
+const NAN = 0 / 0
+const RESTJSON1 = model.ShapeId.parse("aws.protocols#restJson1") as model.ShapeId
+
+local function at(found: {[string]: conformance.Mismatch}, name: string): conformance.Mismatch
+    return found[name] as conformance.Mismatch
+end
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+local function traits(values: {[string]: any}): model.TraitMap
+    const order: {string} = {}
+    for key in pairs(values) do
+        order[#order + 1] = key
+    end
+    table.sort(order)
+    return model.TraitMap(order = order, values = values)
+end
+
+local function descriptor(name: string, kind: string, members: {schema.MemberDescriptor}, own: {[string]: any}?): schema.SchemaDescriptor
+    return schema.SchemaDescriptor(id = id(name), kind = kind, traits = traits(own ?? {}), members = members, operation = nil)
+end
+
+local function member(name: string, target: string, own: {[string]: any}?): schema.MemberDescriptor
+    return schema.MemberDescriptor(name = name, target = id(target), traits = traits(own ?? {}))
+end
+
+-- Item {name, secret (sensitive), count, ratio, tags, notes, nested, payload}.
+local function item(): schema.Schema
+    const built = schema.SchemaRegistry.build({
+        descriptor("smithy.api#Unit", "structure", {}),
+        descriptor("a#Str", "string", {}),
+        descriptor("a#Int", "integer", {}),
+        descriptor("a#Dbl", "double", {}),
+        descriptor("a#Blob", "blob", {}),
+        descriptor("a#Tags", "list", {member("member", "a#Str")}),
+        descriptor("a#Notes", "map", {member("key", "a#Str"), member("value", "a#Str")}),
+        descriptor("a#Nested", "structure", {member("label", "a#Str")}),
+        descriptor("a#Item", "structure", {
+            member("name", "a#Str"),
+            member("secret", "a#Str", {["smithy.api#sensitive"] = {}}),
+            member("count", "a#Int"),
+            member("ratio", "a#Dbl"),
+            member("tags", "a#Tags"),
+            member("notes", "a#Notes"),
+            member("nested", "a#Nested"),
+            member("payload", "a#Blob"),
+        }),
+    }) as schema.SchemaRegistry
+    return built:get(id("a#Item")) as schema.Schema
+end
+
+local function document(target: schema.Schema, raw: any): schema.Document
+    const built, errors = schema.Value.construct(target, schema.Document.of(raw), schema.ValueLimits())
+    if built == nil then
+        error(`bad test value: ${errors[1].path} ${errors[1].message}`)
+    end
+    return built
+end
+
+local function request(method: string, path: string, query: {{string}}, headers: {{string}}, host: string?): http.HttpRequest
+    const builder = http.HttpRequestBuilder(method, io.URI.of(`https://${host ?? "example.com"}`) as io.URI)
+    builder:setPath(path)
+    for _, pair in ipairs(query) do
+        builder:addQuery(pair[1], pair[2])
+    end
+    for _, pair in ipairs(headers) do
+        builder:addHeader(pair[1], pair[2])
+    end
+    return builder:build() as http.HttpRequest
+end
+
+local function requestCase(extra: {[string]: any}?): conformance.HttpRequestTestCase
+    const o = extra ?? {}
+    return conformance.HttpRequestTestCase(
+        id = "A", protocol = RESTJSON1, method = o.method ?? "POST", uri = o.uri ?? "/a",
+        resolvedHost = o.resolvedHost, queryParams = o.queryParams ?? {}, forbidQueryParams = o.forbidQueryParams ?? {},
+        requireQueryParams = o.requireQueryParams ?? {}, headers = o.headers ?? {}, forbidHeaders = o.forbidHeaders ?? {},
+        requireHeaders = o.requireHeaders ?? {}, body = o.body, bodyMediaType = o.bodyMediaType, params = schema.Document.of({})
+    )
+end
+
+local function headers(entries: {{string}}): http.Headers
+    return http.Headers.of(entries) as http.Headers
+end
+
+function suite.uriEqualsMatches(): nil
+    const case = requestCase({queryParams = {"x=1", "flag"}})
+    test.eq(#A.assertUriEquals(case, request("POST", "/a", {{"x", "1"}, {"flag", ""}}, {})), 0)
+    -- Query order is ignored, and extra parameters are allowed.
+    test.eq(#A.assertUriEquals(case, request("POST", "/a", {{"y", "2"}, {"flag", ""}, {"x", "1"}}, {})), 0)
+end
+
+function suite.uriEqualsReportsEachChangedPart(): nil
+    const case = requestCase({queryParams = {"x=1"}})
+    const method = A.assertUriEquals(case, request("PUT", "/a", {{"x", "1"}}, {}))
+    test.eq(#method, 1)
+    test.eq(method[1].part, "method")
+    test.eq(method[1].expected, "POST")
+    test.eq(method[1].actual, "PUT")
+    const path = A.assertUriEquals(case, request("POST", "/b", {{"x", "1"}}, {}))
+    test.eq(#path, 1)
+    test.eq(path[1].part, "uri")
+    const query = A.assertUriEquals(case, request("POST", "/a", {{"x", "2"}}, {}))
+    test.eq(#query, 1)
+    test.eq(query[1].part, "query")
+    test.eq(query[1].name, "x")
+    test.eq(query[1].expected, "x=1")
+    test.eq(#A.assertUriEquals(case, request("POST", "/a", {}, {})), 1)
+end
+
+function suite.uriEqualsForbidAndRequireQueryParams(): nil
+    const case = requestCase({forbidQueryParams = {"bad"}, requireQueryParams = {"need"}})
+    test.eq(#A.assertUriEquals(case, request("POST", "/a", {{"need", "anything"}}, {})), 0)
+    const forbidden = A.assertUriEquals(case, request("POST", "/a", {{"need", "1"}, {"bad", "1"}}, {}))
+    test.eq(#forbidden, 1)
+    test.eq(forbidden[1].name, "bad")
+    const missing = A.assertUriEquals(case, request("POST", "/a", {}, {}))
+    test.eq(#missing, 1)
+    test.eq(missing[1].name, "need")
+end
+
+function suite.hostEquals(): nil
+    test.eq(#A.assertHostEquals(requestCase(), request("POST", "/a", {}, {})), 0)
+    const case = requestCase({resolvedHost = "example.com"})
+    test.eq(#A.assertHostEquals(case, request("POST", "/a", {}, {})), 0)
+    const other = A.assertHostEquals(case, request("POST", "/a", {}, {}, "other.example.com"))
+    test.eq(#other, 1)
+    test.eq(other[1].part, "host")
+    test.eq(other[1].actual, "other.example.com")
+    -- A port is part of the host, as smithy-java's assertHostEquals.
+    test.eq(#A.assertHostEquals(requestCase({resolvedHost = "example.com:8443"}), request("POST", "/a", {}, {}, "example.com:8443")), 0)
+    test.eq(#A.assertHostEquals(case, request("POST", "/a", {}, {}, "example.com:8443")), 1)
+end
+
+function suite.headersEqual(): nil
+    const actual = headers({{"X-Foo", "a"}, {"x-foo", "b"}, {"Content-Type", "application/json"}})
+    -- Names compare case-insensitively and repeated values join with ", ".
+    test.eq(#A.assertHeadersEqual({["x-FOO"] = "a, b", ["content-type"] = "application/json"}, {}, {}, actual), 0)
+    const changed = A.assertHeadersEqual({["X-Foo"] = "a"}, {}, {}, actual)
+    test.eq(#changed, 1)
+    test.eq(changed[1].part, "header")
+    test.eq(changed[1].name, "X-Foo")
+    test.eq(changed[1].expected, "a")
+    test.eq(changed[1].actual, "a, b")
+    const missing = A.assertHeadersEqual({["X-Missing"] = "v"}, {}, {}, actual)
+    test.eq(#missing, 1)
+    test.eq(missing[1].actual, "<missing>")
+end
+
+function suite.headersForbidAndRequire(): nil
+    const actual = headers({{"X-Foo", "a"}})
+    test.eq(#A.assertHeadersEqual({}, {"X-Bar"}, {"x-foo"}, actual), 0)
+    const forbidden = A.assertHeadersEqual({}, {"x-foo"}, {}, actual)
+    test.eq(#forbidden, 1)
+    test.eq(forbidden[1].name, "x-foo")
+    const required = A.assertHeadersEqual({}, {}, {"X-Bar"}, actual)
+    test.eq(#required, 1)
+    test.eq(required[1].name, "X-Bar")
+end
+
+function suite.headersQuoteStringListValues(): nil
+    -- smithy-java quotes each x-stringlist value with a delimiter or whitespace.
+    const actual = headers({{"X-StringList", "a b"}, {"X-StringList", "c"}, {"X-StringList", `d"e`}})
+    test.eq(#A.assertHeadersEqual({["x-stringlist"] = `"a\\ b", c, "d\\"e"`}, {}, {}, actual), 0)
+    test.eq(#A.assertHeadersEqual({["x-stringlist"] = "a b, c"}, {}, {}, actual), 1)
+end
+
+function suite.bodyEqualsJson(): nil
+    test.eq(#A.assertBodyEquals("application/json", `{"a":1,"b":[1,2],"c":{"d":"x"}}`, `{ "c": {"d": "x"}, "b": [1, 2], "a": 1 }`), 0)
+    -- Numbers compare by value.
+    test.eq(#A.assertBodyEquals("application/json", `{"a":1}`, `{"a":1.0}`), 0)
+    test.eq(#A.assertBodyEquals("application/vnd.api+json", `{"a":1}`, `{"a":1.0}`), 0)
+    test.eq(#A.assertBodyEquals("application/json; charset=utf-8", `{"a":1}`, `{"a":1.0}`), 0)
+    -- Arrays compare by position, and a changed value is one mismatch.
+    const array = A.assertBodyEquals("application/json", `{"b":[1,2]}`, `{"b":[2,1]}`)
+    test.eq(#array, 1)
+    test.eq(array[1].part, "body")
+    test.eq(#A.assertBodyEquals("application/json", `{"a":1}`, `{"a":1,"b":2}`), 1)
+    test.eq(#A.assertBodyEquals("application/json", `{"a":1,"b":2}`, `{"a":1}`), 1)
+    test.eq(#A.assertBodyEquals("application/json", `{"a":null}`, `{"a":null}`), 0)
+    test.eq(#A.assertBodyEquals("application/json", `{"a":null}`, `{}`), 1)
+    test.eq(#A.assertBodyEquals("application/json", `{"a":"1"}`, `{"a":1}`), 1)
+end
+
+function suite.bodyEqualsUnparsableAndAbsent(): nil
+    -- An actual body that does not parse is one mismatch.
+    const bad = A.assertBodyEquals("application/json", `{"a":1}`, "not json")
+    test.eq(#bad, 1)
+    test.eq(bad[1].actual, "not json")
+    -- An absent expected body matches any body.
+    test.eq(#A.assertBodyEquals("application/json", nil, "anything"), 0)
+    test.eq(#A.assertBodyEquals(nil, nil, ""), 0)
+end
+
+function suite.bodyEqualsOtherMediaTypesByBytes(): nil
+    test.eq(#A.assertBodyEquals("text/plain", "abc", "abc"), 0)
+    test.eq(#A.assertBodyEquals("text/plain", "abc", "abd"), 1)
+    test.eq(#A.assertBodyEquals(nil, `{"a":1}`, `{"a": 1}`), 1)
+    test.eq(#A.assertBodyEquals(nil, "", ""), 0)
+end
+
+function suite.mismatchTextsStopAt256Bytes(): nil
+    const long = string.rep("a", 300)
+    const found = A.assertBodyEquals("text/plain", long, string.rep("b", 300))
+    test.eq(#found, 1)
+    test.eq(#found[1].expected, 256)
+    test.eq(#found[1].actual, 256)
+    test.eq(found[1].expected, string.rep("a", 256))
+    const header = A.assertHeadersEqual({["x-a"] = long}, {}, {}, headers({{"x-a", "b"}}))
+    test.eq(#header[1].expected, 256)
+end
+
+function suite.documentEqualsMatches(): nil
+    const target = item()
+    const raw = {name = "n", count = 3, tags = serde.json.asarray({"a", "b"}), notes = {k = "v"}, nested = {label = "l"}}
+    test.eq(#A.assertDocumentEquals(target, document(target, raw), document(target, raw)), 0)
+    -- Members absent in both are equal.
+    test.eq(#A.assertDocumentEquals(target, document(target, {}), document(target, {})), 0)
+    -- NaN equals NaN, and an integer equals the same double.
+    test.eq(#A.assertDocumentEquals(target, document(target, {ratio = NAN}), document(target, {ratio = NAN})), 0)
+    test.eq(#A.assertDocumentEquals(target, document(target, {ratio = 2}), document(target, {ratio = 2.0})), 0)
+    test.eq(#A.assertDocumentEquals(target, document(target, {payload = "abc"}), document(target, {payload = "abc"})), 0)
+end
+
+function suite.documentEqualsNamesEachMemberPath(): nil
+    const target = item()
+    const expected = document(target, {name = "n", count = 3, tags = serde.json.asarray({"a", "b"}), nested = {label = "l"}, notes = {k = "v"}})
+    const actual = document(target, {name = "m", count = 3, tags = serde.json.asarray({"a", "c"}), nested = {label = "x"}, notes = {k = "w"}})
+    const found = A.assertDocumentEquals(target, expected, actual)
+    local byName: {[string]: conformance.Mismatch} = {}
+    for _, item in ipairs(found) do
+        byName[item.name ?? ""] = item
+    end
+    test.eq(#found, 4)
+    test.eq(at(byName, "name").expected, "n")
+    test.eq(at(byName, "name").actual, "m")
+    test.eq(at(byName, "name").part, "output")
+    test.eq(at(byName, "tags[2]").expected, "b")
+    test.eq(at(byName, "nested.label").actual, "x")
+    test.eq(at(byName, "notes.k").actual, "w")
+end
+
+function suite.documentEqualsPresenceAndSize(): nil
+    const target = item()
+    const missing = A.assertDocumentEquals(target, document(target, {name = "n"}), document(target, {}))
+    test.eq(#missing, 1)
+    test.eq(missing[1].name, "name")
+    test.eq(missing[1].actual, "<absent>")
+    const extra = A.assertDocumentEquals(target, document(target, {}), document(target, {count = 1}))
+    test.eq(#extra, 1)
+    test.eq(extra[1].expected, "<absent>")
+    const size = A.assertDocumentEquals(target, document(target, {tags = serde.json.asarray({"a"})}), document(target, {tags = serde.json.asarray({"a", "b"})}))
+    test.eq(#size, 1)
+    test.eq(size[1].name, "tags")
+    test.eq(size[1].expected, "1 items")
+    test.eq(size[1].actual, "2 items")
+    const nan = A.assertDocumentEquals(target, document(target, {ratio = NAN}), document(target, {ratio = 1.5}))
+    test.eq(#nan, 1)
+end
+
+function suite.documentEqualsHidesSensitiveMembers(): nil
+    const target = item()
+    const found = A.assertDocumentEquals(target, document(target, {secret = "hunter2"}), document(target, {secret = "swordfish"}))
+    test.eq(#found, 1)
+    test.eq(found[1].name, "secret")
+    test.eq(found[1].expected, "***")
+    test.eq(found[1].actual, "***")
+    -- Also when one side lacks the member.
+    const absent = A.assertDocumentEquals(target, document(target, {secret = "hunter2"}), document(target, {}))
+    test.eq(absent[1].expected, "***")
+    test.eq(absent[1].actual, "***")
+end
+
+function suite.requestMatchesUnionsTheComparisonsInOrder(): nil
+    const case = requestCase({
+        method = "PUT", uri = "/b", resolvedHost = "other.example.com", headers = {["x-foo"] = "a"},
+        body = `{"a":1}`, bodyMediaType = "application/json",
+    })
+    const actual = request("POST", "/a", {}, {{"x-foo", "z"}})
+    const found = A.assertRequestMatches(case, actual, `{"a":2}`)
+    local parts: {string} = {}
+    for _, item in ipairs(found) do
+        parts[#parts + 1] = item.part
+    end
+    test.eq(table.concat(parts, ","), "method,uri,host,header,body")
+    const same = requestCase({uri = "/a", headers = {["x-foo"] = "z"}, body = `{"a":1}`, bodyMediaType = "application/json"})
+    test.eq(#A.assertRequestMatches(same, actual, `{ "a": 1 }`), 0)
+end
+
+function suite.responseMatchesOutputAndError(): nil
+    const target = item()
+    const params = document(target, {name = "n"})
+    const output = conformance.HttpResponseTestCase(id = "R", protocol = RESTJSON1, code = 200, params = params)
+    test.eq(#A.assertResponseMatches(output, target, nil, document(target, {name = "n"})), 0)
+    const changed = A.assertResponseMatches(output, target, nil, document(target, {name = "m"}))
+    test.eq(#changed, 1)
+    test.eq(changed[1].part, "output")
+    -- No value is one mismatch, and an error where an output is expected is another.
+    test.eq(#A.assertResponseMatches(output, target, nil, nil), 1)
+    test.eq(A.assertResponseMatches(output, target, "a#Oops", document(target, {name = "n"}))[1].part, "error")
+    const failure = conformance.HttpResponseTestCase(id = "E", protocol = RESTJSON1, code = 500, params = params, error = id("a#Oops"))
+    test.eq(#A.assertResponseMatches(failure, target, "a#Oops", document(target, {name = "n"})), 0)
+    const wrong = A.assertResponseMatches(failure, target, "a#Other", document(target, {name = "n"}))
+    test.eq(#wrong, 1)
+    test.eq(wrong[1].expected, "a#Oops")
+    test.eq(wrong[1].actual, "a#Other")
+    const members = A.assertResponseMatches(failure, target, "a#Oops", document(target, {name = "m"}))
+    test.eq(members[1].part, "error")
+    test.eq(#A.assertResponseMatches(failure, target, nil, document(target, {name = "n"})), 1)
+end
+
+return suite

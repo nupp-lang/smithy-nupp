@@ -1,0 +1,209 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const conformance = require("smithy.conformance")
+local suite = {}
+
+const CORPUS = "corpus/restjson1.json"
+const SERVICE = "aws.protocoltests.restjson#RestJson"
+const RESTJSON1 = "aws.protocols#restJson1"
+const SKIPPED = "smithy.nupp.conformance#skipped"
+const SOURCE = "smithy.nupp.conformance#source"
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+local function file(): model.ModelSource
+    return model.ModelSource(label = "restjson1.json", path = CORPUS)
+end
+
+-- The filter the corpus's own metadata asks for: restJson1, with the skip
+-- reasons the corpus records.
+local function filterFor(loaded: model.Model): conformance.TestFilter
+    const skip: {[string]: string} = {}
+    for caseId, reason in pairs(loaded.metadata[SKIPPED] as {[string]: string}) do
+        skip[caseId] = reason
+    end
+    return conformance.TestFilter(protocols = {id(RESTJSON1)}, skip = skip)
+end
+
+local function loadCorpus(): conformance.ProtocolTestCorpus
+    const probe = model.ModelAssembler.create(model.LoadOptions(
+        service = id(SERVICE), declaredRoots = {"corpus"}, limits = model.LoadLimits.defaults()
+    )):addSource(file()):assemble():unwrap()
+    const corpus, problem = conformance.ProtocolTestCorpus.load({file()}, id(SERVICE), filterFor(probe))
+    test.eq(problem, nil)
+    return corpus as conformance.ProtocolTestCorpus
+end
+
+-- A model of one operation whose input has a string member and a header
+-- member, with the given request test entries as JSON text.
+local function inline(requests: string, errors: string?): model.ModelSource
+    const errorShape = errors ~= nil
+        and `,"a#Oops":{"type":"structure","traits":{"smithy.api#error":"client","smithy.test#httpResponseTests":${errors}}}`
+        or ""
+    const errorRef = errors ~= nil and `,"errors":[{"target":"a#Oops"}]` or ""
+    return model.ModelSource(label = "inline.json", text = `{"smithy":"2.0","shapes":{`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}]},`
+        .. `"a#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Output"}${errorRef},`
+        .. `"traits":{"smithy.test#httpRequestTests":${requests}}},`
+        .. `"a#Input":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}},`
+        .. `"a#Output":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}}${errorShape}}}`)
+end
+
+local function request(extra: string): string
+    return `{"id":"A","protocol":"${RESTJSON1}","method":"POST","uri":"/a"${extra}}`
+end
+
+local function loadInline(source: model.ModelSource): (conformance.ProtocolTestCorpus?, conformance.CorpusError?)
+    return conformance.ProtocolTestCorpus.load({source}, id("a#Service"), conformance.TestFilter(protocols = {id(RESTJSON1)}))
+end
+
+function suite.corpusLoadsEveryFixtureCase(): nil
+    const corpus = loadCorpus()
+    local requests, responses, errors, ignored = 0, 0, 0, 0
+    for _, operation in ipairs(corpus.operations) do
+        requests = requests + #operation.requestTests
+        responses = responses + #operation.responseTests
+        errors = errors + #operation.errorTests
+        ignored = ignored + #operation.ignored
+    end
+    test.eq(requests, 26)
+    test.eq(responses, 27)
+    test.eq(errors, 11)
+    -- 16 skipped cases, two of them server-only and dropped.
+    test.eq(ignored, 14)
+    test.eq(#corpus.operations, 10)
+end
+
+function suite.corpusRecordsSourceAndSkipReasons(): nil
+    const corpus = loadCorpus()
+    test.eq(corpus.model.metadata[SOURCE].commit, "e346e442ca51d3674b71639b5665bd2cc7d83c62")
+    test.eq(corpus.model.metadata[SOURCE].repository, "smithy-lang/smithy")
+    const skipped = corpus.model.metadata[SKIPPED] as {[string]: string}
+    local count = 0
+    for _ in pairs(skipped) do
+        count = count + 1
+    end
+    -- 12 case IDs: the 16 skipped cases, where one ID names a request and a response case.
+    test.eq(count, 12)
+    test.eq(skipped["RestJsonJsonEnums"], "shape outside the fixture")
+    test.eq(skipped["RestJsonServersDontSerializeNullStructureValues"], "server-only")
+    test.eq(skipped["RestJsonInvalidGreetingError"], "needs header and body binding of modeled error members (t09b)")
+    const scalar = corpus:operation(id("aws.protocoltests.restjson#SimpleScalarProperties")) as conformance.HttpTestOperation
+    local reasons: {[string]: string} = {}
+    for _, case in ipairs(scalar.ignored) do
+        reasons[case.id] = case.reason
+    end
+    test.eq(next(reasons), nil)
+    const enums = corpus:operation(id("aws.protocoltests.restjson#JsonEnums")) as conformance.HttpTestOperation
+    test.eq(#enums.ignored, 2)
+    test.eq(enums.ignored[1].reason, "shape outside the fixture")
+end
+
+function suite.corpusKeepsUpstreamCaseFields(): nil
+    const corpus = loadCorpus()
+    const scalar = corpus:operation(id("aws.protocoltests.restjson#SimpleScalarProperties")) as conformance.HttpTestOperation
+    const first = scalar.requestTests[1]
+    test.eq(first.id, "RestJsonSimpleScalarProperties")
+    test.eq(first.protocol:tostring(), RESTJSON1)
+    test.eq(first.method, "PUT")
+    test.eq(first.uri, "/SimpleScalarProperties")
+    test.eq(first.bodyMediaType, "application/json")
+    test.eq(first.headers["X-Foo"], "Foo")
+    -- params keep the header-bound member whole.
+    test.eq((first.params:getMember("foo") as schema.Document):asString(), "Foo")
+    -- The case reads against the operation's input schema.
+    test.eq((first.params:schema() as schema.Schema).id:tostring(), "aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput")
+    -- The second upstream case sets a null member.
+    const nulled = scalar.requestTests[2]
+    test.eq(nulled.id, "RestJsonDoesntSerializeNullStructureValues")
+    test.eq(nulled.appliesTo, "client")
+    -- A request case and a response case may share an ID.
+    test.eq(scalar.responseTests[1].id, "RestJsonSimpleScalarProperties")
+    test.eq(scalar.responseTests[1].code, 200)
+    -- Modeled error cases hold the error shape.
+    const greeting = corpus:operation(id("aws.protocoltests.restjson#GreetingWithErrors")) as conformance.HttpTestOperation
+    test.eq(greeting.errorTests[1].id, "RestJsonFooErrorUsingXAmznErrorType")
+    test.eq((greeting.errorTests[1].error as model.ShapeId):tostring(), "aws.protocoltests.restjson#FooError")
+    test.eq(greeting.errorTests[1].code, 500)
+    test.eq(corpus:operation(id("aws.protocoltests.restjson#Missing")), nil)
+end
+
+function suite.corpusDropsServerCases(): nil
+    const corpus = loadInline(inline(`[${request(`,"appliesTo":"server"`)}]`))
+    test.eq(#(corpus as conformance.ProtocolTestCorpus).operations[1].requestTests, 0)
+    test.eq(#(corpus as conformance.ProtocolTestCorpus).operations[1].ignored, 0)
+end
+
+function suite.corpusKeepsOtherProtocolsAsIgnored(): nil
+    const source = inline(`[{"id":"B","protocol":"aws.protocols#awsJson1_0","method":"POST","uri":"/a"}]`)
+    const corpus = loadInline(source) as conformance.ProtocolTestCorpus
+    test.eq(#corpus.operations[1].requestTests, 0)
+    test.eq(corpus.operations[1].ignored[1].id, "B")
+    test.eq(corpus.operations[1].ignored[1].reason, "protocol not selected")
+end
+
+function suite.corpusKindModel(): nil
+    const _, problem = loadInline(model.ModelSource(label = "broken.json", text = "{"))
+    test.eq(problem?.kind, "model")
+    test.eq(problem?.source, "broken.json")
+end
+
+function suite.corpusKindTraitMissingMember(): nil
+    const _, problem = loadInline(inline(`[{"id":"NoMethod","protocol":"${RESTJSON1}","uri":"/a"}]`))
+    test.eq(problem?.kind, "trait")
+    test.eq(problem?.caseId, "NoMethod")
+    test.eq(problem?.source, "a#Op")
+end
+
+function suite.corpusKindTraitWrongJsonType(): nil
+    const _, problem = loadInline(inline(`[${request(`,"headers":"x"`)}]`))
+    test.eq(problem?.kind, "trait")
+    test.eq(problem?.caseId, "A")
+end
+
+function suite.corpusKindTraitWrongParamsType(): nil
+    const _, problem = loadInline(inline(`[${request(`,"params":{"name":7}`)}]`))
+    test.eq(problem?.kind, "trait")
+    test.eq(problem?.caseId, "A")
+    test.eq((problem as conformance.CorpusError).message:find("7", 1, true), nil)
+end
+
+function suite.corpusKindTraitEntryWithoutId(): nil
+    const _, problem = loadInline(inline(`[{"protocol":"${RESTJSON1}","method":"POST","uri":"/a"}]`))
+    test.eq(problem?.kind, "trait")
+    test.eq(problem?.caseId, nil)
+end
+
+function suite.corpusKindTraitOnAnError(): nil
+    const _, problem = loadInline(inline(`[${request("")}]`, `[{"id":"E","protocol":"${RESTJSON1}"}]`))
+    test.eq(problem?.kind, "trait")
+    test.eq(problem?.caseId, "E")
+end
+
+function suite.corpusKindDuplicateId(): nil
+    const _, twice = loadInline(inline(`[${request("")},${request("")}]`))
+    test.eq(twice?.kind, "duplicate-id")
+    test.eq(twice?.caseId, "A")
+    -- A request case and a response case may share an ID.
+    const shared, none = loadInline(inline(`[${request("")}]`, `[{"id":"A","protocol":"${RESTJSON1}","code":400}]`))
+    test.eq(none, nil)
+    test.eq(#(shared as conformance.ProtocolTestCorpus).operations[1].errorTests, 1)
+    -- Two response cases do not.
+    const unused, errorTwice = loadInline(inline(`[${request("")}]`, `[{"id":"E","protocol":"${RESTJSON1}","code":400},{"id":"E","protocol":"${RESTJSON1}","code":400}]`))
+    test.eq(errorTwice?.kind, "duplicate-id")
+end
+
+function suite.corpusKindShape(): nil
+    -- The model assembles, but its schema registry refuses a mistyped trait.
+    const source = model.ModelSource(label = "shape.json", text = `{"smithy":"2.0","shapes":{`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}]},`
+        .. `"a#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Input"}},`
+        .. `"a#Input":{"type":"structure","members":{"name":{"target":"smithy.api#String","traits":{"smithy.api#jsonName":5}}}}}}`)
+    const _, problem = loadInline(source)
+    test.eq(problem?.kind, "shape")
+end
+
+return suite
