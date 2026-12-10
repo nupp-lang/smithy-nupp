@@ -21,6 +21,14 @@ const {type ProtocolError, type ProtocolFailure, type HttpBindingFactory} = requ
 --- loaded operation. The response body is a ByteBody the caller closes.
 export interface KnownErrorFactory
     createError: function(self: KnownErrorFactory, codec: Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
+
+    --- The body path's entry, as smithy-java's createErrorFromDocument:
+    --- document is the already decoded payload. The default rebuilds the
+    --- response with payload as a ByteBody and calls createError.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-protocol-contract" until that task lands.
+    function createErrorFromDocument(self, codec: Codec, response: http.HttpResponse, payload: string, document: schema.Document, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
+        error("unimplemented: smithy-nupp-rewrite-core-protocol-contract")
+    end
 end
 
 --- Builds the ProtocolFailure of an error no modeled error matches, from the
