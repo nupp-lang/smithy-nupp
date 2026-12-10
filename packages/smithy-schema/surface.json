@@ -2,6 +2,8 @@
   "formatVersion": 1,
   "package": "smithy.schema",
   "exports": [
+    { "name": "ApiOperation", "signature": "type = record { schema: function(self): Schema; inputSchema: function(self): Schema; outputSchema: function(self): Schema; errorSchemas: function(self): {Schema}; errorRegistry: function(self): TypeRegistry; effectiveAuthSchemes: function(self): {model.ShapeId}; service: function(self): ApiService; inputBuilder: function(self): ShapeBuilder<any>; outputBuilder: function(self): ShapeBuilder<any>; function name(self): string; function idempotencyTokenMember(self): MemberSchema?; function inputStreamMember(self): MemberSchema?; function outputStreamMember(self): MemberSchema? }" },
+    { "name": "ApiService", "signature": "type = record { schema: function(self): Schema }" },
     { "name": "Document", "signature": "const = document.Documents" },
     { "name": "Document", "signature": "type = serialization.Document" },
     { "name": "ExtensionSlot", "signature": "type = record { value: any?; function publish(self, candidate: any): any }" },

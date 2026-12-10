@@ -215,7 +215,7 @@ local function serialize(json: codec.Codec, value: schema.Document): (string, co
     return serializer:output(), serializer:failure()
 end
 
-const JSON = codec.JsonCodec.new(codec.JsonPolicy())
+const JSON = codec.JsonCodec.new(codec.JsonSettings())
 
 function suite.testJsonNameAndTimestampFormats(): nil
     const data = fixture()
@@ -261,11 +261,11 @@ function suite.testJsonNameAndTimestampFormats(): nil
     big:writeBigInteger(member, "007")
     test.eq(big:failure() ~= nil, true)
     -- With jsonName off, the member name is the key.
-    const plain = codec.JsonCodec.new(codec.JsonPolicy(useJsonName = false))
+    const plain = codec.JsonCodec.new(codec.JsonSettings(useJsonName = false))
     const scalars = get(built, `${NS}SimpleScalarPropertiesInputOutput`)
     test.eq(serialize(plain, document(scalars, {doubleValue = 1.5}) as schema.Document), `{"doubleValue":1.5}`)
     test.raises(function(): nil
-        codec.JsonCodec.new(codec.JsonPolicy(maxDepth = 0))
+        codec.JsonCodec.new(codec.JsonSettings(maxDepth = 0))
     end)
 end
 
@@ -303,7 +303,7 @@ function suite.testDepthAndSizeLimits(): nil
         fits = `[${fits}]`
     end
     test.eq(JSON:createDeserializer(fits):failure(), nil)
-    const small = codec.JsonCodec.new(codec.JsonPolicy(maxBodyBytes = 16))
+    const small = codec.JsonCodec.new(codec.JsonSettings(maxBodyBytes = 16))
     const big = small:createDeserializer(`{"contents":{"stringValue":"0123456789"}}`)
     test.eq(big:failure()?.reason, "body exceeds maxBodyBytes")
     test.eq(next(readplain(big, holder) as {[any]: any}) == nil, true)

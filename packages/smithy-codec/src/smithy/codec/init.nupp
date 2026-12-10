@@ -6,6 +6,7 @@ module smithy.codec
 
 const codec = require("smithy.codec.codec")
 const json = require("smithy.codec.json")
+const jsonsettings = require("smithy.codec.jsonsettings")
 
 export type Codec = codec.Codec
 export type ShapeSerializer = codec.ShapeSerializer
@@ -16,8 +17,8 @@ export type SerdeError = codec.SerdeError
 export const SerdeError = codec.SerdeError
 export type JsonCodec = json.JsonCodec
 export const JsonCodec = json.JsonCodec
-export type JsonPolicy = json.JsonPolicy
-export const JsonPolicy = json.JsonPolicy
+export type JsonSettings = jsonsettings.JsonSettings
+export const JsonSettings = jsonsettings.JsonSettings
 export type JsonShapeSerializer = json.JsonShapeSerializer
 export const JsonShapeSerializer = json.JsonShapeSerializer
 export type JsonShapeDeserializer = json.JsonShapeDeserializer

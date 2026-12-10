@@ -9,6 +9,7 @@ module smithy.codec.json
 const schema = require("smithy.schema")
 const {SerdeError} = require("smithy.codec.codec")
 const {type SerdeError, type Codec, type MessageSerializer, type MessageDeserializer} = require("smithy.codec.codec")
+const {type JsonSettings} = require("smithy.codec.jsonsettings")
 
 const NULL = serde.json.NULL
 const TraitKeys = schema.TraitKeys
@@ -142,18 +143,9 @@ local function parsehttpdate(text: string): number?
     return whole
 end
 
---- Smithy JSON settings. restJson1 uses jsonName and epoch-seconds;
---- maxDepth and maxBodyBytes bound decoding work for hostile input.
-export record JsonPolicy
-    @readonly useJsonName: boolean = true
-    @readonly defaultTimestampFormat: "epoch-seconds" | "date-time" | "http-date" = "epoch-seconds"
-    @readonly maxDepth: integer = 64
-    @readonly maxBodyBytes: integer = 16777216
-end
-
--- The member's JSON key: its jsonName when the policy uses it, else its name.
-local function wirename(policy: JsonPolicy, member: schema.Schema): string
-    if policy.useJsonName then
+-- The member's JSON key: its jsonName when the settings use it, else its name.
+local function wirename(settings: JsonSettings, member: schema.Schema): string
+    if settings.useJsonName then
         const renamed = member:getTrait(TraitKeys.jsonName)
         if renamed ~= nil then
             return renamed
@@ -162,8 +154,8 @@ local function wirename(policy: JsonPolicy, member: schema.Schema): string
     return member.id.member ?? member.id.name
 end
 
-local function timestampformat(policy: JsonPolicy, member: schema.Schema): string
-    return member:getTrait(TraitKeys.timestampFormat) ?? policy.defaultTimestampFormat
+local function timestampformat(settings: JsonSettings, member: schema.Schema): string
+    return member:getTrait(TraitKeys.timestampFormat) ?? settings.defaultTimestampFormat
 end
 
 -- A member path such as Item.tags for error text.
@@ -274,13 +266,13 @@ end
 -- The JSON writer behind JsonShapeSerializer; its state and helpers stay
 -- in this module.
 local record JsonWriter is MessageSerializer
-    @readonly policy: JsonPolicy
+    @readonly settings: JsonSettings
     parts: {string}
     @private frames: {Frame}
     problem: SerdeError?
 
-    constructor(self, policy: JsonPolicy)
-        self.policy = policy
+    constructor(self, settings: JsonSettings)
+        self.settings = settings
         self.parts = {}
         self.frames = {Frame(kind = "top", count = 0, entry = false)}
         self.problem = nil
@@ -315,7 +307,7 @@ local record JsonWriter is MessageSerializer
             if frame.count > 0 then
                 self:emit(",")
             end
-            self:emit(encodestring(wirename(self.policy, member)) .. ":")
+            self:emit(encodestring(wirename(self.settings, member)) .. ":")
             frame.count += 1
         elseif frame.kind == "list" then
             if frame.count > 0 then
@@ -425,7 +417,7 @@ local record JsonWriter is MessageSerializer
     end
 
     function writeTimestamp(self, member: schema.Schema, raw: number): nil
-        const format = timestampformat(self.policy, member)
+        const format = timestampformat(self.settings, member)
         if format == "date-time" then
             return self:value(member, encodestring(datetime(raw)))
         elseif format == "http-date" then
@@ -450,7 +442,7 @@ end
 
 -- Failure shared by every deserializer of one message.
 local record Shared
-    @readonly policy: JsonPolicy
+    @readonly settings: JsonSettings
     problem: SerdeError?
 end
 
@@ -523,7 +515,7 @@ local record JsonReader is MessageDeserializer
         end
         const byWire: {[string]: schema.MemberSchema} = {}
         for _, member in ipairs(target.members) do
-            byWire[wirename(self.shared.policy, member)] = member
+            byWire[wirename(self.shared.settings, member)] = member
         end
         const union = target.kind == "union"
         for _, key in ipairs(sortedkeys(self.node)) do
@@ -661,7 +653,7 @@ local record JsonReader is MessageDeserializer
     end
 
     function readTimestamp(self, member: schema.Schema): number
-        const format = timestampformat(self.shared.policy, member)
+        const format = timestampformat(self.shared.settings, member)
         const raw = self.node
         local value: number? = nil
         if format == "epoch-seconds" and type(raw) == "number" then
@@ -701,8 +693,8 @@ end
 export record JsonShapeSerializer is MessageSerializer
     @private inner: JsonWriter
 
-    constructor(self, policy: JsonPolicy)
-        self.inner = JsonWriter(policy)
+    constructor(self, settings: JsonSettings)
+        self.inner = JsonWriter(settings)
     end
 
     --- Returns the text written so far.
@@ -871,26 +863,26 @@ end
 --- The JSON codec, media type application/json. Immutable and shared.
 export record JsonCodec is Codec
     @readonly mediaType: string
-    @readonly policy: JsonPolicy
+    @readonly settings: JsonSettings
 
-    --- Returns a JSON codec for policy.
+    --- Returns a JSON codec for settings.
     --- @raises string when maxDepth or maxBodyBytes is below 1
-    function new(policy: JsonPolicy): JsonCodec
-        if policy.maxDepth < 1 or policy.maxBodyBytes < 1 then
-            error("JsonPolicy maxDepth and maxBodyBytes must be at least 1")
+    function new(settings: JsonSettings): JsonCodec
+        if settings.maxDepth < 1 or settings.maxBodyBytes < 1 then
+            error("JsonSettings maxDepth and maxBodyBytes must be at least 1")
         end
-        return JsonCodec(mediaType = "application/json", policy = policy)
+        return JsonCodec(mediaType = "application/json", settings = settings)
     end
 
     function createSerializer(self): MessageSerializer
-        return JsonShapeSerializer(self.policy)
+        return JsonShapeSerializer(self.settings)
     end
 
     --- Decodes source once. A body over maxBodyBytes fails before decoding;
     --- one nested past maxDepth, or not JSON, fails before any read.
     function createDeserializer(self, source: string): MessageDeserializer
-        const shared = Shared(policy = self.policy, problem = nil)
-        if #source > self.policy.maxBodyBytes then
+        const shared = Shared(settings = self.settings, problem = nil)
+        if #source > self.settings.maxBodyBytes then
             shared.problem = SerdeError(path = "", reason = "body exceeds maxBodyBytes")
             return JsonShapeDeserializer(inner = JsonReader(node = nil, shared = shared, path = ""))
         end
@@ -899,7 +891,7 @@ export record JsonCodec is Codec
             shared.problem = SerdeError(path = "", reason = "body is not valid JSON")
             return JsonShapeDeserializer(inner = JsonReader(node = nil, shared = shared, path = ""))
         end
-        if toodeep(node, self.policy.maxDepth) then
+        if toodeep(node, self.settings.maxDepth) then
             shared.problem = SerdeError(path = "", reason = "body nests deeper than maxDepth")
             return JsonShapeDeserializer(inner = JsonReader(node = nil, shared = shared, path = ""))
         end

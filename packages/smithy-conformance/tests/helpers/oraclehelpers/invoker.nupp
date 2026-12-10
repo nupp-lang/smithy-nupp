@@ -28,7 +28,7 @@ end
 --- protocol or the transport fails, which the runner reports as ERROR, and it
 --- disposes every response it receives.
 export function invokerFor(corpus: ProtocolTestCorpus): OperationInvoker
-    const rj = protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonPolicy()), binding.BodyOnlyBinding(loaded = corpus.model), nil)
+    const rj = protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonSettings()), binding.BodyOnlyBinding(loaded = corpus.model), nil)
     return function(request: InvocationRequest): InvocationOutcome
         const operation = corpus.registry:operation(request.operation)
         if operation == nil then
