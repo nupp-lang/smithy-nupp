@@ -14,7 +14,6 @@ const {type Document} = require("smithy.schema.document")
 --- builder builds one value; it is not shared between calls.
 export record SchemaGuidedDocumentBuilder is ShapeBuilder<Document>
     @readonly target: Schema
-    @private members: {[string]: Document}
 
     --- Returns target.
     --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.

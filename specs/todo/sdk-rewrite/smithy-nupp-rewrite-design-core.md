@@ -192,8 +192,8 @@ fails it. The segment and binding designs remove the list when the real
 binding lands. `RestJson1Protocol` builds its own `HttpBindingErrorFactory`
 from the binding it is given (§D6), so the helper supplies only the
 binding. Before the segment lands `DynamicOperation`, the helper also holds
-a test-only `ApiOperation` over the corpus registry that meets the §D5
-loaded-view contract, which the invoker passes to the protocol after
+a test-only `ApiOperation` over the corpus model and registry that meets
+the §D5 loaded-view contract, which the invoker passes to the protocol after
 §D6.
 
 The runner task adds one rule to `defaults()` in
@@ -230,7 +230,11 @@ and `HttpErrorDeserializer` matches a service-level error through
 
 The loaded views are Smithy-Java's `DynamicOperation`, which implements
 `ApiOperation`, and its module-local `DynamicApiService`, which implements
-`ApiService`, both over a loaded `SchemaRegistry`. They belong to the
+`ApiService`. As Smithy-Java's `DynamicClient` is built from the `Model`
+and its `ServiceShape`, both views are built over the loaded `model.Model`
+and the `SchemaRegistry` that `SchemaRegistry.fromModel` builds from it:
+the registry supplies schemas, and the model supplies what the registry
+does not record, such as the service shape's `errors`. They belong to the
 `dynamic-clients` area, which the architecture's mapping R9 places in
 `smithy.dynamic`, so this design neither stubs nor implements them: the
 segment design lands them as part of its `DynamicClient` slice. This
@@ -244,9 +248,18 @@ design fixes the contract they must meet:
   `SchemaRegistry` already lowers from the operation's own errors.
 - `errorRegistry()` maps each operation error, then each error the
   service shape declares, to a `SchemaGuidedDocumentBuilder` of its
-  schema; `inputBuilder()` and `outputBuilder()` return a new
+  schema. The service's errors come from the model, as Smithy-Java's
+  `ServiceShape#getErrors`: the target of each entry in
+  `model:shape(serviceId).properties.errors`, where the landed loader keeps
+  a service's `errors` property; each target's schema is the registry's,
+  since a service's closure includes its errors. No registry field or
+  signature changes for this; `inputBuilder()` and `outputBuilder()` return a new
   `SchemaGuidedDocumentBuilder` of the input and output schemas, as
   Smithy-Java's `SchemaConverter.createDocumentBuilder` does.
+
+The test-only loaded operation in the conformance helpers (§D4) is built
+the same way, over `ProtocolTestCorpus.model` and
+`ProtocolTestCorpus.registry`.
 
 The landed `OperationSchema` stays a schema-layer record, as Smithy-Java
 keeps operation data in its schema graph and builds `DynamicOperation` on
@@ -306,15 +319,41 @@ end
 ```
 
 `HttpErrorDeserializer` takes Smithy-Java's error seams in place of the
-landed `bindings: HttpBindingFactory` argument. As Smithy-Java's does, it
-resolves the extracted code to a shape ID in the service's namespace,
-`operation:service():schema().id.namespace`, unless the code names one,
-asks `operation:errorRegistry():createBuilder(id)` for a builder, and reads
-a matched error through `knownErrorFactory:createError(codec, buffered,
-builder)`. A code with no builder goes to `unknownErrorFactory`, whose
-default returns the landed unmodeled `ProtocolFailure`. `ProtocolFailure`
-gains `@readonly value: any? = nil`, the built error, and keeps `schema`
-as `builder:schema()` and `document` as the value when it is a Document. `KnownErrorFactory`,
+landed `bindings: HttpBindingFactory` argument, and resolves an error code
+to a shape ID the way Smithy-Java's `AmznErrorHeaderExtractor` and
+`ErrorPayloadParser` do:
+
+1. Read the raw code, from the header extractor when its header is
+   present, else from the body's `__type`, then `code`, and drop anything
+   from the first `:` on. The namespace is kept.
+2. When the code is absolute (`ns#Name`) and `operation:errorRegistry()`
+   contains that ID, use it.
+3. Otherwise take the part after `#`, if any, and try
+   `<service namespace>#<name>`, with the namespace from
+   `operation:service():schema().id`; use it when the registry contains it.
+4. A resolved ID gets `errorRegistry():createBuilder(id)`, and
+   `knownErrorFactory:createError(codec, buffered, builder)` reads it. No
+   resolved ID goes to `unknownErrorFactory`, whose default returns the
+   landed unmodeled `ProtocolFailure`.
+
+So `HeaderErrorExtractor` gains Smithy-Java's
+`resolveId: function(self, headers: http.Headers, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?`,
+which `AmznErrorHeaderExtractor` implements with steps 1 to 3, and
+`ErrorPayloadParser` gains a default
+`function resolveId(self, body: schema.Document, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?`
+with the same steps over the body. `errorCode` and `extractErrorType` keep
+their landed behavior and still give `ProtocolFailure.code` the bare name.
+
+This changes landed behavior: the landed matcher compared the bare name
+with every operation error in any namespace. Now a relative code matches
+only an error in the service's namespace, and an error in another
+namespace matches only when the code names it absolutely, as in
+Smithy-Java. The restJson1 cases are unchanged by it, since their errors
+share the service's namespace.
+
+`ProtocolFailure` gains `@readonly value: any? = nil`, the built error,
+and keeps `schema` as `builder:schema()` and `document` as the value when
+it is a Document. `KnownErrorFactory`,
 `UnknownErrorFactory` and `HttpBindingErrorFactory`, the binding's
 implementation, are stubbed in `smithy.protocol.errorfactory`.
 `RestJson1Protocol`'s constructor builds its error deserializer with
@@ -535,9 +574,12 @@ posted on #27; the protocol placement of §D8 already merged in #55.
 - Two Smithy-Java departures need decision rows, each with the reason
   "missing feature": the `HttpBindingFactory` seam stands in for
   `HttpBinding` until the segment builds binding code, and `ClientProtocol`
-  omits `Context` until the client design defines one. The rows must land
-  in the architecture before the segment's binding tasks, and the segment
-  design names that revision as their prerequisite.
+  omits `Context` until the client design defines one. These rows are
+  proposals only, posted on #27, and are not in the architecture yet. The
+  architecture must take them in a reviewed revision before the segment's
+  binding tasks start; the segment design names that revision as their
+  prerequisite. This spec does not depend on them, because its tasks build
+  no binding code.
 - `model-ingestion` reads Smithy JSON AST only; the IDL is not supported.
   The edit states that JSON AST is the preview's model input format.
 
@@ -575,9 +617,13 @@ posted on #27; the protocol placement of §D8 already merged in #55.
   reads through the `KnownErrorFactory` it was given and an unmatched one
   through `UnknownErrorFactory`, and `httperror.nupp` names no
   `HttpBindingFactory`; for a model whose service declares an error, a
-  test-only loaded operation and a hand-built generated-style operation
-  give the same `errorSchemas()` and the same `ProtocolFailure` code and
-  schema for that service error; the
+  test-only loaded operation built over that model and its registry, and a
+  hand-built generated-style operation, give the same `errorSchemas()`
+  (operation errors only), the same `errorRegistry()` IDs, and the same
+  `ProtocolFailure` code and schema for that service error; a relative
+  code resolves in the service namespace, an absolute code in another
+  namespace resolves to that ID, and a relative code naming an error in
+  another namespace gives the unmodeled failure; the
   `core.restjson1` scope gives the same statuses before and after.
 - Protocol move (§D8): the moved restJson1 and registry tests pass in
   their new packages through `RestJsonClientProtocol`; the boundary check
@@ -709,11 +755,11 @@ PRs: split
       - It proves decision D4 for the codec: `JsonCodec` and `JsonSettings` hold only immutable settings and add no table keyed by schema outside a schema extension.
       - The JSON codec benchmark is not rerun: no algorithm changes. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-core-protocol-contract` Revise the protocol contract to Smithy-Java's shape (AR2, AR3, AR7, §D6)
-    - Door: one-way: `ClientProtocol`, `HttpBindingFactory`, `HttpBindingClientProtocol` and `HttpErrorDeserializer` signatures change, `ProtocolFailure` gains `value`, and `KnownErrorFactory`, `UnknownErrorFactory` and `HttpBindingErrorFactory` are added; binding, client, dynamic and generated code call them.
+    - Door: one-way: `ClientProtocol`, `HttpBindingFactory`, `HttpBindingClientProtocol` and `HttpErrorDeserializer` signatures change, `HeaderErrorExtractor` and `ErrorPayloadParser` gain `resolveId`, `ProtocolFailure` gains `value`, relative error codes now match only in the service namespace, and `KnownErrorFactory`, `UnknownErrorFactory` and `HttpBindingErrorFactory` are added; binding, client, dynamic and generated code call them.
     - The signatures in D6 replace the landed ones in place in `smithy.protocol`, `payloadCodec` moves to `ClientProtocol`, `deserializeResponse` reads `operation:outputBuilder()`, `HttpErrorDeserializer` takes `knownErrorFactory` and `unknownErrorFactory` in place of the `bindings` argument, and `HttpBindingErrorFactory:createError` replaces its stub body.
-    - `HttpErrorDeserializer` matches codes through `operation:errorRegistry()` as §D6 says, and `ProtocolFailure` gains `value`.
-    - The conformance helpers gain a test-only `ApiOperation` over the corpus registry that meets the §D5 loaded-view contract; the test-only invoker and body-only binding take the new signatures, and scope `core.restjson1` reports the same status for every case as before the change.
-    - A test with a service-level error proves a test-only loaded operation and a hand-built generated-style operation give the same `errorSchemas()` and the same `ProtocolFailure` code and schema for it.
+    - `HttpErrorDeserializer` resolves and matches codes through `operation:errorRegistry()` as §D6's steps say, `HeaderErrorExtractor` and `ErrorPayloadParser` gain `resolveId`, and `ProtocolFailure` gains `value`.
+    - The conformance helpers gain a test-only `ApiOperation` over the corpus model and registry that meets the §D5 loaded-view contract, reading service errors from the model; the test-only invoker and body-only binding take the new signatures, and scope `core.restjson1` reports the same status for every case as before the change.
+    - A test over a model whose service declares an error proves a test-only loaded operation built from that model and its registry and a hand-built generated-style operation give the same `errorSchemas()`, `errorRegistry()` IDs and `ProtocolFailure` code and schema for it, and proves the relative and absolute code resolution in `## Tests`.
     - `smithy.protocol` is exported from no package root, so the proof of the new signatures is `sh scripts/pkg.sh smithy-codec check` plus the landed restJson1 and registry tests passing through them in `sh scripts/pkg.sh smithy-codec test`, and `sh scripts/pkg.sh smithy-conformance test` passes; `packages/smithy-codec/surface.json` does not change.
     - It proves mapping R2 and the operation half of decision D3; rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-core-protocol-build-order` Build smithy-client before smithy-binding (AR4, AR8, §D8)
