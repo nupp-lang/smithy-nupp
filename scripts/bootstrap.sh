@@ -47,6 +47,7 @@ test_roots() {
         smithy-transport) echo "tests/helpers" ;;
         smithy-aws) echo "../smithy-transport/src ../smithy-transport/tests/helpers" ;;
         smithy-codegen) echo "../smithy-codec/src ../smithy-binding/src ../smithy-client/src ../smithy-aws/src" ;;
+        smithy-conformance) echo "tests/helpers ../smithy-endpoints/src ../smithy-codec/src" ;;
         *) echo "" ;;
     esac
 }

@@ -1,0 +1,76 @@
+--[[
+The expectedFailures list of the oracle's runner scope, computed from the
+corpus: the body-only binding passes a case only when it exercises no HTTP
+binding trait, so every other case is an expected failure.
+]]
+module oraclehelpers.expected
+
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const {type ProtocolTestCorpus} = require("smithy.conformance.corpus")
+const binding = require("oraclehelpers.binding")
+
+-- The reason a case that sets a member with an HTTP binding trait, or whose
+-- operation URI has a label, is expected to fail; nil when it is not.
+local function reason(corpus: ProtocolTestCorpus, operation: model.ShapeId, params: schema.Document): string?
+    const shape = corpus.model:shape(operation)
+    const rule = shape ~= nil and shape.traits:get("smithy.api#http") or nil
+    if rule ~= nil and (rule.uri as string):find("{", 1, true) ~= nil then
+        return "needs HTTP binding: httpLabel"
+    end
+    const target = params:schema()
+    for _, name in ipairs(params:getMemberNames()) do
+        const member = target ~= nil and (target as schema.Schema):member(name) or nil
+        if member ~= nil then
+            const found = binding.location(member as schema.Schema)
+            if found ~= nil then
+                return `needs HTTP binding: ${found}`
+            end
+        end
+    end
+    return nil
+end
+
+--- Returns the cases of corpus that the body-only binding cannot pass, by
+--- case ID, each with its reason `needs HTTP binding: <trait>`. A case ID
+--- keys both the request case and the response case that share it, so it
+--- returns no list and names the ID when the two cases disagree.
+export function expectedFailures(corpus: ProtocolTestCorpus): ({[string]: string}?, string?)
+    const requests: {[string]: string} = {}
+    const answers: {[string]: string} = {}
+    const seen: {[string]: boolean} = {}
+    const responded: {[string]: boolean} = {}
+    const requested: {[string]: boolean} = {}
+    for _, operation in ipairs(corpus.operations) do
+        for _, case in ipairs(operation.requestTests) do
+            requested[case.id] = true
+            const found = reason(corpus, operation.operation, case.params)
+            if found ~= nil then
+                requests[case.id] = found as string
+            end
+        end
+        for _, group in ipairs({operation.responseTests, operation.errorTests}) do
+            for _, case in ipairs(group) do
+                responded[case.id] = true
+                const found = reason(corpus, operation.operation, case.params)
+                if found ~= nil then
+                    answers[case.id] = found as string
+                end
+            end
+        end
+    end
+    const out: {[string]: string} = {}
+    for id, found in pairs(requests) do
+        out[id] = found
+    end
+    for id, found in pairs(answers) do
+        out[id] = out[id] ?? found
+    end
+    for id in pairs(out) do
+        if requested[id] and responded[id] and (requests[id] == nil) ~= (answers[id] == nil) then
+            return nil, id
+        end
+        seen[id] = true
+    end
+    return out, nil
+end

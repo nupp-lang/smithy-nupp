@@ -1,0 +1,69 @@
+--[[
+A test-only OperationInvoker for the oracle: the landed restJson1 protocol
+over the body-only binding, sending through the transport the runner lends.
+It is the stand-in for the segment's DynamicClient invoker until that lands,
+and no production code imports it.
+]]
+module oraclehelpers.invoker
+
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const codec = require("smithy.codec")
+const protocol = require("smithy.protocol")
+const conformance = require("smithy.conformance")
+const {type ProtocolTestCorpus} = require("smithy.conformance.corpus")
+const {type OperationInvoker, type InvocationRequest, type InvocationOutcome} = require("smithy.conformance.runner")
+const binding = require("oraclehelpers.binding")
+
+-- The failure category the report keeps: the status class.
+local function category(failure: protocol.ProtocolFailure): string
+    if failure.httpStatus >= 500 then
+        return "server"
+    end
+    return "client"
+end
+
+--- Returns an invoker over corpus's model and registry. It raises when the
+--- protocol or the transport fails, which the runner reports as ERROR, and it
+--- disposes every response it receives.
+export function invokerFor(corpus: ProtocolTestCorpus): OperationInvoker
+    const rj = protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonPolicy()), binding.BodyOnlyBinding(loaded = corpus.model), nil)
+    return function(request: InvocationRequest): InvocationOutcome
+        const operation = corpus.registry:operation(request.operation)
+        if operation == nil then
+            error("the operation is not in the registry")
+        end
+        const endpoint = endpoints.Endpoint(url = request.endpoint, headers = {}, properties = {})
+        const created = rj:createRequest(operation as schema.OperationSchema, request.input, endpoint)
+        if created == nil then
+            error("the protocol refused the request")
+        end
+        const addressed = rj:setServiceEndpoint(created as http.HttpRequest, endpoint)
+        if addressed == nil then
+            error("the endpoint does not apply")
+        end
+        const response = request.transport:send(addressed as http.HttpRequest, http.TransportOptions())
+        if response == nil then
+            error("the transport failed")
+        end
+        const value, failure = rj:deserializeResponse(operation as schema.OperationSchema, response as http.HttpResponse, nil)
+        const received = response as http.HttpResponse
+        received:close()
+        if failure ~= nil then
+            const failed = failure as protocol.ProtocolFailure
+            const matched = failed.schema
+            if failed.parseError ~= nil then
+                error("the response does not parse")
+            end
+            local shape: string? = nil
+            if matched ~= nil then
+                shape = matched.id:tostring()
+            end
+            return conformance.InvocationOutcome(error = conformance.InvocationError(
+                category = category(failed), shape = shape, document = failed.document
+            ))
+        end
+        return conformance.InvocationOutcome(output = value as schema.Document)
+    end
+end

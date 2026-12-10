@@ -12,8 +12,12 @@ module smithy.conformance.runner
 const model = require("smithy.model")
 const schema = require("smithy.schema")
 const http = require("smithy.http")
+const memory = require("smithy.http.testing.memory")
 const {type TestFilter, type ProtocolTestCorpus} = require("smithy.conformance.corpus")
+const {type HttpTestOperation} = require("smithy.conformance.cases")
+const assertions = require("smithy.conformance.assertions")
 const {type Mismatch} = require("smithy.conformance.assertions")
+const {Mismatch} = require("smithy.conformance.assertions")
 
 --- What one invocation runs: the loaded model, the service and operation by
 --- shape ID, the input Document, the endpoint URL the case implies, and the
@@ -70,16 +74,177 @@ export record ProtocolTestReport
     @readonly results: {ProtocolTestResult}
 
     --- Returns how many results have status.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-runner" until that task lands.
     function count(self, status: TestStatus): integer
-        error("unimplemented: smithy-nupp-rewrite-core-oracle-runner")
+        local total: integer = 0
+        for _, result in ipairs(self.results) do
+            if result.status == status then
+                total += 1
+            end
+        end
+        return total
     end
 
     --- Whether no result is FAIL, ERROR or XPASS.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-runner" until that task lands.
     function passed(self): boolean
-        error("unimplemented: smithy-nupp-rewrite-core-oracle-runner")
+        return self:count("FAIL") == 0 and self:count("ERROR") == 0 and self:count("XPASS") == 0
     end
+end
+
+-- The fixed reason an invoker that raised is reported with; the error text
+-- is not kept.
+const ERROR_REASON = "the invoker raised an error"
+const REQUEST_TESTS = "smithy.test#httpRequestTests"
+const RESPONSE_TESTS = "smithy.test#httpResponseTests"
+
+-- Header pairs in name order, so a script does not depend on table order.
+local function headerpairs(headers: {[string]: string}): {{string}}
+    const names: {string} = {}
+    for name in pairs(headers) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    const out: {{string}} = {}
+    for _, name in ipairs(names) do
+        out[#out + 1] = {name, headers[name] as string}
+    end
+    return out
+end
+
+local function bodytext(body: http.HttpBody): string
+    if body is http.ByteBody and body:length() > 0 then
+        const reader = body:reader()
+        const text = reader:read(body:length()) ?? ""
+        reader:close()
+        return text
+    end
+    return ""
+end
+
+-- What one case left behind: the invoker's outcome or that it raised, the
+-- requests the transport recorded, and the responses still live before the
+-- transport closed.
+local record Attempt
+    @readonly outcome: InvocationOutcome?
+    @readonly sent: {http.HttpRequest}
+    @readonly live: integer
+end
+
+-- The cleanup of a transport the runner owns: closing it closes every
+-- response still live.
+local function closeTransport(takes transport: memory.InMemoryTransport): nil
+    transport:close()
+end
+
+local type OwnedTransport = affine(memory.InMemoryTransport, closeTransport)
+
+-- Runs one case through a fresh transport and closes the transport once, on
+-- every path, before a cancellation propagates. A raised error leaves no
+-- outcome. InvocationRequest lends the transport through a plain field and the
+-- invoker takes the request with no borrow contract, so the owner is released
+-- from static tracking for the call and adopted back to close it, as
+-- StreamBody does with its reader.
+local function attempt(invoker: OperationInvoker, corpus: ProtocolTestCorpus, operation: model.ShapeId, input: schema.Document, endpoint: string, exchange: memory.ScriptedExchange): Attempt
+    const script: {memory.ScriptedExchange} = {exchange}
+    const raw: memory.InMemoryTransport = @unsafe own.release(memory.InMemoryTransport(script))
+    const ok, outcome = pcall(invoker, InvocationRequest(
+        model = corpus.model, service = corpus.service, operation = operation, input = input,
+        endpoint = endpoint, transport = raw
+    ))
+    const sent = raw:sent()
+    const live = raw:liveResponses()
+    own.drop(@unsafe own.adopt<OwnedTransport>(raw))
+    if not ok and coroutine.iscancelled(outcome) then
+        error(outcome, 0)
+    end
+    local kept: InvocationOutcome? = nil
+    if ok then
+        kept = outcome as InvocationOutcome
+    end
+    return Attempt(outcome = kept, sent = sent, live = live)
+end
+
+-- The status of one compared case: the filter's expected failures turn FAIL
+-- into XFAIL and PASS into XPASS.
+local function result(filter: TestFilter, id: string, kind: "request" | "response" | "error", operation: model.ShapeId, mismatches: {Mismatch}): ProtocolTestResult
+    const expected = filter.expectedFailures[id]
+    local status: TestStatus = #mismatches == 0 and "PASS" or "FAIL"
+    if expected ~= nil then
+        status = #mismatches == 0 and "XPASS" or "XFAIL"
+    end
+    return ProtocolTestResult(id = id, kind = kind, operation = operation, status = status, mismatches = mismatches, reason = expected)
+end
+
+local function raised(id: string, kind: "request" | "response" | "error", operation: model.ShapeId): ProtocolTestResult
+    return ProtocolTestResult(id = id, kind = kind, operation = operation, status = "ERROR", reason = ERROR_REASON)
+end
+
+-- The endpoint a case implies: https:// and its host, example.com by default.
+local function endpointof(host: string?): string
+    return `https://${host ?? "example.com"}`
+end
+
+local function emptyinput(corpus: ProtocolTestCorpus, operation: model.ShapeId): schema.Document
+    const found = corpus.registry:operation(operation) as schema.OperationSchema
+    return schema.Document.ofStruct(found.input, {})
+end
+
+-- Adds a mismatch for each response the invoker left undisposed.
+local function leaked(part: "output" | "error", live: integer, out: {Mismatch}): nil
+    if live > 0 then
+        out[#out + 1] = Mismatch(part = part, name = "response", expected = "disposed", actual = `${live} live`)
+    end
+    return nil
+end
+
+-- The kind of each ignored case of one operation, in the order the loader
+-- reads them: request cases, then response cases, then error cases. An
+-- IgnoredTestCase holds no kind, so the trait entries give it.
+local function ignoredkinds(corpus: ProtocolTestCorpus, operation: HttpTestOperation): {"request" | "response" | "error"}
+    const requests: {string} = {}
+    const responses: {string} = {}
+    const errors: {string} = {}
+    local function collect(holder: model.Shape?, trait: string, into: {string}): nil
+        const entries = holder ~= nil and holder.traits:get(trait) or nil
+        if type(entries) == "table" and serde.json.isarray(entries) then
+            for _, entry in ipairs(entries as {any}) do
+                if type(entry) == "table" and type(entry.id) == "string" then
+                    into[#into + 1] = entry.id as string
+                end
+            end
+        end
+        return nil
+    end
+    const shape = corpus.model:shape(operation.operation)
+    collect(shape, REQUEST_TESTS, requests)
+    collect(shape, RESPONSE_TESTS, responses)
+    if shape ~= nil and type(shape.properties.errors) == "table" then
+        for _, item in ipairs(shape.properties.errors as {any}) do
+            const parsed = type(item) == "table" and type(item.target) == "string" and model.ShapeId.parse(item.target as string) or nil
+            if parsed ~= nil then
+                collect(corpus.model:shape(parsed as model.ShapeId), RESPONSE_TESTS, errors)
+            end
+        end
+    end
+    const kinds: {"request" | "response" | "error"} = {}
+    for _, case in ipairs(operation.ignored) do
+        local kind: "request" | "response" | "error" = "request"
+        for _, candidate in ipairs({{"request", requests}, {"response", responses}, {"error", errors}}) do
+            local found: integer? = nil
+            for index, id in ipairs(candidate[2] as {string}) do
+                if id == case.id then
+                    found = index
+                    break
+                end
+            end
+            if found ~= nil then
+                table.remove(candidate[2] as {string}, found as integer)
+                kind = candidate[1] as "request" | "response" | "error"
+                break
+            end
+        end
+        kinds[#kinds + 1] = kind
+    end
+    return kinds
 end
 
 --- Runs the cases of a corpus through invoker. Immutable.
@@ -93,8 +258,69 @@ export record ProtocolTestRunner
     --- invokes with the operation's empty input, and compares the outcome.
     --- Each case gets a fresh transport, closed after the comparison; a
     --- response left undisposed is the case's FAIL.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-runner" until that task lands.
     function run(self, scope: string, corpus: ProtocolTestCorpus): ProtocolTestReport
-        error("unimplemented: smithy-nupp-rewrite-core-oracle-runner")
+        const results: {ProtocolTestResult} = {}
+        for _, operation in ipairs(corpus.operations) do
+            const found = corpus.registry:operation(operation.operation) as schema.OperationSchema
+            for _, case in ipairs(operation.requestTests) do
+                const taken = attempt(self.invoker, corpus, operation.operation, case.params, endpointof(case.host), memory.ScriptedExchange(status = 200))
+                if taken.outcome == nil then
+                    results[#results + 1] = raised(case.id, "request", operation.operation)
+                else
+                    local mismatches: {Mismatch} = {}
+                    if #taken.sent ~= 1 then
+                        mismatches[1] = Mismatch(part = "uri", name = "requests", expected = "1 request", actual = `${#taken.sent} requests`)
+                    else
+                        mismatches = assertions.assertRequestMatches(case, taken.sent[1], bodytext(taken.sent[1].body))
+                    end
+                    leaked("output", taken.live, mismatches)
+                    results[#results + 1] = result(self.filter, case.id, "request", operation.operation, mismatches)
+                end
+            end
+            for _, case in ipairs(operation.responseTests) do
+                const exchange = memory.ScriptedExchange(status = case.code, headers = headerpairs(case.headers), body = case.body ?? "")
+                const taken = attempt(self.invoker, corpus, operation.operation, emptyinput(corpus, operation.operation), endpointof(nil), exchange)
+                if taken.outcome == nil then
+                    results[#results + 1] = raised(case.id, "response", operation.operation)
+                else
+                    const outcome = taken.outcome as InvocationOutcome
+                    local failure: string? = nil
+                    local actual = outcome.output
+                    if outcome.error ~= nil then
+                        failure = outcome.error.shape ?? `unmodeled ${outcome.error.category}`
+                        actual = outcome.error.document
+                    end
+                    const mismatches = assertions.assertResponseMatches(case, found.output, failure, actual)
+                    leaked("output", taken.live, mismatches)
+                    results[#results + 1] = result(self.filter, case.id, "response", operation.operation, mismatches)
+                end
+            end
+            for _, case in ipairs(operation.errorTests) do
+                const exchange = memory.ScriptedExchange(status = case.code, headers = headerpairs(case.headers), body = case.body ?? "")
+                const taken = attempt(self.invoker, corpus, operation.operation, emptyinput(corpus, operation.operation), endpointof(nil), exchange)
+                if taken.outcome == nil then
+                    results[#results + 1] = raised(case.id, "error", operation.operation)
+                else
+                    const outcome = taken.outcome as InvocationOutcome
+                    local failure: string? = nil
+                    local actual = outcome.output
+                    if outcome.error ~= nil then
+                        failure = outcome.error.shape ?? `unmodeled ${outcome.error.category}`
+                        actual = outcome.error.document
+                    end
+                    const target = corpus.registry:get(case.error as model.ShapeId) as schema.Schema
+                    const mismatches = assertions.assertResponseMatches(case, target, failure, actual)
+                    leaked("error", taken.live, mismatches)
+                    results[#results + 1] = result(self.filter, case.id, "error", operation.operation, mismatches)
+                end
+            end
+            const kinds = ignoredkinds(corpus, operation)
+            for index, case in ipairs(operation.ignored) do
+                results[#results + 1] = ProtocolTestResult(
+                    id = case.id, kind = kinds[index], operation = operation.operation, status = "UNSUPPORTED", reason = case.reason
+                )
+            end
+        end
+        return ProtocolTestReport(scope = scope, results = results)
     end
 end

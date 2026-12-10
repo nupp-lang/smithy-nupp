@@ -1,0 +1,188 @@
+--[[
+A test-only HttpBindingFactory for the oracle: the body-only binding of the
+core design's D4. No binding code exists before the segment, so it writes and
+reads the JSON body and nothing else. A case that exercises an HTTP binding
+trait fails under it, which the oracle lists in expectedFailures.
+]]
+module oraclehelpers.binding
+
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const codec = require("smithy.codec")
+const protocol = require("smithy.protocol")
+
+-- The traits that put a member somewhere other than the JSON body.
+const LOCATIONS = {
+    "smithy.api#httpHeader", "smithy.api#httpPrefixHeaders", "smithy.api#httpQuery",
+    "smithy.api#httpQueryParams", "smithy.api#httpLabel", "smithy.api#httpPayload",
+    "smithy.api#httpResponseCode",
+}
+
+--- Returns the name, without its namespace, of the first HTTP binding trait
+--- the member has, or nil when it belongs to the body.
+export function location(member: schema.Schema): string?
+    for _, trait in ipairs(LOCATIONS) do
+        if member.traits:has(trait) then
+            return trait:sub(#"smithy.api#" + 1)
+        end
+    end
+    return nil
+end
+
+local function bodytext(body: http.HttpBody): string
+    if body is http.ByteBody and body:length() > 0 then
+        const reader = body:reader()
+        const text = reader:read(body:length()) ?? ""
+        reader:close()
+        return text
+    end
+    return ""
+end
+
+-- Reads a value through the codec deserializer as plain Lua values, by
+-- schema: a blob is its bytes, a timestamp its epoch seconds, and a null
+-- structure member is left out, as a client does.
+local readplain: function(d: schema.ShapeDeserializer, target: schema.Schema): any = function(_: schema.ShapeDeserializer, _: schema.Schema): any
+    return nil
+end
+
+local record Fields is schema.StructMemberConsumer<{[string]: any}>
+    function accept(self, state: {[string]: any}, member: schema.MemberSchema, d: schema.ShapeDeserializer): nil
+        if d:isNull() then
+            d:readNull()
+        elseif location(member) == nil then
+            state[member.name] = readplain(d, member)
+        end
+        return nil
+    end
+
+    function unknownMember(self, _: {[string]: any}, _: string): nil
+        return nil
+    end
+end
+
+local record Items is schema.ListMemberConsumer<{any}>
+    @readonly element: schema.Schema
+
+    function accept(self, state: {any}, d: schema.ShapeDeserializer): nil
+        if d:isNull() then
+            d:readNull()
+            state[#state + 1] = serde.json.NULL
+        else
+            state[#state + 1] = readplain(d, self.element)
+        end
+        return nil
+    end
+end
+
+local record Entries is schema.MapMemberConsumer<{[string]: any}>
+    @readonly element: schema.Schema
+
+    function accept(self, state: {[string]: any}, key: string, d: schema.ShapeDeserializer): nil
+        if d:isNull() then
+            d:readNull()
+            state[key] = serde.json.NULL
+        else
+            state[key] = readplain(d, self.element)
+        end
+        return nil
+    end
+end
+
+readplain = function(d: schema.ShapeDeserializer, target: schema.Schema): any
+    const kind = target.kind
+    if kind == "structure" or kind == "union" then
+        const out: {[string]: any} = {}
+        d:readStruct(target, out, Fields())
+        return out
+    elseif kind == "list" then
+        const out: {any} = {}
+        d:readList(target, out, Items(element = target.members[1]))
+        return serde.json.asarray(out)
+    elseif kind == "map" then
+        const out: {[string]: any} = {}
+        d:readStringMap(target, out, Entries(element = target.members[2]))
+        return out
+    elseif kind == "boolean" then
+        return d:readBoolean(target)
+    elseif kind == "byte" then
+        return d:readByte(target)
+    elseif kind == "short" then
+        return d:readShort(target)
+    elseif kind == "integer" or kind == "intEnum" then
+        return d:readInteger(target)
+    elseif kind == "long" then
+        return d:readLong(target)
+    elseif kind == "float" or kind == "double" then
+        return d:readDouble(target)
+    elseif kind == "blob" then
+        return d:readBlob(target)
+    elseif kind == "timestamp" then
+        return d:readTimestamp(target)
+    end
+    return d:readString(target)
+end
+
+--- The body-only binding. serializeRequest takes the method and URI from the
+--- operation's smithy.api#http trait, expands no label, and writes every input
+--- member with no HTTP binding trait as the JSON body, with no body when the
+--- structure has none. deserializeResponse reads the JSON body into the
+--- target's members with no HTTP binding trait and ignores headers and status.
+export record BodyOnlyBinding is protocol.HttpBindingFactory
+    @readonly loaded: model.Model
+
+    function serializeRequest(self, operation: schema.OperationSchema, input: schema.SerializableShape, json: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, protocol.ProtocolError?)
+        const shape = self.loaded:shape(operation.id)
+        const rule = shape ~= nil and shape.traits:get("smithy.api#http") or nil
+        if rule == nil then
+            return nil, protocol.ProtocolError(reason = "the operation has no http trait")
+        end
+        const value = input as schema.Document
+        const body: {[string]: schema.Document} = {}
+        local present = false
+        for _, name in ipairs(value:getMemberNames()) do
+            const member = operation.input:member(name)
+            if member ~= nil and location(member) == nil then
+                present = true
+                const item = value:getMember(name)
+                if item ~= nil then
+                    body[name] = item
+                end
+            end
+        end
+        const builder = http.HttpRequestBuilder(rule.method as string, io.URI.of("https://relative.invalid") as io.URI)
+        builder:setPath(rule.uri as string)
+        if present then
+            const serializer = json:createSerializer()
+            schema.Document.ofStruct(operation.input, body):serializeContents(serializer)
+            if serializer:failure() ~= nil then
+                return nil, protocol.ProtocolError(reason = "the body does not serialize", cause = serializer:failure())
+            end
+            builder:setBody(http.ByteBody(serializer:output()))
+        end
+        const built = builder:build()
+        if built == nil then
+            return nil, protocol.ProtocolError(reason = "the request does not build")
+        end
+        return built, nil
+    end
+
+    function deserializeResponse(self, target: schema.Schema, response: http.HttpResponse, json: codec.Codec, _: schema.ShapeBuilder<any>?): (any?, protocol.ProtocolError?)
+        const text = bodytext(response.body)
+        if text == "" then
+            return schema.Document.ofStruct(target, {}), nil
+        end
+        const d = json:createDeserializer(text)
+        const raw = readplain(d, target)
+        if d:failure() ~= nil then
+            return nil, protocol.ProtocolError(reason = "body does not parse", cause = d:failure())
+        end
+        const built, violations = schema.Value.construct(target, schema.Document.of(raw), schema.ValueLimits())
+        if built == nil then
+            return nil, protocol.ProtocolError(reason = "body does not match the shape", member = violations[1].path)
+        end
+        return built, nil
+    end
+end

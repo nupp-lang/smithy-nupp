@@ -1,0 +1,8 @@
+module smithy.conformance
+
+local client = require("smithy.client")
+local dynamic = require("smithy.dynamic")
+local aws = require("smithy.aws")
+local transport = require("smithy.transport")
+local codegen = require("smithy.codegen")
+local schema = require("smithy.schema")

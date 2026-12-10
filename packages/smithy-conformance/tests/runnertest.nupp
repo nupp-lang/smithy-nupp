@@ -1,0 +1,290 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const conformance = require("smithy.conformance")
+const binding = require("oraclehelpers.binding")
+const invoker = require("oraclehelpers.invoker")
+const expected = require("oraclehelpers.expected")
+local suite = {}
+
+const CORPUS = "corpus/restjson1.json"
+const SERVICE = "aws.protocoltests.restjson#RestJson"
+const RESTJSON1 = "aws.protocols#restJson1"
+const SKIPPED = "smithy.nupp.conformance#skipped"
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+-- The restJson1 corpus, with the skip reasons it records and the expected
+-- failures the helper computes from it.
+local function realCorpus(): (conformance.ProtocolTestCorpus, conformance.TestFilter)
+    const source = model.ModelSource(label = "restjson1.json", path = CORPUS)
+    const probe = model.ModelAssembler.create(model.LoadOptions(
+        service = id(SERVICE), declaredRoots = {"corpus"}, limits = model.LoadLimits.defaults()
+    )):addSource(source):assemble():unwrap()
+    const skip: {[string]: string} = {}
+    for caseId, reason in pairs(probe.metadata[SKIPPED] as {[string]: string}) do
+        skip[caseId] = reason
+    end
+    const base = conformance.TestFilter(protocols = {id(RESTJSON1)}, skip = skip)
+    const corpus, problem = conformance.ProtocolTestCorpus.load({source}, id(SERVICE), base)
+    test.eq(problem, nil)
+    const failures, disagreed = expected.expectedFailures(corpus as conformance.ProtocolTestCorpus)
+    test.eq(disagreed, nil)
+    return corpus as conformance.ProtocolTestCorpus, conformance.TestFilter(
+        protocols = {id(RESTJSON1)}, skip = skip, expectedFailures = failures as {[string]: string}
+    )
+end
+
+-- One operation, POST /a, with a string member, one request case and one
+-- response case that the body-only binding passes.
+local function inline(): model.ModelSource
+    const request = `[{"id":"Req","protocol":"${RESTJSON1}","method":"POST","uri":"/a","body":"{\\"name\\":\\"x\\"}",`
+        .. `"bodyMediaType":"application/json","headers":{"Content-Type":"application/json"},"params":{"name":"x"}}]`
+    const response = `[{"id":"Res","protocol":"${RESTJSON1}","code":200,"body":"{\\"name\\":\\"y\\"}",`
+        .. `"bodyMediaType":"application/json","params":{"name":"y"}}]`
+    return model.ModelSource(label = "inline.json", text = `{"smithy":"2.0","shapes":{`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}]},`
+        .. `"a#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Input"},"traits":{`
+        .. `"smithy.api#http":{"method":"POST","uri":"/a"},`
+        .. `"smithy.test#httpRequestTests":${request},"smithy.test#httpResponseTests":${response}}},`
+        .. `"a#Input":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}}}}`)
+end
+
+local function inlineCorpus(): conformance.ProtocolTestCorpus
+    const corpus, problem = conformance.ProtocolTestCorpus.load({inline()}, id("a#Service"), conformance.TestFilter(protocols = {id(RESTJSON1)}))
+    test.eq(problem, nil)
+    return corpus as conformance.ProtocolTestCorpus
+end
+
+local function statuses(report: conformance.ProtocolTestReport): string
+    const out: {string} = {}
+    for _, item in ipairs(report.results) do
+        out[#out + 1] = `${item.id}:${item.status}`
+    end
+    return table.concat(out, ",")
+end
+
+function suite.coreRestJson1ScopePassesWhatNeedsNoBinding(): nil
+    const corpus, filter = realCorpus()
+    const report = conformance.ProtocolTestRunner(invoker = invoker.invokerFor(corpus), filter = filter):run("core.restjson1", corpus)
+    test.eq(report.scope, "core.restjson1")
+    for _, item in ipairs(report.results) do
+        if item.status == "FAIL" or item.status == "ERROR" or item.status == "XPASS" then
+            error(`${item.id} ${item.kind}: ${item.status} ${item.reason ?? ""} ${#item.mismatches > 0 and `${item.mismatches[1].part} ${item.mismatches[1].name ?? ""} ${item.mismatches[1].expected} | ${item.mismatches[1].actual}` or ""}`)
+        end
+    end
+    test.eq(report:passed(), true)
+    test.eq(report:count("FAIL"), 0)
+    test.eq(report:count("ERROR"), 0)
+    test.eq(report:count("XPASS"), 0)
+    test.eq(report:count("UNSUPPORTED"), 14)
+    -- The two cases that set the header-bound member are the only ones the
+    -- body-only binding cannot pass: the request and the response of one ID.
+    test.eq(report:count("XFAIL"), 2)
+    test.eq(#report.results, 78)
+    test.eq(report:count("PASS"), 62)
+    for _, item in ipairs(report.results) do
+        if item.status == "XFAIL" then
+            test.eq(item.id, "RestJsonSimpleScalarProperties")
+            test.eq(item.reason, "needs HTTP binding: httpHeader")
+            test.eq(#item.mismatches > 0, true)
+        end
+    end
+end
+
+function suite.reportsIgnoredCasesWithTheirKindAndReason(): nil
+    const corpus, filter = realCorpus()
+    const report = conformance.ProtocolTestRunner(invoker = invoker.invokerFor(corpus), filter = filter):run("core.restjson1", corpus)
+    local kinds: {[string]: string} = {}
+    for _, item in ipairs(report.results) do
+        if item.status == "UNSUPPORTED" then
+            kinds[`${item.id}/${item.kind}`] = item.reason as string
+        end
+    end
+    test.eq(kinds["RestJsonJsonEnums/request"], "shape outside the fixture")
+    test.eq(kinds["RestJsonJsonEnums/response"], "shape outside the fixture")
+    test.eq(kinds["RestJsonRecursiveShapes/request"], "shape outside the fixture")
+    test.eq(kinds["RestJsonInputUnionWithUnitMember/request"], "shape outside the fixture")
+    test.eq(kinds["RestJsonOutputUnionWithUnitMember/response"], "shape outside the fixture")
+    test.eq(kinds["RestJsonGreetingWithErrors/response"], "needs header and body binding of modeled error members (t09b)")
+    test.eq(kinds["RestJsonInvalidGreetingError/error"], "needs header and body binding of modeled error members (t09b)")
+    test.eq(kinds["RestJsonComplexErrorWithNoMessage/error"], "needs header and body binding of modeled error members (t09b)")
+end
+
+function suite.expectedFailuresAreComputedFromTheCorpus(): nil
+    const corpus, filter = realCorpus()
+    local count = 0
+    for caseId, reason in pairs(filter.expectedFailures) do
+        count += 1
+        test.eq(caseId, "RestJsonSimpleScalarProperties")
+        test.eq(reason, "needs HTTP binding: httpHeader")
+    end
+    test.eq(count, 1)
+    -- No member in the body-only cases carries an HTTP binding trait.
+    local scalar = corpus.registry:get(id("aws.protocoltests.restjson#SimpleScalarPropertiesInputOutput")) as schema.Schema
+    test.eq(binding.location(scalar:member("foo") as schema.MemberSchema), "httpHeader")
+    test.eq(binding.location(scalar:member("stringValue") as schema.MemberSchema), nil)
+end
+
+function suite.runsTheInlineCasesThroughTheTestInvoker(): nil
+    const corpus = inlineCorpus()
+    const report = conformance.ProtocolTestRunner(
+        invoker = invoker.invokerFor(corpus), filter = conformance.TestFilter(protocols = {id(RESTJSON1)})
+    ):run("inline", corpus)
+    test.eq(statuses(report), "Req:PASS,Res:PASS")
+    test.eq(report:passed(), true)
+end
+
+function suite.reportsMismatchesAsFail(): nil
+    const corpus = inlineCorpus()
+    -- An invoker that answers with the wrong output fails the response case.
+    const wrong: conformance.OperationInvoker = function(request: conformance.InvocationRequest): conformance.InvocationOutcome
+        const operation = corpus.registry:operation(request.operation) as schema.OperationSchema
+        return conformance.InvocationOutcome(output = schema.Document.ofStruct(operation.output, {name = schema.Document.of("other")}))
+    end
+    const report = conformance.ProtocolTestRunner(invoker = wrong, filter = conformance.TestFilter(protocols = {id(RESTJSON1)})):run("inline", corpus)
+    -- No request was sent, so the request case fails on the count.
+    test.eq(statuses(report), "Req:FAIL,Res:FAIL")
+    test.eq(report.results[1].mismatches[1].name, "requests")
+    test.eq(report.results[2].mismatches[1].name, "name")
+    test.eq(report:passed(), false)
+end
+
+function suite.invokerThatRaisesGivesError(): nil
+    const corpus = inlineCorpus()
+    const seen: {http.HttpTransport} = {}
+    const raising: conformance.OperationInvoker = function(request: conformance.InvocationRequest): conformance.InvocationOutcome
+        error("boom hunter2")
+    end
+    const report = conformance.ProtocolTestRunner(invoker = raising, filter = conformance.TestFilter(protocols = {id(RESTJSON1)})):run("inline", corpus)
+    test.eq(statuses(report), "Req:ERROR,Res:ERROR")
+    -- The error text is not kept.
+    test.eq(report.results[1].reason, "the invoker raised an error")
+    test.eq(report.results[1].mismatches[1], nil)
+    test.eq(report:passed(), false)
+    test.eq(report:count("ERROR"), 2)
+end
+
+function suite.leakedResponseGivesFail(): nil
+    const corpus = inlineCorpus()
+    const real = invoker.invokerFor(corpus)
+    -- Sends the request and keeps the response undisposed.
+    const leaking: conformance.OperationInvoker = function(request: conformance.InvocationRequest): conformance.InvocationOutcome
+        const operation = corpus.registry:operation(request.operation) as schema.OperationSchema
+        const builder = http.HttpRequestBuilder("POST", io.URI.of(request.endpoint) as io.URI)
+        builder:setPath("/a")
+        builder:setBody(http.ByteBody(`{"name":"x"}`))
+        builder:addHeader("Content-Type", "application/json")
+        const sent = request.transport:send(builder:build() as http.HttpRequest, http.TransportOptions())
+        if sent == nil then
+            error("send failed")
+        end
+        return conformance.InvocationOutcome(output = schema.Document.ofStruct(operation.output, {name = schema.Document.of("y")}))
+    end
+    const report = conformance.ProtocolTestRunner(invoker = leaking, filter = conformance.TestFilter(protocols = {id(RESTJSON1)})):run("inline", corpus)
+    test.eq(statuses(report), "Req:FAIL,Res:FAIL")
+    test.eq(report.results[1].mismatches[1].name, "response")
+    test.eq(report.results[1].mismatches[1].actual, "1 live")
+    test.eq(report.results[2].mismatches[1].name, "response")
+    -- The real invoker disposes every response.
+    const clean = conformance.ProtocolTestRunner(invoker = real, filter = conformance.TestFilter(protocols = {id(RESTJSON1)})):run("inline", corpus)
+    test.eq(clean:passed(), true)
+end
+
+function suite.expectedFailureThatPassesGivesXPass(): nil
+    const corpus = inlineCorpus()
+    const filter = conformance.TestFilter(protocols = {id(RESTJSON1)}, expectedFailures = {Req = "needs HTTP binding: httpHeader"})
+    const report = conformance.ProtocolTestRunner(invoker = invoker.invokerFor(corpus), filter = filter):run("inline", corpus)
+    test.eq(statuses(report), "Req:XPASS,Res:PASS")
+    test.eq(report.results[1].reason, "needs HTTP binding: httpHeader")
+    -- An XPASS fails the run.
+    test.eq(report:passed(), false)
+    test.eq(report:count("XPASS"), 1)
+end
+
+function suite.everyTransportIsClosedAfterTheCase(): nil
+    const corpus = inlineCorpus()
+    const lent: {http.HttpTransport} = {}
+    const real = invoker.invokerFor(corpus)
+    const recording: conformance.OperationInvoker = function(request: conformance.InvocationRequest): conformance.InvocationOutcome
+        lent[#lent + 1] = request.transport
+        return real(request)
+    end
+    conformance.ProtocolTestRunner(invoker = recording, filter = conformance.TestFilter(protocols = {id(RESTJSON1)})):run("inline", corpus)
+    test.eq(#lent, 2)
+    -- A closed transport refuses a send, and each case had its own.
+    for _, transport in ipairs(lent) do
+        const builder = http.HttpRequestBuilder("POST", io.URI.of("https://example.com") as io.URI)
+        const _, failure = transport:send(builder:build() as http.HttpRequest, http.TransportOptions())
+        test.eq(failure?.kind, "Closed")
+    end
+end
+
+function suite.requestCaseNeedsExactlyOneRequest(): nil
+    const corpus = inlineCorpus()
+    const twice: conformance.OperationInvoker = function(request: conformance.InvocationRequest): conformance.InvocationOutcome
+        const operation = corpus.registry:operation(request.operation) as schema.OperationSchema
+        for _ = 1, 2 do
+            const builder = http.HttpRequestBuilder("POST", io.URI.of(request.endpoint) as io.URI)
+            builder:setPath("/a")
+            const response = request.transport:send(builder:build() as http.HttpRequest, http.TransportOptions())
+            if response ~= nil then
+                (response as http.HttpResponse):close()
+            end
+        end
+        return conformance.InvocationOutcome(output = schema.Document.ofStruct(operation.output, {name = schema.Document.of("y")}))
+    end
+    const report = conformance.ProtocolTestRunner(invoker = twice, filter = conformance.TestFilter(protocols = {id(RESTJSON1)})):run("inline", corpus)
+    test.eq(report.results[1].status, "FAIL")
+    test.eq(report.results[1].mismatches[1].actual, "2 requests")
+end
+
+function suite.helperFailsWhenTheCasesOfASharedIdDisagree(): nil
+    -- The request case sets a header-bound member and the response case with
+    -- the same ID sets a body member.
+    const request = `[{"id":"Same","protocol":"${RESTJSON1}","method":"POST","uri":"/a","params":{"name":"x"}}]`
+    const response = `[{"id":"Same","protocol":"${RESTJSON1}","code":200,"params":{"name":"y"}}]`
+    const source = model.ModelSource(label = "inline.json", text = `{"smithy":"2.0","shapes":{`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}]},`
+        .. `"a#Op":{"type":"operation","input":{"target":"a#In"},"output":{"target":"a#Out"},"traits":{`
+        .. `"smithy.api#http":{"method":"POST","uri":"/a"},`
+        .. `"smithy.test#httpRequestTests":${request},"smithy.test#httpResponseTests":${response}}},`
+        .. `"a#In":{"type":"structure","members":{"name":{"target":"smithy.api#String","traits":{"smithy.api#httpHeader":"X-Name"}}}},`
+        .. `"a#Out":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}}}}`)
+    const loaded, problem = conformance.ProtocolTestCorpus.load({source}, id("a#Service"), conformance.TestFilter(protocols = {id(RESTJSON1)}))
+    test.eq(problem, nil)
+    const failures, disagreed = expected.expectedFailures(loaded as conformance.ProtocolTestCorpus)
+    test.eq(failures, nil)
+    test.eq(disagreed, "Same")
+    -- An operation URI with a label is an expected failure too.
+    const labeled = model.ModelSource(label = "labeled.json", text = `{"smithy":"2.0","shapes":{`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}]},`
+        .. `"a#Op":{"type":"operation","input":{"target":"a#Out"},"output":{"target":"a#Out"},"traits":{`
+        .. `"smithy.api#http":{"method":"GET","uri":"/a/{name}"},`
+        .. `"smithy.test#httpResponseTests":${response}}},`
+        .. `"a#Out":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}}}}`)
+    const second = conformance.ProtocolTestCorpus.load({labeled}, id("a#Service"), conformance.TestFilter(protocols = {id(RESTJSON1)}))
+    const labels = expected.expectedFailures(second as conformance.ProtocolTestCorpus)
+    test.eq((labels as {[string]: string}).Same, "needs HTTP binding: httpLabel")
+end
+
+function suite.reportCountsByStatus(): nil
+    const report = conformance.ProtocolTestReport(scope = "s", results = {
+        conformance.ProtocolTestResult(id = "a", kind = "request", operation = id("a#Op"), status = "PASS"),
+        conformance.ProtocolTestResult(id = "b", kind = "response", operation = id("a#Op"), status = "XFAIL"),
+        conformance.ProtocolTestResult(id = "c", kind = "error", operation = id("a#Op"), status = "UNSUPPORTED"),
+    })
+    test.eq(report:count("PASS"), 1)
+    test.eq(report:count("XFAIL"), 1)
+    test.eq(report:count("FAIL"), 0)
+    test.eq(report:passed(), true)
+    const failing = conformance.ProtocolTestReport(scope = "s", results = {
+        conformance.ProtocolTestResult(id = "a", kind = "request", operation = id("a#Op"), status = "XPASS"),
+    })
+    test.eq(failing:passed(), false)
+end
+
+return suite
