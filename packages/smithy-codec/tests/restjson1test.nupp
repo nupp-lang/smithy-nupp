@@ -108,7 +108,7 @@ end
 
 local function restjson1(): (protocol.RestJson1Protocol, schema.SchemaRegistry)
     const built = registry()
-    return protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonPolicy()), Bindings()), built
+    return protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonSettings()), Bindings()), built
 end
 
 local function response(status: integer, headers: {{string}}, body: string): http.HttpResponse
@@ -200,7 +200,7 @@ function suite.testErrorBodyParseFailure(): nil
     test.eq(empty?.parseError, nil)
     -- A body past maxBodyBytes fails with the header code kept.
     const small = protocol.HttpErrorDeserializer(
-        codec = codec.JsonCodec.new(codec.JsonPolicy()), headerErrorExtractor = protocol.AmznErrorHeaderExtractor(), maxBodyBytes = 4
+        codec = codec.JsonCodec.new(codec.JsonSettings()), headerErrorExtractor = protocol.AmznErrorHeaderExtractor(), maxBodyBytes = 4
     )
     const big = small:createError(operation, response(500, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":"gone"}`), Bindings())
     test.eq(big.parseError?.reason, "error body exceeds maxBodyBytes")

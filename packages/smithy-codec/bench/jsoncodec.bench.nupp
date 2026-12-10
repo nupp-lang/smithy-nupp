@@ -8,7 +8,7 @@ local bench = debug.bench
 local type Invocation = debug.bench.Invocation
 
 const SLICE = "../../services/slice/model/slice.json"
-const JSON = codec.JsonCodec.new(codec.JsonPolicy())
+const JSON = codec.JsonCodec.new(codec.JsonSettings())
 
 local record Payload
     output: schema.Schema

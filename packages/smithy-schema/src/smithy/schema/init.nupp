@@ -15,6 +15,7 @@ const typeregistry = require("smithy.schema.typeregistry")
 const value = require("smithy.schema.value")
 const document = require("smithy.schema.document")
 const traits = require("smithy.schema.traits")
+const apioperation = require("smithy.schema.apioperation")
 
 export type Schema = schema.Schema
 export type MemberSchema = schema.MemberSchema
@@ -49,6 +50,8 @@ export const Document = document.Documents
 export type TypeRegistry = typeregistry.TypeRegistry
 export const TypeRegistry = typeregistry.TypeRegistry
 export type TypeRegistryBuilder = typeregistry.TypeRegistryBuilder
+export type ApiOperation = apioperation.ApiOperation
+export type ApiService = apioperation.ApiService
 export type TraitKey<T> = traits.TraitKey<T>
 export const TraitKey = traits.TraitKey
 export const TraitKeys = traits.TraitKeys

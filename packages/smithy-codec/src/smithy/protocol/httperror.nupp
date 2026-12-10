@@ -121,7 +121,7 @@ export record HttpErrorDeserializer
     @readonly errorPayloadParser: ErrorPayloadParser? = nil
     --- nil is x-amzn-requestid.
     @readonly requestIdHeader: string? = nil
-    --- nil is 16777216, the JsonPolicy default.
+    --- nil is 16777216, the JsonSettings default.
     @readonly maxBodyBytes: integer? = nil
 
     --- Reads the body in full and closes it, then finds the error code, the

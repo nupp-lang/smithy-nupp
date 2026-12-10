@@ -5,7 +5,7 @@ no call returns with transport capacity held.
 module smithy.http.response
 
 const {type Headers} = require("smithy.http.headers")
-const {type HttpBody, type StreamBody} = require("smithy.http.body")
+const {type HttpBody, type ByteBody, type StreamBody, type EmptyBody} = require("smithy.http.body")
 const {type TransferState} = require("smithy.http.transfer")
 
 --- close releases a fully read body; drain reads and drops at most the drain
@@ -54,7 +54,16 @@ export record HttpResponse
                 reader:close()
             end
         end
-        body:close()
+        -- Narrowed one kind at a time: the pinned compiler refuses a method
+        -- call on the HttpBody union when smithy-conformance compiles this
+        -- module (NUPP2005).
+        if body is ByteBody then
+            body:close()
+        elseif body is StreamBody then
+            body:close()
+        elseif body is EmptyBody then
+            body:close()
+        end
         const notify = self.onDispose
         if notify ~= nil then
             notify()

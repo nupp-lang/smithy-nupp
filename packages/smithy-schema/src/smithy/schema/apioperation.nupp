@@ -11,7 +11,21 @@ module smithy.schema.apioperation
 const model = require("smithy.model")
 const {type Schema, type MemberSchema} = require("smithy.schema.schema")
 const {type ShapeBuilder} = require("smithy.schema.serialization")
+const {TraitKeys} = require("smithy.schema.traits")
 const {type TypeRegistry} = require("smithy.schema.typeregistry")
+
+const IDEMPOTENCY_TOKEN = "smithy.api#idempotencyToken"
+
+-- The first member of a structure whose own traits or target carry
+-- smithy.api#streaming, as smithy-java finds the stream member.
+local function streamMember(container: Schema): MemberSchema?
+    for _, member in ipairs(container.members) do
+        if member:hasTrait(TraitKeys.streaming) then
+            return member
+        end
+    end
+    return nil
+end
 
 --- A service: its schema, whose traits carry protocols, auth and endpoint
 --- rules.
@@ -45,26 +59,27 @@ export interface ApiOperation
     outputBuilder: function(self): ShapeBuilder<any>
 
     --- The operation's shape name.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-api-operation" until that task lands.
     function name(self): string
-        error("unimplemented: smithy-nupp-rewrite-core-api-operation")
+        return self:schema().id.name
     end
 
     --- The input member with smithy.api#idempotencyToken, or nil.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-api-operation" until that task lands.
     function idempotencyTokenMember(self): MemberSchema?
-        error("unimplemented: smithy-nupp-rewrite-core-api-operation")
+        for _, member in ipairs(self:inputSchema().members) do
+            if member.traits:has(IDEMPOTENCY_TOKEN) then
+                return member
+            end
+        end
+        return nil
     end
 
     --- The input member with smithy.api#streaming, or nil.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-api-operation" until that task lands.
     function inputStreamMember(self): MemberSchema?
-        error("unimplemented: smithy-nupp-rewrite-core-api-operation")
+        return streamMember(self:inputSchema())
     end
 
     --- The output member with smithy.api#streaming, or nil.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-api-operation" until that task lands.
     function outputStreamMember(self): MemberSchema?
-        error("unimplemented: smithy-nupp-rewrite-core-api-operation")
+        return streamMember(self:outputSchema())
     end
 end

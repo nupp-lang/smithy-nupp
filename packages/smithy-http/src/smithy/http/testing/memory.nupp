@@ -6,7 +6,7 @@ module smithy.http.testing.memory
 
 const {Headers} = require("smithy.http.headers")
 const {ByteBody, EmptyBody} = require("smithy.http.body")
-const {type HttpBody} = require("smithy.http.body")
+const {type HttpBody, type ByteBody, type StreamBody, type EmptyBody} = require("smithy.http.body")
 const {type HttpRequest} = require("smithy.http.request")
 const {HttpResponse} = require("smithy.http.response")
 const {type HttpResponse} = require("smithy.http.response")
@@ -55,7 +55,16 @@ export record InMemoryTransport is HttpTransport
                 cause = `no scripted exchange for request ${index}`
             )
         end
-        const replayable = request.body:replayable()
+        -- Narrowed one kind at a time, as HttpResponse:dispose does.
+        const sentBody = request.body
+        local replayable = false
+        if sentBody is ByteBody then
+            replayable = sentBody:replayable()
+        elseif sentBody is StreamBody then
+            replayable = sentBody:replayable()
+        elseif sentBody is EmptyBody then
+            replayable = sentBody:replayable()
+        end
         const kind = exchange.error
         if kind ~= nil then
             return nil, TransportError(kind = kind, transfer = TransferState.at(exchange.stage, replayable), host = host, cause = nil)

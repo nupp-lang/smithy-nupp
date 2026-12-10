@@ -22,7 +22,7 @@ local record NoBindings is protocol.HttpBindingFactory
 end
 
 local function restjson1(): protocol.ClientProtocol
-    return protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonPolicy()), NoBindings())
+    return protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonSettings()), NoBindings())
 end
 
 function suite.testSelectFirstSupported(): nil

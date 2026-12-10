@@ -1,0 +1,147 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+local suite = {}
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+local function traits(values: {[string]: any}): model.TraitMap
+    const order: {string} = {}
+    for key in pairs(values) do
+        order[#order + 1] = key
+    end
+    table.sort(order)
+    return model.TraitMap(order = order, values = values)
+end
+
+local function shape(name: string, kind: string, members: {schema.MemberDescriptor}, own: {[string]: any}?, operation: schema.OperationDescriptor?): schema.SchemaDescriptor
+    return schema.SchemaDescriptor(id = id(name), kind = kind, traits = traits(own ?? {}), members = members, operation = operation)
+end
+
+local function member(name: string, target: string, own: {[string]: any}?): schema.MemberDescriptor
+    return schema.MemberDescriptor(name = name, target = id(target), traits = traits(own ?? {}))
+end
+
+-- Two operations: a#Put has a token and a streaming input member, and a#Get
+-- has a streaming output member, whose target carries smithy.api#streaming.
+local function registry(): schema.SchemaRegistry
+    const built, problem = schema.SchemaRegistry.build({
+        shape("smithy.api#Unit", "structure", {}),
+        shape("a#Str", "string", {}),
+        shape("a#Body", "blob", {}, {["smithy.api#streaming"] = {}}),
+        shape("a#PutInput", "structure", {
+            member("name", "a#Str"),
+            member("token", "a#Str", {["smithy.api#idempotencyToken"] = {}}),
+            member("data", "a#Body"),
+        }),
+        shape("a#GetOutput", "structure", {
+            member("name", "a#Str"),
+            member("data", "a#Body"),
+        }),
+        shape("a#Plain", "structure", {member("name", "a#Str")}),
+        shape("a#Put", "operation", {}, {}, schema.OperationDescriptor(
+            input = id("a#PutInput"), output = id("a#Plain"), errors = {}, service = id("a#Service"), auth = {}, endpointRules = nil
+        )),
+        shape("a#Get", "operation", {}, {}, schema.OperationDescriptor(
+            input = id("a#Plain"), output = id("a#GetOutput"), errors = {}, service = id("a#Service"), auth = {}, endpointRules = nil
+        )),
+    })
+    test.eq(problem, nil)
+    return built as schema.SchemaRegistry
+end
+
+-- A test-only ApiOperation over a landed OperationSchema; it implements the
+-- abstract methods and inherits the four defaults.
+local record TestService is schema.ApiService
+    @readonly shape: schema.Schema
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+end
+
+local record TestOperation is schema.ApiOperation
+    @readonly operation: schema.OperationSchema
+    @readonly own: schema.Schema
+    @readonly registry: schema.TypeRegistry
+
+    function schema(self): schema.Schema
+        return self.own
+    end
+
+    function inputSchema(self): schema.Schema
+        return self.operation.input
+    end
+
+    function outputSchema(self): schema.Schema
+        return self.operation.output
+    end
+
+    function errorSchemas(self): {schema.Schema}
+        return self.operation.errors
+    end
+
+    function errorRegistry(self): schema.TypeRegistry
+        return self.registry
+    end
+
+    function effectiveAuthSchemes(self): {model.ShapeId}
+        return self.operation.auth
+    end
+
+    function service(self): schema.ApiService
+        return TestService(shape = self.own)
+    end
+
+    function inputBuilder(self): schema.ShapeBuilder<any>
+        error("not used")
+    end
+
+    function outputBuilder(self): schema.ShapeBuilder<any>
+        error("not used")
+    end
+end
+
+local function operation(built: schema.SchemaRegistry, name: string): schema.ApiOperation
+    return TestOperation(
+        operation = built:operation(id(name)) as schema.OperationSchema,
+        own = built:get(id(name)) as schema.Schema,
+        registry = schema.TypeRegistry.builder():build()
+    )
+end
+
+function suite.nameIsTheOperationShapeName(): nil
+    const built = registry()
+    test.eq(operation(built, "a#Put"):name(), "Put")
+    test.eq(operation(built, "a#Get"):name(), "Get")
+end
+
+function suite.idempotencyTokenMemberFindsTheTrait(): nil
+    const built = registry()
+    const found = operation(built, "a#Put"):idempotencyTokenMember()
+    test.eq((found as schema.MemberSchema).name, "token")
+    test.eq(operation(built, "a#Get"):idempotencyTokenMember(), nil)
+end
+
+function suite.streamMembersFindTheTrait(): nil
+    const built = registry()
+    -- The streaming trait sits on the member's target, as Smithy puts it.
+    test.eq((operation(built, "a#Put"):inputStreamMember() as schema.MemberSchema).name, "data")
+    test.eq(operation(built, "a#Put"):outputStreamMember(), nil)
+    test.eq(operation(built, "a#Get"):inputStreamMember(), nil)
+    test.eq((operation(built, "a#Get"):outputStreamMember() as schema.MemberSchema).name, "data")
+end
+
+function suite.operationSchemaKeepsItsLandedFields(): nil
+    const built = registry()
+    const landed = built:operation(id("a#Put")) as schema.OperationSchema
+    test.eq(landed.id:tostring(), "a#Put")
+    test.eq(landed.input.id:tostring(), "a#PutInput")
+    test.eq(landed.output.id:tostring(), "a#Plain")
+    test.eq(#landed.errors, 0)
+    test.eq(landed.service:tostring(), "a#Service")
+end
+
+return suite
