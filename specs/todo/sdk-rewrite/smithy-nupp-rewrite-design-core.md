@@ -109,8 +109,8 @@ member path and never a value; unknown union members keep `$unknown`; and
 `scripts/bootstrap.sh` generates every package `nupp.lua`; this PR gives
 `smithy-conformance` the source roots `smithy-model`, `smithy-schema` and
 `smithy-http`, and `scripts/test-bootstrap.sh` expects them. `casestest.nupp` exists so the package's `test` command has a case to run
-while the other bodies are stubs; the corpus task replaces it with its own
-tests. The `ApiOperation`, `SchemaGuidedDocumentBuilder` and `JsonSettings` modules are
+while the other bodies are stubs; the corpus task adds `corpustest.nupp` beside
+it, and the `rewrite-docs` check needs `casestest.nupp` to stay. The `ApiOperation`, `SchemaGuidedDocumentBuilder` and `JsonSettings` modules are
 not exported from their package `init.nupp` until their tasks wire them,
 and `smithy.protocol.errorfactory` sits in a module no package root
 exports, so the landed `surface.json` files of `smithy-schema` and
@@ -140,7 +140,12 @@ form `smithy-lang/smithy` publishes them in. Its cases come from
 `packages/smithy-codec/tests/fixtures/restjson1.json`, whose `source` names
 `smithy-lang/smithy` at `e346e442ca51d3674b71639b5665bd2cc7d83c62`; the 16
 cases that fixture lists under `skipped` become `TestFilter.skip` entries
-with the same reasons. The fixture keeps only `params`, `body` and `code`
+with the same reasons. The corpus holds those 16 cases too, with the shapes
+they name, so each can be reported; it records the source commit and the
+reasons in the model's metadata, under `smithy.nupp.conformance#source` and
+`smithy.nupp.conformance#skipped`, a map from case ID to reason that the
+runner's scope reads to build `filter.skip`. Two of the 16 are `server-only`,
+which step 5 below drops, so 14 are reported. The fixture keeps only `params`, `body` and `code`
 for its request and response cases, so the corpus task copies each case's
 `method`, `uri`, `queryParams`, `headers` and `bodyMediaType` from the
 upstream file its `source.path` names at that commit, and keeps upstream
@@ -153,6 +158,12 @@ upstream file its `source.path` names at that commit, and keeps upstream
 `assertDocumentEquals`, `assertRequestMatches` and `assertResponseMatches`,
 the roles of Smithy-Java's `Assertions` and `ComparisonUtils`. Each returns
 a list of mismatches, empty on a match, instead of throwing.
+`assertUriEquals` follows the Smithy compliance-test spec where Smithy-Java's
+differs: `queryParams` applies no constraint on additional query parameters,
+so each listed parameter must be present with its value and others are
+allowed, where Smithy-Java requires the whole query to equal the list. A
+case that must forbid or require a parameter says so with `forbidQueryParams`
+and `requireQueryParams`.
 
 ### D4 Oracle runner and invoker boundary
 
@@ -186,7 +197,12 @@ A case passes under these rules only when it exercises no HTTP binding
 trait. So the runner task's test filter lists in `expectedFailures`, with
 the reason `needs HTTP binding: <trait>`, exactly the cases whose `params`
 set a member with one of those traits or whose operation URI has a label;
-the helper computes that list from the corpus, never by hand. The run then
+the helper computes that list from the corpus, never by hand. `skip` and
+`expectedFailures` are keyed by case ID alone, so an ID that a request case
+and a response case share applies to both; the helper computes the list per
+case and fails its own test when the two cases of a shared ID disagree. The
+12 shared pairs of the corpus set the same `params` on the same shape, so
+they agree. The run then
 reports those cases `XFAIL` and every other case `PASS`, and an `XPASS`
 fails it. The segment and binding designs remove the list when the real
 binding lands. `RestJson1Protocol` builds its own `HttpBindingErrorFactory`
@@ -560,11 +576,17 @@ longer exports `JsonPolicy`.
    required member or a wrong JSON type fails with `kind = "trait"` and the
    entry's `id`.
 4. Construct `params` with `Value.construct` against the input, output or
-   error schema; a validation error fails with `kind = "trait"`.
+   error schema, after replacing each string `"NaN"`, `"Infinity"` or
+   `"-Infinity"` at a float or double position with that number, as
+   smithy-java's `ProtocolTestDocument` does, since `Value.construct`
+   accepts only numbers there; a validation error fails with
+   `kind = "trait"`.
 5. Drop entries whose `appliesTo` is `"server"`. Keep an entry whose
    protocol is not in `filter.protocols`, or whose ID is in `filter.skip`,
-   as an `IgnoredTestCase` with its reason; fail on a case ID seen twice
-   with `kind = "duplicate-id"`.
+   as an `IgnoredTestCase` with its reason; fail on a request case ID seen
+   twice, or a response or error case ID seen twice, with
+   `kind = "duplicate-id"`. A request case and a response case may share an
+   ID, as 12 pairs in the fixture do.
 
 `ProtocolTestRunner:run(scope, corpus)`, for each operation, then each
 case in trait order:
@@ -728,7 +750,7 @@ posted on #27; the protocol placement of §D8 already merged in #55.
 | restJson1 request serialization | `smithy-lang/smithy` restJson1 `httpRequestTests` at `e346e442ca51d3674b71639b5665bd2cc7d83c62` | the 26 request cases of `packages/smithy-codec/tests/fixtures/restjson1.json`, scope `core.restjson1` |
 | restJson1 response parsing | the same source's `httpResponseTests` | the 27 response cases, scope `core.restjson1` |
 | restJson1 modeled errors | the same source's error `httpResponseTests` | the 11 error cases, scope `core.restjson1` |
-| Skipped cases | the fixture's `skipped` list | 16 cases, reported `UNSUPPORTED` with their recorded reasons |
+| Skipped cases | the fixture's `skipped` list | 14 cases, reported `UNSUPPORTED` with their recorded reasons; the 2 `server-only` entries are dropped by §D2 step 5 |
 
 Wire details these cases pin, such as header list joining, timestamp
 formats and JSON member names, are left to the cases. The segment's
@@ -814,7 +836,7 @@ PRs: split
       - It changes no other package; rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-core-oracle-runner` Run protocol test cases through an injected invoker (AR3, AR4, AR6, AR8, §D4)
     - `ProtocolTestRunner:run`, `ProtocolTestReport:count` and `ProtocolTestReport:passed` replace their stub bodies with the D4 algorithm, keeping every stub signature.
-    - `packages/smithy-conformance/tests/helpers/` holds the D4 body-only `HttpBindingFactory` and a test-only invoker over `RestJson1Protocol`, that binding and `InMemoryTransport`, and computes `expectedFailures` from the corpus by the D4 rule; `scripts/bootstrap.sh` gives `smithy-conformance` those helpers and the `smithy-endpoints` and `smithy-codec` sources as test roots.
+    - `packages/smithy-conformance/tests/helpers/` holds the D4 body-only `HttpBindingFactory` and a test-only invoker over `RestJson1Protocol`, that binding and `InMemoryTransport`, and computes `expectedFailures` from the corpus by the D4 rule, failing its own test when the request and response cases of a shared ID disagree; `scripts/bootstrap.sh` gives `smithy-conformance` those helpers and the `smithy-endpoints` and `smithy-codec` sources as test roots.
     - Scope `core.restjson1` reports `PASS` for every case that exercises no HTTP binding trait and `XFAIL` with its trait for the rest, and no `FAIL`, `ERROR` or `XPASS`.
     - Tests prove the `ERROR`, leaked-response `FAIL`, `XPASS` and single-close cases in `## Tests`.
     - `packages/smithy-compat/src/smithy/compat/boundaries.nupp` forbids `smithy.conformance` from importing `smithy.client`, `smithy.dynamic`, `smithy.aws`, `smithy.transport` and `smithy.codegen`, with a boundary test fixture; the compat `verify` command and `sh scripts/pkg.sh smithy-compat test` pass.
