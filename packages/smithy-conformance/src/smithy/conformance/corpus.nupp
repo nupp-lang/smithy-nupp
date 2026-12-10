@@ -9,7 +9,8 @@ module smithy.conformance.corpus
 
 const model = require("smithy.model")
 const schema = require("smithy.schema")
-const {type HttpTestOperation} = require("smithy.conformance.cases")
+const {type HttpRequestTestCase, type HttpResponseTestCase, type IgnoredTestCase, type HttpTestOperation} = require("smithy.conformance.cases")
+const {HttpRequestTestCase, HttpResponseTestCase, IgnoredTestCase, HttpTestOperation} = require("smithy.conformance.cases")
 
 --- Which cases run, as smithy-java's TestFilter: a case runs when its
 --- protocol is in protocols, its ID is not in skip, and, when only is
@@ -33,6 +34,286 @@ export record CorpusError
     @readonly message: string
 end
 
+const REQUEST_TESTS = "smithy.test#httpRequestTests"
+const RESPONSE_TESTS = "smithy.test#httpResponseTests"
+
+-- The reason a case outside filter.protocols is kept with.
+const PROTOCOL_REASON = "protocol not selected"
+
+local function fail(kind: "model" | "trait" | "shape" | "duplicate-id", source: string, caseId: string?, message: string): CorpusError
+    return CorpusError(kind = kind, source = source, caseId = caseId, message = message)
+end
+
+local function isobject(value: any): boolean
+    return type(value) == "table" and value ~= serde.json.NULL and not serde.json.isarray(value)
+end
+
+local function isarray(value: any): boolean
+    return type(value) == "table" and value ~= serde.json.NULL and serde.json.isarray(value)
+end
+
+-- Reads an optional or required string member; the second result is the problem.
+local function readstring(entry: any, name: string, required: boolean): (string?, string?)
+    const value = entry[name]
+    if value == nil then
+        if required then
+            return nil, `missing member ${name}`
+        end
+        return nil, nil
+    end
+    if type(value) ~= "string" then
+        return nil, `member ${name} is not a string`
+    end
+    return value as string, nil
+end
+
+local function readinteger(entry: any, name: string, required: boolean): (integer?, string?)
+    const value = entry[name]
+    if value == nil then
+        if required then
+            return nil, `missing member ${name}`
+        end
+        return nil, nil
+    end
+    if math.type(value) ~= "integer" then
+        return nil, `member ${name} is not an integer`
+    end
+    return value as integer, nil
+end
+
+local function readlist(entry: any, name: string): ({string}, string?)
+    const out: {string} = {}
+    const value = entry[name]
+    if value == nil then
+        return out, nil
+    end
+    if not isarray(value) then
+        return out, `member ${name} is not a list`
+    end
+    for _, item in ipairs(value as {any}) do
+        if type(item) ~= "string" then
+            return out, `member ${name} holds a value that is not a string`
+        end
+        out[#out + 1] = item as string
+    end
+    return out, nil
+end
+
+local function readmap(entry: any, name: string): ({[string]: string}, string?)
+    const out: {[string]: string} = {}
+    const value = entry[name]
+    if value == nil then
+        return out, nil
+    end
+    if not isobject(value) then
+        return out, `member ${name} is not a map`
+    end
+    for key, item in pairs(value as {[any]: any}) do
+        if type(key) ~= "string" or type(item) ~= "string" then
+            return out, `member ${name} holds a value that is not a string`
+        end
+        out[key as string] = item as string
+    end
+    return out, nil
+end
+
+local function readapplies(entry: any): ("client" | "server" | nil, string?)
+    const value, problem = readstring(entry, "appliesTo", false)
+    if problem ~= nil then
+        return nil, problem
+    end
+    if value == nil or value == "client" then
+        return value as "client"?, nil
+    elseif value == "server" then
+        return "server", nil
+    end
+    return nil, "member appliesTo is not client or server"
+end
+
+local function readprotocol(entry: any): (model.ShapeId?, string?)
+    const text, problem = readstring(entry, "protocol", true)
+    if text == nil then
+        return nil, problem
+    end
+    const id = model.ShapeId.parse(text as string)
+    if id == nil then
+        return nil, "member protocol is not a shape ID"
+    end
+    return id, nil
+end
+
+-- The JSON strings Smithy protocol tests write for a float or double that has
+-- no JSON number form.
+const NONFINITE: {[string]: number} = {NaN = 0 / 0, Infinity = math.huge, ["-Infinity"] = -math.huge}
+
+-- Returns raw with each such string at a float or double position replaced by
+-- its number, walking by target as smithy-java's ProtocolTestDocument does.
+-- raw is shared trait data, so nothing in it changes: collections are copied.
+local function normalize(raw: any, target: schema.Schema): any
+    const kind = target.kind
+    if type(raw) == "string" then
+        if kind == "float" or kind == "double" then
+            return NONFINITE[raw as string] ?? raw
+        end
+        return raw
+    end
+    if isarray(raw) and kind == "list" then
+        const element = (target.members[1] as schema.MemberSchema).target
+        const items: {any} = {}
+        for index, item in ipairs(raw as {any}) do
+            items[index] = normalize(item, element)
+        end
+        return serde.json.asarray(items)
+    end
+    if isobject(raw) and (kind == "structure" or kind == "union" or kind == "map") then
+        const out: {[string]: any} = {}
+        for key, item in pairs(raw as {[any]: any}) do
+            local member: schema.MemberSchema? = nil
+            if kind == "map" then
+                member = target.members[2]
+            else
+                member = target:member(key as string)
+            end
+            if member ~= nil then
+                out[key as string] = normalize(item, member.target)
+            else
+                out[key as string] = item
+            end
+        end
+        return out
+    end
+    return raw
+end
+
+-- Builds the params Document against target; an absent params is empty.
+local function readparams(entry: any, target: schema.Schema): (schema.Document?, string?)
+    const raw: any = entry.params ?? serde.json.decodevalue("{}", serde.json.NULL)
+    if not isobject(raw) then
+        return nil, "member params is not an object"
+    end
+    const built, violations = schema.Value.construct(target, schema.Document.of(normalize(raw, target)), schema.ValueLimits())
+    if built == nil then
+        return nil, `params do not match ${target.id:tostring()}: ${violations[1].path} ${violations[1].message}`
+    end
+    return built, nil
+end
+
+-- The first problem found in one trait entry, as a trait CorpusError.
+local function readrequest(entry: any, target: schema.Schema, source: string): (HttpRequestTestCase?, CorpusError?)
+    if not isobject(entry) then
+        return nil, fail("trait", source, nil, "a test entry is not an object")
+    end
+    const id, idProblem = readstring(entry, "id", true)
+    if id == nil then
+        return nil, fail("trait", source, nil, idProblem as string)
+    end
+    const protocol, protocolProblem = readprotocol(entry)
+    const method, methodProblem = readstring(entry, "method", true)
+    const uri, uriProblem = readstring(entry, "uri", true)
+    const host, hostProblem = readstring(entry, "host", false)
+    const resolvedHost, resolvedProblem = readstring(entry, "resolvedHost", false)
+    const queryParams, queryProblem = readlist(entry, "queryParams")
+    const forbidQuery, forbidQueryProblem = readlist(entry, "forbidQueryParams")
+    const requireQuery, requireQueryProblem = readlist(entry, "requireQueryParams")
+    const headers, headersProblem = readmap(entry, "headers")
+    const forbidHeaders, forbidHeadersProblem = readlist(entry, "forbidHeaders")
+    const requireHeaders, requireHeadersProblem = readlist(entry, "requireHeaders")
+    const body, bodyProblem = readstring(entry, "body", false)
+    const mediaType, mediaProblem = readstring(entry, "bodyMediaType", false)
+    const tags, tagsProblem = readlist(entry, "tags")
+    const applies, appliesProblem = readapplies(entry)
+    const problem = protocolProblem ?? methodProblem ?? uriProblem ?? hostProblem ?? resolvedProblem
+        ?? queryProblem ?? forbidQueryProblem ?? requireQueryProblem ?? headersProblem
+        ?? forbidHeadersProblem ?? requireHeadersProblem ?? bodyProblem ?? mediaProblem
+        ?? tagsProblem ?? appliesProblem
+    if problem ~= nil then
+        return nil, fail("trait", source, id, problem)
+    end
+    const params, paramsProblem = readparams(entry, target)
+    if params == nil then
+        return nil, fail("trait", source, id, paramsProblem as string)
+    end
+    return HttpRequestTestCase(
+        id = id, protocol = protocol as model.ShapeId, method = method as string, uri = uri as string,
+        host = host, resolvedHost = resolvedHost, queryParams = queryParams,
+        forbidQueryParams = forbidQuery, requireQueryParams = requireQuery, headers = headers,
+        forbidHeaders = forbidHeaders, requireHeaders = requireHeaders, body = body,
+        bodyMediaType = mediaType, params = params, tags = tags, appliesTo = applies
+    ), nil
+end
+
+local function readresponse(entry: any, target: schema.Schema, error: model.ShapeId?, source: string): (HttpResponseTestCase?, CorpusError?)
+    if not isobject(entry) then
+        return nil, fail("trait", source, nil, "a test entry is not an object")
+    end
+    const id, idProblem = readstring(entry, "id", true)
+    if id == nil then
+        return nil, fail("trait", source, nil, idProblem as string)
+    end
+    const protocol, protocolProblem = readprotocol(entry)
+    const code, codeProblem = readinteger(entry, "code", true)
+    const headers, headersProblem = readmap(entry, "headers")
+    const body, bodyProblem = readstring(entry, "body", false)
+    const mediaType, mediaProblem = readstring(entry, "bodyMediaType", false)
+    const tags, tagsProblem = readlist(entry, "tags")
+    const applies, appliesProblem = readapplies(entry)
+    const problem = protocolProblem ?? codeProblem ?? headersProblem ?? bodyProblem ?? mediaProblem
+        ?? tagsProblem ?? appliesProblem
+    if problem ~= nil then
+        return nil, fail("trait", source, id, problem)
+    end
+    const params, paramsProblem = readparams(entry, target)
+    if params == nil then
+        return nil, fail("trait", source, id, paramsProblem as string)
+    end
+    return HttpResponseTestCase(
+        id = id, protocol = protocol as model.ShapeId, code = code as integer, headers = headers,
+        body = body, bodyMediaType = mediaType, params = params, error = error, tags = tags,
+        appliesTo = applies
+    ), nil
+end
+
+-- Returns the IDs a shape property lists, in order: a service's operations or
+-- an operation's errors, each an object with a target.
+local function targets(list: any): {model.ShapeId}
+    const out: {model.ShapeId} = {}
+    if not isarray(list) then
+        return out
+    end
+    for _, item in ipairs(list as {any}) do
+        if isobject(item) and type(item.target) == "string" then
+            const id = model.ShapeId.parse(item.target as string)
+            if id ~= nil then
+                out[#out + 1] = id
+            end
+        end
+    end
+    return out
+end
+
+-- Whether a case with this protocol and ID is kept; the reason it is ignored,
+-- when it is. A case outside filter.only is dropped without a record.
+local function select(filter: TestFilter, protocol: model.ShapeId, id: string): ("run" | "ignore" | "drop", string?)
+    const reason = filter.skip[id]
+    if reason ~= nil then
+        return "ignore", reason
+    end
+    for _, wanted in ipairs(filter.protocols) do
+        if wanted:tostring() == protocol:tostring() then
+            if #filter.only > 0 then
+                for _, only in ipairs(filter.only) do
+                    if only == id then
+                        return "run", nil
+                    end
+                end
+                return "drop", nil
+            end
+            return "run", nil
+        end
+    end
+    return "ignore", PROTOCOL_REASON
+end
+
 --- The loaded cases of one service, with the model and schema registry they
 --- were read from. Immutable after load.
 export record ProtocolTestCorpus
@@ -46,15 +327,153 @@ export record ProtocolTestCorpus
     --- service's operations and their errors, in shape order then trait
     --- order. Cases filter rejects are kept as IgnoredTestCase.
     --- Fails with CorpusError on a broken model, a malformed trait value, a
-    --- duplicate case ID within the service, or a missing shape.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-corpus" until that task lands.
+    --- duplicate case ID within the service, or a missing shape. A request
+    --- case and a response case may share an ID, as the upstream suites do,
+    --- so IDs are unique among request cases and among response and error
+    --- cases separately.
     function load(sources: {model.ModelSource}, service: model.ShapeId, filter: TestFilter): (ProtocolTestCorpus?, CorpusError?)
-        error("unimplemented: smithy-nupp-rewrite-core-oracle-corpus")
+        const roots: {string} = {}
+        for _, source in ipairs(sources) do
+            if source.path ~= nil then
+                roots[#roots + 1] = (source.path as string):match("^(.*)/[^/]*$") ?? "."
+            end
+        end
+        const assembler = model.ModelAssembler.create(model.LoadOptions(service = service, declaredRoots = roots, limits = model.LoadLimits.defaults()))
+        for _, source in ipairs(sources) do
+            assembler:addSource(source)
+        end
+        const result = assembler:assemble()
+        if result:isBroken() then
+            for _, event in ipairs(result.events) do
+                if event.severity == "ERROR" or event.severity == "DANGER" then
+                    return nil, fail("model", event.sourceLocation.filename, nil, `${event.id}: ${event.message}`)
+                end
+            end
+            return nil, fail("model", "", nil, "the assembly produced no model")
+        end
+        const loaded = result.result as model.Model
+        const registry, registryProblem = schema.SchemaRegistry.fromModel(loaded)
+        if registry == nil then
+            const problem = registryProblem as schema.RegistryError
+            return nil, fail("shape", problem.shape:tostring(), nil, `${problem.kind}: ${problem.message}`)
+        end
+        const serviceShape = loaded:shape(service)
+        if serviceShape == nil or serviceShape.kind ~= "service" then
+            return nil, fail("shape", service:tostring(), nil, "the service is not in the model")
+        end
+        const operationIds: {model.ShapeId} = {}
+        const listed: {[string]: boolean} = {}
+        for _, id in ipairs(targets(serviceShape.properties.operations)) do
+            listed[id:tostring()] = true
+        end
+        for _, id in ipairs(loaded.order) do
+            if listed[id:tostring()] then
+                operationIds[#operationIds + 1] = id
+            end
+        end
+        const requestIds: {[string]: boolean} = {}
+        const responseIds: {[string]: boolean} = {}
+        const operations: {HttpTestOperation} = {}
+        for _, operationId in ipairs(operationIds) do
+            const operationShape = loaded:shape(operationId) as model.Shape
+            const schemaOperation = registry:operation(operationId)
+            if schemaOperation == nil then
+                return nil, fail("shape", operationId:tostring(), nil, "the operation has no schema")
+            end
+            const label = operationId:tostring()
+            const requests: {HttpRequestTestCase} = {}
+            const responses: {HttpResponseTestCase} = {}
+            const errors: {HttpResponseTestCase} = {}
+            const ignored: {IgnoredTestCase} = {}
+            local function keep(id: string, protocol: model.ShapeId, seen: {[string]: boolean}, applies: "client" | "server" | nil): ("run" | "ignore" | "drop", string?, CorpusError?)
+                if seen[id] then
+                    return "drop", nil, fail("duplicate-id", label, id, "a case ID is used twice")
+                end
+                seen[id] = true
+                if applies == "server" then
+                    return "drop", nil, nil
+                end
+                const verdict, reason = select(filter, protocol, id)
+                return verdict, reason, nil
+            end
+            local function readall(traitId: string, holder: model.Shape, target: schema.Schema, error: model.ShapeId?): CorpusError?
+                const entries = holder.traits:get(traitId)
+                if entries == nil then
+                    return nil
+                end
+                if not isarray(entries) then
+                    return fail("trait", label, nil, `${traitId} is not a list`)
+                end
+                for _, entry in ipairs(entries as {any}) do
+                    if traitId == REQUEST_TESTS then
+                        const case, problem = readrequest(entry, target, label)
+                        if case == nil then
+                            return problem
+                        end
+                        const verdict, reason, duplicate = keep(case.id, case.protocol, requestIds, case.appliesTo)
+                        if duplicate ~= nil then
+                            return duplicate
+                        end
+                        if verdict == "run" then
+                            requests[#requests + 1] = case
+                        elseif verdict == "ignore" then
+                            ignored[#ignored + 1] = IgnoredTestCase(id = case.id, reason = reason as string)
+                        end
+                    else
+                        const case, problem = readresponse(entry, target, error, label)
+                        if case == nil then
+                            return problem
+                        end
+                        const verdict, reason, duplicate = keep(case.id, case.protocol, responseIds, case.appliesTo)
+                        if duplicate ~= nil then
+                            return duplicate
+                        end
+                        if verdict == "run" then
+                            const into = error == nil ? responses : errors
+                            into[#into + 1] = case
+                        elseif verdict == "ignore" then
+                            ignored[#ignored + 1] = IgnoredTestCase(id = case.id, reason = reason as string)
+                        end
+                    end
+                end
+                return nil
+            end
+            local problem = readall(REQUEST_TESTS, operationShape, schemaOperation.input, nil)
+            if problem == nil then
+                problem = readall(RESPONSE_TESTS, operationShape, schemaOperation.output, nil)
+            end
+            if problem == nil then
+                for _, errorId in ipairs(targets(operationShape.properties.errors)) do
+                    const errorShape = loaded:shape(errorId)
+                    const errorSchema = registry:get(errorId)
+                    if errorShape == nil or errorSchema == nil then
+                        problem = fail("shape", errorId:tostring(), nil, "the error is not in the model")
+                        break
+                    end
+                    problem = readall(RESPONSE_TESTS, errorShape, errorSchema, errorId)
+                    if problem ~= nil then
+                        break
+                    end
+                end
+            end
+            if problem ~= nil then
+                return nil, problem
+            end
+            operations[#operations + 1] = HttpTestOperation(
+                service = service, operation = operationId, requestTests = requests,
+                responseTests = responses, errorTests = errors, ignored = ignored
+            )
+        end
+        return ProtocolTestCorpus(service = service, model = loaded, registry = registry, operations = operations), nil
     end
 
     --- Returns the operation with this shape ID, or nil.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-oracle-corpus" until that task lands.
     function operation(self, id: model.ShapeId): HttpTestOperation?
-        error("unimplemented: smithy-nupp-rewrite-core-oracle-corpus")
+        for _, candidate in ipairs(self.operations) do
+            if candidate.operation:tostring() == id:tostring() then
+                return candidate
+            end
+        end
+        return nil
     end
 end
