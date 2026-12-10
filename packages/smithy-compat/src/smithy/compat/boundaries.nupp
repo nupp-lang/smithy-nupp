@@ -46,6 +46,10 @@ export function defaults(): {BoundaryRule}
             reason = "generic packages never import the AWS provider, the transport adapter, the generator, or generated services"
         )
     end
+    rules[#rules + 1] = BoundaryRule(
+        package = "smithy.conformance", forbidden = {"smithy.client", "smithy.dynamic", "smithy.aws", "smithy.transport", "smithy.codegen"},
+        reason = "the conformance oracle runs through an injected invoker and names no client, provider, transport or generator"
+    )
     for _, name in ipairs(ALL) do
         rules[#rules + 1] = BoundaryRule(package = name, forbidden = {"smithy.conformance"}, reason = "no package imports the conformance harness")
     end

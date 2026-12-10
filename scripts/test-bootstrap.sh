@@ -48,7 +48,7 @@ writesEveryManifest() {
     expect_manifest packages/smithy-model/nupp.lua "$(pkg '"src"')"
     expect_manifest packages/smithy-compat/nupp.lua "$(pkg '"src"')"
     expect_manifest packages/smithy-http/nupp.lua "$(pkg '"src"')"
-    expect_manifest packages/smithy-conformance/nupp.lua "$(pkg "\"src\", $M, $S, $H")"
+    expect_manifest packages/smithy-conformance/nupp.lua "$(pkg "\"src\", $M, $S, $H, \"tests/helpers\", $E, $C")"
     expect_manifest packages/smithy-schema/nupp.lua "$(pkg "\"src\", $M")"
     expect_manifest packages/smithy-transport/nupp.lua "$(pkg "\"src\", $H, \"tests/helpers\"")"
     expect_manifest packages/smithy-endpoints/nupp.lua "$(pkg "\"src\", $M, $S, $H")"

@@ -43,7 +43,17 @@ export interface HttpBindingClientProtocol is HttpClientProtocol
             return nil, problem
         end
         const built = request as http.HttpRequest
-        if (built.body:length() > 0 or not self:omitEmptyPayload()) and built.headers:get("content-type") == nil then
+        -- The body kinds are narrowed one by one: a method call on the
+        -- HttpBody union does not type-check when this module is compiled
+        -- from a package whose tests also load smithy.conformance.
+        local size: integer = 0
+        const body = built.body
+        if body is http.ByteBody then
+            size = body:length()
+        elseif body is http.StreamBody then
+            size = body:length()
+        end
+        if (size > 0 or not self:omitEmptyPayload()) and built.headers:get("content-type") == nil then
             const headers = built.headers:with("Content-Type", self:payloadMediaType())
             if headers ~= nil then
                 return built:withHeaders(headers), nil

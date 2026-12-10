@@ -16,6 +16,20 @@ function suite.flagsForbiddenEdgesAndInternalImports(): nil
     test.contains(violations[2].reason, "generic packages never import")
 end
 
+function suite.forbidsTheConformanceOracleFromNamingAClient(): nil
+    const root = "tests/fixtures/boundaries/conformance"
+    const violations = compat.ImportBoundaryCheck.check(root, compat.ImportBoundaryCheck.defaults())
+    -- smithy.schema is an allowed import; the five others are not.
+    const imported: {string} = {}
+    for _, violation in ipairs(violations) do
+        test.eq(violation.package, "smithy.conformance")
+        test.eq(violation.file, "packages/smithy-conformance/src/smithy/conformance/init.nupp")
+        test.contains(violation.reason, "the conformance oracle runs through an injected invoker")
+        imported[#imported + 1] = violation.imported
+    end
+    test.eq(table.concat(imported, ","), "smithy.aws,smithy.client,smithy.codegen,smithy.dynamic,smithy.transport")
+end
+
 function suite.acceptsTheDefaultRulesOverTheRepository(): nil
     const violations = compat.ImportBoundaryCheck.check("../..", compat.ImportBoundaryCheck.defaults())
     for _, violation in ipairs(violations) do

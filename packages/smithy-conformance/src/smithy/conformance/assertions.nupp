@@ -71,8 +71,9 @@ local function parsequery(query: string?): ({[string]: boolean}, {[string]: bool
     return entries, names
 end
 
---- Method and path equal, and every expected query parameter present, as
---- smithy-java's assertUriEquals; forbidQueryParams absent and
+--- Method and path equal, and every expected query parameter present with
+--- its value, as the Smithy compliance-test spec says: queryParams allows
+--- additional query parameters. forbidQueryParams are absent and
 --- requireQueryParams present by key. Query order is ignored.
 export function assertUriEquals(case: HttpRequestTestCase, request: http.HttpRequest): {Mismatch}
     const out: {Mismatch} = {}
