@@ -181,6 +181,31 @@ imports; the runner task gives `smithy-conformance` those helpers and the
 sources the restJson1 protocol needs as test roots in
 `scripts/bootstrap.sh`, which the boundary check does not scan as source.
 
+The runner owns each case's `InMemoryTransport` and lends it through
+`InvocationRequest.transport`. The stub gives that field and the
+`OperationInvoker` parameter no borrow contract, and the pinned compiler
+refuses to store an owner in a plain field or pass a borrow-bearing record
+to a parameter without `borrows` (NUPP2603). So the runner releases the
+owner from static tracking with `@unsafe own.release` for the call and
+adopts it back with `own.adopt` to close it, as `StreamBody` does with its
+reader. The runtime checks still hold: the runner reads `liveResponses()`
+and closes the transport once on every path. The segment design, which
+binds the production invoker, revises the contract to
+`function(borrows request: InvocationRequest): InvocationOutcome` with a
+borrowed `transport` field and removes the `@unsafe` lending in the same
+task. That changes the stub signatures of `OperationInvoker` and
+`InvocationRequest`, exports of `smithy.conformance`, so the segment design
+(#29) carries its own `Door: one-way:` line for it on the task that makes
+the change.
+
+The test-only invoker builds `smithy-codec`'s `RestJson1Protocol`, so the
+runner task compiles `smithy-codec`'s sources from `smithy-conformance`.
+There `HttpBindingClientProtocol:createRequest`'s call of `length()` on the
+`HttpBody` union did not type-check (NUPP2005), though `smithy-codec`'s own
+check passes. The runner task narrows the union with `is` before the call,
+with the same behavior; that is its one change outside `smithy-conformance`,
+`smithy-compat` and the scripts.
+
 No binding code exists before the segment, so the test-only invoker builds
 the protocol over a test-only body-only binding in the same helpers folder,
 an `HttpBindingFactory` with these rules:
@@ -197,7 +222,9 @@ an `HttpBindingFactory` with these rules:
 A case passes under these rules only when it exercises no HTTP binding
 trait. So the runner task's test filter lists in `expectedFailures`, with
 the reason `needs HTTP binding: <trait>`, exactly the cases whose `params`
-set a member with one of those traits or whose operation URI has a label;
+set a member with one of those traits, and the request cases whose
+operation URI has a label: a label only shapes the request, so a response
+or error case of a labeled operation passes and is not listed;
 the helper computes that list from the corpus, never by hand. `skip` and
 `expectedFailures` are keyed by case ID alone, so an ID that a request case
 and a response case share applies to both; the helper computes the list per
@@ -594,7 +621,15 @@ longer exports `JsonPolicy`.
 `ProtocolTestRunner:run(scope, corpus)`, for each operation, then each
 case in trait order:
 
-1. An ignored case is `UNSUPPORTED` with its reason.
+1. An ignored case is `UNSUPPORTED` with its reason and its kind.
+   `IgnoredTestCase` holds only the case ID and reason, as Smithy-Java's
+   holds only the ID, so the runner reads the kind back from the trait
+   entries by ID, in request, response, error order. The landed lookup
+   also counts entries whose `appliesTo` is `"server"`, which step 5 of
+   §D2 dropped, so it can name the wrong kind when a dropped case shares
+   the ID of an ignored one; no corpus case does today.
+   `smithy-nupp-rewrite-core-protocol-contract` makes the lookup skip
+   `appliesTo: "server"` entries, with no public change.
 2. A request case scripts one `ScriptedExchange(status = 200)`; a response
    or error case scripts `ScriptedExchange(status = code, headers, body)`.
    The runner creates a fresh `InMemoryTransport` from the script.
@@ -762,6 +797,12 @@ posted on #27; the protocol placement of §D8 already merged in #55.
 | restJson1 modeled errors | the same source's error `httpResponseTests` | the 11 error cases, scope `core.restjson1` |
 | Skipped cases | the fixture's `skipped` list | 14 cases, reported `UNSUPPORTED` with their recorded reasons; the 2 `server-only` entries are dropped by §D2 step 5 |
 
+With the body-only binding the `core.restjson1` scope reports 62 `PASS`,
+2 `XFAIL` and 14 `UNSUPPORTED` of its 78 results. The 2 `XFAIL` are the
+request and response cases of `RestJsonSimpleScalarProperties`, with the
+reason `needs HTTP binding: httpHeader`; the other cases that set a
+header-bound member are among the skipped.
+
 Wire details these cases pin, such as header list joining, timestamp
 formats and JSON member names, are left to the cases. The segment's
 `segment.*` scopes are the segment design's oracle and run through the same
@@ -876,6 +917,7 @@ PRs: split
     - `HttpErrorDeserializer` follows the §D6 steps and code-resolution table over the composed `typeRegistry` it is given, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `DEFAULT_ERROR_PAYLOAD_PARSER` is exported, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, and `ProtocolFailure` gains `value`.
     - Every landed implementer of a changed interface takes the new signatures: `AmznErrorHeaderExtractor` and the `HeaderErrorExtractor`, `HttpBindingFactory` and `ProtocolRegistry` stand-ins in `packages/smithy-codec/tests/restjson1test.nupp` and `registrytest.nupp`; `testErrorBodyParseFailure` expects the unknown-error failure, as §D6 says; `RestJson1Protocol.errorCode` is removed and `testErrorCodeSanitization` checks the same 11 fixture cases through `AmznErrorHeaderExtractor:errorCode`, `resolveId` and `DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType` with the §D6 expected IDs.
     - The conformance helpers gain a test-only `ApiOperation` over the corpus model and registry that meets the §D5 loaded-view contract, reading service errors from the model; the test-only invoker and body-only binding take the new signatures, and scope `core.restjson1` reports the same status for every case as before the change.
+    - The runner's ignored-case kind lookup skips `appliesTo: "server"` entries, and the expected-failures helper lists a labeled operation's request cases only, as §D4 says, with no change to `packages/smithy-conformance/surface.json`; tests prove an ignored case that shares the ID of a dropped `server` case reports its own kind, and a response case of a labeled operation is not listed.
     - A test over a model whose service declares an error proves a test-only loaded operation built from that model and its registry and a hand-built generated-style operation give the same `errorSchemas()`, `errorRegistry()` IDs and `ProtocolFailure` code and schema for it, and proves each header and body code-resolution case in `## Tests`.
     - `smithy.protocol` is exported from no package root, so the proof of the new signatures is `sh scripts/pkg.sh smithy-codec check` plus the landed restJson1 and registry tests passing through them in `sh scripts/pkg.sh smithy-codec test`, and `sh scripts/pkg.sh smithy-conformance test` passes; `packages/smithy-codec/surface.json` does not change.
     - It proves mapping R2 and the operation half of decision D3; rollback reverts this PR alone.
