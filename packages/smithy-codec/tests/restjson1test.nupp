@@ -28,35 +28,182 @@ local function id(text: string): model.ShapeId
     return model.ShapeId.parse(text) as model.ShapeId
 end
 
-local function traits(values: {[string]: any}): model.TraitMap
-    const order: {string} = {}
-    for key in pairs(values) do
-        order[#order + 1] = key
-    end
-    table.sort(order)
-    return model.TraitMap(order = order, values = values)
+
+-- An operation a#Op of service a#Service: input {name, X-Token header},
+-- output {result}, and errors a#ItemNotFound, a#Foo and other.ns#Foo, each
+-- {message}. Its http trait gives code 201. The service declares the error
+-- a#Throttled.
+const MODEL = `{"smithy":"2.0","shapes":{`
+    .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}],"errors":[{"target":"a#Throttled"}]},`
+    .. `"a#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Output"},"errors":[{"target":"a#ItemNotFound"},{"target":"a#Foo"},{"target":"other.ns#Foo"}],`
+    .. `"traits":{"smithy.api#http":{"method":"POST","uri":"/items","code":201}}},`
+    .. `"a#Input":{"type":"structure","members":{"name":{"target":"smithy.api#String"},"token":{"target":"smithy.api#String","traits":{"smithy.api#httpHeader":"X-Token"}}}},`
+    .. `"a#Output":{"type":"structure","members":{"result":{"target":"smithy.api#String"}}},`
+    .. `"a#ItemNotFound":{"type":"structure","members":{"message":{"target":"smithy.api#String"}},"traits":{"smithy.api#error":"client"}},`
+    .. `"a#Foo":{"type":"structure","members":{"message":{"target":"smithy.api#String"}},"traits":{"smithy.api#error":"client"}},`
+    .. `"other.ns#Foo":{"type":"structure","members":{"message":{"target":"smithy.api#String"}},"traits":{"smithy.api#error":"client"}},`
+    .. `"a#Throttled":{"type":"structure","members":{"message":{"target":"smithy.api#String"}},"traits":{"smithy.api#error":"server"}}}}`
+
+const SERVICE = "a#Service"
+
+local function loadModel(): (model.Model, schema.SchemaRegistry)
+    const loaded = model.ModelAssembler.create(model.LoadOptions(service = id(SERVICE), declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("restjson1test.json", MODEL):assemble():unwrap()
+    return loaded, schema.SchemaRegistry.fromModel(loaded) as schema.SchemaRegistry
 end
 
--- An operation a#Op: input {name, X-Token header}, output {result}, and one
--- error a#ItemNotFound {message}. Its http trait gives code 201.
-local function registry(): schema.SchemaRegistry
-    return schema.SchemaRegistry.build({
-        schema.SchemaDescriptor(id = id("smithy.api#Unit"), kind = "structure", traits = traits({}), members = {}, operation = nil),
-        schema.SchemaDescriptor(id = id("a#Str"), kind = "string", traits = traits({}), members = {}, operation = nil),
-        schema.SchemaDescriptor(id = id("a#Input"), kind = "structure", traits = traits({}), members = {
-            schema.MemberDescriptor(name = "name", target = id("a#Str"), traits = traits({})),
-            schema.MemberDescriptor(name = "token", target = id("a#Str"), traits = traits({["smithy.api#httpHeader"] = "X-Token"})),
-        }, operation = nil),
-        schema.SchemaDescriptor(id = id("a#Output"), kind = "structure", traits = traits({}), members = {
-            schema.MemberDescriptor(name = "result", target = id("a#Str"), traits = traits({})),
-        }, operation = nil),
-        schema.SchemaDescriptor(id = id("a#ItemNotFound"), kind = "structure", traits = traits({["smithy.api#error"] = "client"}), members = {
-            schema.MemberDescriptor(name = "message", target = id("a#Str"), traits = traits({})),
-        }, operation = nil),
-        schema.SchemaDescriptor(id = id("a#Op"), kind = "operation", traits = traits({["smithy.api#http"] = {method = "POST", uri = "/items", code = 201}}), members = {}, operation = schema.OperationDescriptor(
-            input = id("a#Input"), output = id("a#Output"), errors = {id("a#ItemNotFound")}, service = id("a#Service"), auth = {}, endpointRules = nil
-        )),
-    }) as schema.SchemaRegistry
+local record TestService is schema.ApiService
+    @readonly shape: schema.Schema
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+end
+
+local function documentFactory(target: schema.Schema): function(): schema.ShapeBuilder<any>
+    return function(): schema.ShapeBuilder<any>
+        return schema.SchemaGuidedDocumentBuilder(target, id(SERVICE))
+    end
+end
+
+-- A test-only ApiOperation over the landed OperationSchema: schemas from the
+-- registry and the error registry it is given.
+local record TestOperation is schema.ApiOperation
+    @readonly operation: schema.OperationSchema
+    @readonly own: schema.Schema
+    @readonly owner: schema.Schema
+    @readonly errors: schema.TypeRegistry
+
+    function schema(self): schema.Schema
+        return self.own
+    end
+
+    function inputSchema(self): schema.Schema
+        return self.operation.input
+    end
+
+    function outputSchema(self): schema.Schema
+        return self.operation.output
+    end
+
+    function errorSchemas(self): {schema.Schema}
+        return self.operation.errors
+    end
+
+    function errorRegistry(self): schema.TypeRegistry
+        return self.errors
+    end
+
+    function effectiveAuthSchemes(self): {model.ShapeId}
+        return self.operation.auth
+    end
+
+    function service(self): schema.ApiService
+        return TestService(shape = self.owner)
+    end
+
+    function inputBuilder(self): schema.ShapeBuilder<any>
+        return schema.SchemaGuidedDocumentBuilder(self.operation.input, id(SERVICE))
+    end
+
+    function outputBuilder(self): schema.ShapeBuilder<any>
+        return schema.SchemaGuidedDocumentBuilder(self.operation.output, id(SERVICE))
+    end
+end
+
+-- The §D5 loaded view: operation errors composed with the errors the service
+-- shape declares in the model, each a SchemaGuidedDocumentBuilder.
+local function loadedOperation(loaded: model.Model, built: schema.SchemaRegistry): TestOperation
+    const landed = built:operation(id("a#Op")) as schema.OperationSchema
+    const own = schema.TypeRegistry.builder()
+    for _, error in ipairs(landed.errors) do
+        own:putType(error.id, documentFactory(error))
+    end
+    const service = schema.TypeRegistry.builder()
+    for _, item in ipairs((loaded:shape(id(SERVICE)) as model.Shape).properties.errors as {any}) do
+        const errorId = id(item.target as string)
+        service:putType(errorId, documentFactory(built:get(errorId) as schema.Schema))
+    end
+    return TestOperation(
+        operation = landed, own = built:get(id("a#Op")) as schema.Schema, owner = built:get(id(SERVICE)) as schema.Schema,
+        errors = schema.TypeRegistry.compose(own:build(), service:build())
+    )
+end
+
+-- A generated-style error: a record its builder builds, carrying the message.
+local record GeneratedError is schema.SerializableStruct
+    @readonly shape: schema.Schema
+    @readonly message: string?
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+
+    function serializeMembers(self, _: schema.ShapeSerializer): nil
+        return nil
+    end
+end
+
+local record GeneratedBuilder is schema.ShapeBuilder<GeneratedError>, schema.StructMemberConsumer<GeneratedBuilder>
+    @readonly shape: schema.Schema
+    message: string?
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+
+    function deserialize(self, deserializer: schema.ShapeDeserializer): schema.ShapeBuilder<GeneratedError>
+        deserializer:readStruct(self.shape, self, self)
+        return self
+    end
+
+    function accept(self, state: GeneratedBuilder, member: schema.MemberSchema, deserializer: schema.ShapeDeserializer): nil
+        if member.name == "message" and not deserializer:isNull() then
+            state.message = deserializer:readString(member)
+        end
+        return nil
+    end
+
+    function unknownMember(self, _: GeneratedBuilder, _: string): nil
+        return nil
+    end
+
+    function setMemberValue(self, member: schema.MemberSchema, value: any): nil
+        if member.name == "message" then
+            self.message = value as string
+        end
+        return nil
+    end
+
+    function errorCorrection(self): schema.ShapeBuilder<GeneratedError>
+        return self
+    end
+
+    function build(self): GeneratedError
+        return GeneratedError(shape = self.shape, message = self.message)
+    end
+end
+
+local function generatedFactory(target: schema.Schema): function(): schema.ShapeBuilder<any>
+    return function(): schema.ShapeBuilder<any>
+        return GeneratedBuilder(shape = target)
+    end
+end
+
+-- A hand-built generated-style operation over the same schemas: its error
+-- registry holds generated builders, operation errors then service errors.
+local function generatedOperation(built: schema.SchemaRegistry): TestOperation
+    const landed = built:operation(id("a#Op")) as schema.OperationSchema
+    const own = schema.TypeRegistry.builder()
+    for _, error in ipairs(landed.errors) do
+        own:putType(error.id, generatedFactory(error))
+    end
+    const throttled = built:get(id("a#Throttled")) as schema.Schema
+    const service = schema.TypeRegistry.builder():putType(throttled.id, generatedFactory(throttled))
+    return TestOperation(
+        operation = landed, own = built:get(id("a#Op")) as schema.Schema, owner = built:get(id(SERVICE)) as schema.Schema,
+        errors = schema.TypeRegistry.compose(own:build(), service:build())
+    )
 end
 
 -- Reads a whole body as text.
@@ -68,14 +215,16 @@ local function text(body: http.HttpBody): string
 end
 
 -- A stand-in for smithy.binding: body members go to the codec; members with
--- an HTTP location do not.
+-- an HTTP location do not. A response is read into the builder when one is
+-- given, as a binding fills the output or error builder.
 local record Bindings is protocol.HttpBindingFactory
-    function serializeRequest(self, operation: schema.OperationSchema, input: schema.SerializableShape, json: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, protocol.ProtocolError?)
+    function serializeRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, json: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, protocol.ProtocolError?)
         const value = input as schema.Document
+        const target = operation:inputSchema()
         const body: {[string]: schema.Document} = {}
         local present = false
         for _, name in ipairs(value:getMemberNames()) do
-            const member = operation.input:member(name) as schema.MemberSchema
+            const member = target:member(name) as schema.MemberSchema
             if not member.traits:has("smithy.api#httpHeader") then
                 body[name] = value:getMember(name) as schema.Document
                 present = true
@@ -85,14 +234,26 @@ local record Bindings is protocol.HttpBindingFactory
         builder:setPath("/items")
         if present then
             const serializer = json:createSerializer()
-            schema.Document.ofStruct(operation.input, body):serializeContents(serializer)
+            schema.Document.ofStruct(target, body):serializeContents(serializer)
             builder:setBody(http.ByteBody(serializer:output()))
         end
         return builder:build(), nil
     end
 
-    function deserializeResponse(self, target: schema.Schema, response: http.HttpResponse, json: codec.Codec, _: schema.ShapeBuilder<any>?): (any?, protocol.ProtocolError?)
+    function deserializeResponse(self, target: schema.Schema, response: http.HttpResponse, json: codec.Codec, builder: schema.ShapeBuilder<any>?): (any?, protocol.ProtocolError?)
         const body = text(response.body)
+        if builder ~= nil then
+            const into = builder as schema.ShapeBuilder<any>
+            if body == "" then
+                return into:errorCorrection():build(), nil
+            end
+            const d = json:createDeserializer(body)
+            into:deserialize(d)
+            if d:failure() ~= nil then
+                return nil, protocol.ProtocolError(reason = "body does not parse", cause = d:failure())
+            end
+            return into:errorCorrection():build(), nil
+        end
         if body == "" then
             -- An empty body has no members, as a binding treats it.
             return schema.Document.ofStruct(target, {}), nil
@@ -106,9 +267,10 @@ local record Bindings is protocol.HttpBindingFactory
     end
 end
 
-local function restjson1(): (protocol.RestJson1Protocol, schema.SchemaRegistry)
-    const built = registry()
-    return protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonSettings()), Bindings()), built
+local function restjson1(): (protocol.RestJson1Protocol, TestOperation, schema.TypeRegistry)
+    const loaded, built = loadModel()
+    const operation = loadedOperation(loaded, built)
+    return protocol.RestJson1Protocol(id(SERVICE), codec.JsonCodec.new(codec.JsonSettings()), Bindings(), nil), operation, operation:errorRegistry()
 end
 
 local function response(status: integer, headers: {{string}}, body: string): http.HttpResponse
@@ -118,93 +280,238 @@ local function response(status: integer, headers: {{string}}, body: string): htt
     )
 end
 
+local function request(): http.HttpRequest
+    return http.HttpRequestBuilder("POST", io.URI.of("https://x") as io.URI):build() as http.HttpRequest
+end
+
 local function endpoint(url: string, headers: {[string]: {string}}?): endpoints.Endpoint
     return endpoints.Endpoint(url = url, headers = headers ?? {}, properties = {})
 end
 
-function suite.testErrorCodeSanitization(): nil
-    -- Upstream smithy-aws-protocol-tests restJson1 errors.smithy FooError cases.
-    const data = fixture()
-    for _, case in ipairs(data.errors as {any}) do
-        const pairs_: {{string}} = {}
-        for name, value in pairs(case.headers as {[string]: string}) do
-            pairs_[#pairs_ + 1] = {name, value}
-        end
-        local body: schema.Document? = nil
-        if #(case.body as string) > 0 then
-            const parsed = serde.json.decodevalue(case.body as string, NULL)
-            body = schema.Document.of(parsed)
-        end
-        test.eq(protocol.RestJson1Protocol.errorCode(http.Headers.of(pairs_) as http.Headers, body), case.expect, case.id)
+local function headersOf(values: {[string]: string}): http.Headers
+    const list: {{string}} = {}
+    for name, value in pairs(values) do
+        list[#list + 1] = {name, value}
     end
-    -- From the design: the spec's slice values, and the header wins.
-    const headers = http.Headers.of({{"X-Amzn-Errortype", "aws.slice#ItemNotFound:http://internal/"}}) as http.Headers
-    test.eq(protocol.RestJson1Protocol.errorCode(headers, nil), "ItemNotFound")
-    const body = schema.Document.of({__type = "aws.slice#Other"})
-    test.eq(protocol.RestJson1Protocol.errorCode(http.Headers.empty(), schema.Document.of({__type = "aws.slice#ItemNotFound"})), "ItemNotFound")
-    test.eq(protocol.RestJson1Protocol.errorCode(headers, body), "ItemNotFound")
-    test.eq(protocol.RestJson1Protocol.errorCode(http.Headers.empty(), nil), nil)
+    return http.Headers.of(list) as http.Headers
+end
+
+-- A registry holding Document builders for these IDs only.
+local function knows(built: schema.SchemaRegistry, ids: {string}): schema.TypeRegistry
+    const b = schema.TypeRegistry.builder()
+    for _, name in ipairs(ids) do
+        b:putType(id(name), documentFactory(built:get(id(name)) as schema.Schema))
+    end
+    return b:build()
+end
+
+function suite.testErrorCodeSanitization(): nil
+    -- Upstream smithy-aws-protocol-tests restJson1 errors.smithy FooError
+    -- cases, through the readers smithy-java uses: the header extractor's
+    -- errorCode and resolveId, and the default payload parser.
+    const data = fixture()
+    const extractor = protocol.AmznErrorHeaderExtractor()
+    const ns = "aws.protocoltests.restjson"
+    const foo = id("aws.protocoltests.restjson#FooError")
+    const registry = schema.TypeRegistry.builder():putType(foo, function(): schema.ShapeBuilder<any>
+        error("not built")
+    end):build()
+    local headerCases: integer = 0
+    local bodyCases: integer = 0
+    for _, case in ipairs(data.errors as {any}) do
+        const headers = headersOf(case.headers as {[string]: string})
+        if extractor:hasHeader(headers) then
+            headerCases += 1
+            test.eq(extractor:errorCode(headers), case.expect, case.id)
+            test.eq((extractor:resolveId(headers, ns, registry) as model.ShapeId):tostring(), foo:tostring(), case.id)
+        else
+            bodyCases += 1
+            const parsed = serde.json.decodevalue(case.body as string, NULL)
+            const found = protocol.DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType(schema.Document.of(parsed), ns) as model.ShapeId
+            test.eq(found:tostring(), foo:tostring(), case.id)
+            test.eq(found.name, case.expect, case.id)
+        end
+    end
+    test.eq(headerCases, 4)
+    test.eq(bodyCases, 7)
+    -- From the design: the slice values, read by each reader.
+    const sliceHeaders = http.Headers.of({{"X-Amzn-Errortype", "aws.slice#ItemNotFound:http://internal/"}}) as http.Headers
+    test.eq(extractor:errorCode(sliceHeaders), "ItemNotFound")
+    test.eq(extractor:errorCode(http.Headers.empty()), nil)
+    const sliceBody = protocol.DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType(schema.Document.of({__type = "aws.slice#ItemNotFound"}), "aws.slice")
+    test.eq((sliceBody as model.ShapeId):tostring(), "aws.slice#ItemNotFound")
+    test.eq(protocol.DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType(schema.Document.of({other = "x"}), "aws.slice"), nil)
+end
+
+function suite.testHeaderCodeResolution(): nil
+    local _, built = loadModel()
+    const extractor = protocol.AmznErrorHeaderExtractor()
+    const both = knows(built, {"other.ns#Foo", "a#Foo"})
+    const onlyLocal = knows(built, {"a#Foo"})
+    -- An absolute code resolves to that ID when the registry has it, else in
+    -- the service namespace.
+    const absolute = http.Headers.of({{"X-Amzn-Errortype", "other.ns#Foo"}}) as http.Headers
+    test.eq((extractor:resolveId(absolute, "a", both) as model.ShapeId):tostring(), "other.ns#Foo")
+    test.eq((extractor:resolveId(absolute, "a", onlyLocal) as model.ShapeId):tostring(), "a#Foo")
+    -- A bare code resolves in the service namespace.
+    const bare = http.Headers.of({{"X-Amzn-Errortype", "Foo"}}) as http.Headers
+    test.eq((extractor:resolveId(bare, "a", both) as model.ShapeId):tostring(), "a#Foo")
+    -- No match is nil.
+    test.eq(extractor:resolveId(bare, "a", knows(built, {"other.ns#Foo"})), nil)
+    test.eq(extractor:resolveId(http.Headers.empty(), "a", both), nil)
+end
+
+function suite.testBodyCodeResolution(): nil
+    const rj, operation = restjson1()
+    local _, built = loadModel()
+    -- A body code names only the service namespace.
+    const uri = `{"__type":"other.ns#Foo:http://x","message":"m"}`
+    local _, inService = rj:deserializeResponse(operation, knows(built, {"a#Foo", "other.ns#Foo"}), request(), response(400, {}, uri))
+    test.eq((inService?.schema as schema.Schema).id:tostring(), "a#Foo")
+    test.eq(inService?.code, "Foo")
+    local _, otherOnly = rj:deserializeResponse(operation, knows(built, {"other.ns#Foo"}), request(), response(400, {}, uri))
+    test.eq(otherOnly?.schema, nil)
+    test.eq(otherOnly?.code, "Foo")
+    local _, bare = rj:deserializeResponse(operation, knows(built, {"a#Foo"}), request(), response(400, {}, `{"code":"Foo"}`))
+    test.eq((bare?.schema as schema.Schema).id:tostring(), "a#Foo")
+    -- A body that does not decode is the unknown-error failure.
+    local _, garbage = rj:deserializeResponse(operation, knows(built, {"a#Foo"}), request(), response(400, {}, "<html>"))
+    test.eq(garbage?.schema, nil)
+    test.eq(garbage?.code, nil)
+    test.eq(garbage?.parseError, nil)
+end
+
+function suite.testHeaderWithNoMatchingErrorNeverReadsTheBody(): nil
+    const rj, operation = restjson1()
+    local _, built = loadModel()
+    -- The header names nothing the registry has; the body names a#Foo.
+    local _, failure = rj:deserializeResponse(operation, knows(built, {"a#Foo"}), request(),
+        response(400, {{"X-Amzn-Errortype", "Missing"}}, `{"__type":"Foo"}`))
+    test.eq(failure?.schema, nil)
+    test.eq(failure?.code, "Missing")
+end
+
+function suite.testLoadedAndGeneratedOperationsAgree(): nil
+    const loaded, built = loadModel()
+    const loadedOp = loadedOperation(loaded, built)
+    const generatedOp = generatedOperation(built)
+    -- Operation errors only, in declaration order, on both paths.
+    const loadedNames: {string} = {}
+    for _, error in ipairs(loadedOp:errorSchemas()) do
+        loadedNames[#loadedNames + 1] = error.id:tostring()
+    end
+    const generatedNames: {string} = {}
+    for _, error in ipairs(generatedOp:errorSchemas()) do
+        generatedNames[#generatedNames + 1] = error.id:tostring()
+    end
+    test.eq(table.concat(loadedNames, ","), "a#ItemNotFound,a#Foo,other.ns#Foo")
+    test.eq(table.concat(generatedNames, ","), table.concat(loadedNames, ","))
+    -- The same registry IDs, the service's error included.
+    for _, name in ipairs({"a#ItemNotFound", "a#Foo", "other.ns#Foo", "a#Throttled"}) do
+        test.eq(loadedOp:errorRegistry():contains(id(name)), true, name)
+        test.eq(generatedOp:errorRegistry():contains(id(name)), true, name)
+    end
+    test.eq(loadedOp:errorRegistry():contains(id("a#Output")), false)
+    -- A service-level error gives the same failure code and schema.
+    const rj = protocol.RestJson1Protocol(id(SERVICE), codec.JsonCodec.new(codec.JsonSettings()), Bindings(), nil)
+    local _, fromLoaded = rj:deserializeResponse(loadedOp, loadedOp:errorRegistry(), request(),
+        response(503, {{"X-Amzn-Errortype", "Throttled"}}, `{"message":"slow"}`))
+    local _, fromGenerated = rj:deserializeResponse(generatedOp, generatedOp:errorRegistry(), request(),
+        response(503, {{"X-Amzn-Errortype", "Throttled"}}, `{"message":"slow"}`))
+    test.eq(fromLoaded?.code, "Throttled")
+    test.eq(fromGenerated?.code, fromLoaded?.code)
+    test.eq((fromLoaded?.schema as schema.Schema).id:tostring(), "a#Throttled")
+    test.eq(fromGenerated?.schema, fromLoaded?.schema)
+    test.eq(((fromLoaded?.document as schema.Document):getMember("message") as schema.Document):asString(), "slow")
+    test.eq((fromGenerated?.value as GeneratedError).message, "slow")
+    test.eq(fromGenerated?.document, nil)
+    -- The same by body __type.
+    local _, bodyLoaded = rj:deserializeResponse(loadedOp, loadedOp:errorRegistry(), request(),
+        response(503, {}, `{"__type":"Throttled","message":"slow"}`))
+    local _, bodyGenerated = rj:deserializeResponse(generatedOp, generatedOp:errorRegistry(), request(),
+        response(503, {}, `{"__type":"Throttled","message":"slow"}`))
+    test.eq((bodyLoaded?.schema as schema.Schema).id:tostring(), "a#Throttled")
+    test.eq(bodyGenerated?.schema, bodyLoaded?.schema)
+    test.eq(bodyGenerated?.code, bodyLoaded?.code)
 end
 
 function suite.testSuccessStatusAndContentType(): nil
-    const rj, built = restjson1()
-    const operation = built:operation(id("a#Op")) as schema.OperationSchema
+    const rj, operation, errors = restjson1()
     test.eq(rj.id:tostring(), "aws.protocols#restJson1")
+    test.eq(rj:payloadCodec().mediaType, "application/json")
+    const input = operation:inputSchema()
     -- Content-Type only when a body member is present.
-    const withBody = rj:createRequest(operation, schema.Document.ofStruct(operation.input, {name = schema.Document.of("n")}), endpoint("https://x")) as http.HttpRequest
+    const withBody = rj:createRequest(operation, schema.Document.ofStruct(input, {name = schema.Document.of("n")}), endpoint("https://x")) as http.HttpRequest
     test.eq(withBody.headers:get("content-type"), "application/json")
     test.eq(text(withBody.body), `{"name":"n"}`)
-    const headerOnly = rj:createRequest(operation, schema.Document.ofStruct(operation.input, {token = schema.Document.of("t")}), endpoint("https://x")) as http.HttpRequest
+    const headerOnly = rj:createRequest(operation, schema.Document.ofStruct(input, {token = schema.Document.of("t")}), endpoint("https://x")) as http.HttpRequest
     test.eq(headerOnly.headers:get("content-type"), nil)
-    -- Any 2xx is success, as smithy-java's HttpBindingClientProtocol.
-    const value = rj:deserializeResponse(operation, response(201, {}, `{"result":"ok"}`), nil) as schema.Document
+    -- Any 2xx is success, as smithy-java's HttpBindingClientProtocol, read
+    -- into operation:outputBuilder().
+    const value = rj:deserializeResponse(operation, errors, request(), response(201, {}, `{"result":"ok"}`)) as schema.Document
     test.eq((value:getMember("result") as schema.Document):asString(), "ok")
-    test.eq(rj:deserializeResponse(operation, response(200, {}, `{"result":"ok"}`), nil) ~= nil, true)
-    test.eq(rj:deserializeResponse(operation, response(204, {}, ""), nil) ~= nil, true)
-    local _, redirect = rj:deserializeResponse(operation, response(301, {}, ""), nil)
+    test.eq((value:schema() as schema.Schema).id:tostring(), "a#Output")
+    test.eq(rj:deserializeResponse(operation, errors, request(), response(200, {}, `{"result":"ok"}`)) ~= nil, true)
+    test.eq(rj:deserializeResponse(operation, errors, request(), response(204, {}, "")) ~= nil, true)
+    local _, redirect = rj:deserializeResponse(operation, errors, request(), response(301, {}, ""))
     test.eq(redirect?.httpStatus, 301)
     -- A modeled error is matched by code and read through the bindings.
-    local _, notFound = rj:deserializeResponse(operation, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}, {"x-amzn-requestid", "req-1"}}, `{"message":"gone"}`), nil)
+    local _, notFound = rj:deserializeResponse(operation, errors, request(),
+        response(404, {{"X-Amzn-Errortype", "ItemNotFound"}, {"x-amzn-requestid", "req-1"}}, `{"message":"gone"}`))
     test.eq(notFound?.code, "ItemNotFound")
     test.eq((notFound?.schema as schema.Schema).id:tostring(), "a#ItemNotFound")
     test.eq(notFound?.requestId, "req-1")
     test.eq(((notFound?.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
+    test.eq(notFound?.value, notFound?.document)
     -- A body __type is matched when there is no header.
-    local _, byBody = rj:deserializeResponse(operation, response(404, {}, `{"__type":"a#ItemNotFound","message":"gone"}`), nil)
+    local _, byBody = rj:deserializeResponse(operation, errors, request(), response(404, {}, `{"__type":"a#ItemNotFound","message":"gone"}`))
     test.eq((byBody?.schema as schema.Schema).id:tostring(), "a#ItemNotFound")
     -- An unmatched code is an unknown error with the code kept.
-    local _, unknown = rj:deserializeResponse(operation, response(400, {{"X-Amzn-Errortype", "Throttled"}}, ""), nil)
-    test.eq(unknown?.code, "Throttled")
+    local _, unknown = rj:deserializeResponse(operation, errors, request(), response(400, {{"X-Amzn-Errortype", "Throttling"}}, ""))
+    test.eq(unknown?.code, "Throttling")
     test.eq(unknown?.schema, nil)
     test.eq(unknown?.parseError, nil)
 end
 
 function suite.testErrorBodyParseFailure(): nil
-    const rj, built = restjson1()
-    const operation = built:operation(id("a#Op")) as schema.OperationSchema
+    const rj, operation, errors = restjson1()
     const reply = response(500, {{"x-amzn-requestid", "req-500"}}, "<html>oops</html>")
-    const value, failure = rj:deserializeResponse(operation, reply, nil)
+    const value, failure = rj:deserializeResponse(operation, errors, request(), reply)
+    -- A body that does not decode is the unknown-error failure, as in
+    -- smithy-java, which ignores the SerializationException there.
     test.eq(value, nil)
     test.eq(failure?.httpStatus, 500)
     test.eq(failure?.requestId, "req-500")
-    test.eq(failure?.parseError?.reason, "error body is not a JSON object")
+    test.eq(failure?.code, nil)
+    test.eq(failure?.schema, nil)
+    test.eq(failure?.parseError, nil)
     -- The response body was closed by the protocol.
     test.eq(reply:isDisposed(), true)
-    -- A JSON array is not an error object.
-    local _, array = rj:deserializeResponse(operation, response(500, {}, "[1]"), nil)
-    test.eq(array?.parseError?.reason, "error body is not a JSON object")
+    -- A JSON array names no error either.
+    local _, array = rj:deserializeResponse(operation, errors, request(), response(500, {}, "[1]"))
+    test.eq(array?.schema, nil)
+    test.eq(array?.parseError, nil)
     -- An empty body with no header is an unknown error, not a parse failure.
-    local _, empty = rj:deserializeResponse(operation, response(503, {}, ""), nil)
+    local _, empty = rj:deserializeResponse(operation, errors, request(), response(503, {}, ""))
     test.eq(empty?.httpStatus, 503)
     test.eq(empty?.code, nil)
     test.eq(empty?.parseError, nil)
     -- A body past maxBodyBytes fails with the header code kept.
     const small = protocol.HttpErrorDeserializer(
-        codec = codec.JsonCodec.new(codec.JsonSettings()), headerErrorExtractor = protocol.AmznErrorHeaderExtractor(), maxBodyBytes = 4
+        codec = codec.JsonCodec.new(codec.JsonSettings()), serviceId = id(SERVICE),
+        headerErrorExtractor = protocol.AmznErrorHeaderExtractor(), maxBodyBytes = 4
     )
-    const big = small:createError(operation, response(500, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":"gone"}`), Bindings())
+    const big = small:createError(operation, errors, response(500, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":"gone"}`))
     test.eq(big.parseError?.reason, "error body exceeds maxBodyBytes")
     test.eq(big.code, "ItemNotFound")
+    -- With no knownErrorFactory, the body is read with the codec alone.
+    const plain = protocol.HttpErrorDeserializer(
+        codec = codec.JsonCodec.new(codec.JsonSettings()), serviceId = id(SERVICE), headerErrorExtractor = protocol.AmznErrorHeaderExtractor()
+    )
+    const byCodec = plain:createError(operation, errors, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":"gone"}`))
+    test.eq(((byCodec.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
+    const byDocument = plain:createError(operation, errors, response(404, {}, `{"__type":"ItemNotFound","message":"gone"}`))
+    test.eq(((byDocument.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
 end
 
 function suite.testSetServiceEndpointMergesBasePath(): nil
@@ -228,7 +535,7 @@ function suite.testSetServiceEndpointMergesBasePath(): nil
     test.eq(applied.headers:get("x-amz-endpoint"), "yes")
     test.eq(template.uri:host(), "relative.invalid")
     test.eq(template.headers:get("x-amz-endpoint"), nil)
-    const _, bad = rj:setServiceEndpoint(template, endpoint("not a url"))
+    local _, bad = rj:setServiceEndpoint(template, endpoint("not a url"))
     test.eq(bad?.reason, "endpoint URL does not parse")
 end
 

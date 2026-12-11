@@ -6,29 +6,41 @@ ProtocolFailure.
 ]]
 module smithy.protocol.httperror
 
+const model = require("smithy.model")
 const schema = require("smithy.schema")
 const http = require("smithy.http")
 const {type Codec} = require("smithy.codec")
 const {ProtocolError, ProtocolFailure} = require("smithy.protocol.protocol")
-const {type ProtocolError, type ProtocolFailure, type HttpBindingFactory} = require("smithy.protocol.protocol")
+const {type ProtocolError, type ProtocolFailure} = require("smithy.protocol.protocol")
+const {type KnownErrorFactory, type UnknownErrorFactory, DEFAULT_KNOWN_ERROR_FACTORY} = require("smithy.protocol.errorfactory")
 
 const DEFAULT_MAX_BODY_BYTES = 16777216
 const DEFAULT_REQUEST_ID_HEADER = "x-amzn-requestid"
+const ERROR_HEADER = "x-amzn-errortype"
 
--- The one sanitizing rule: drop anything after ':' and anything before '#'.
-local function sanitize(code: string): string
-    local out = code
-    const colon = out:find(":", 1, true)
-    if colon ~= nil then
-        out = out:sub(1, colon - 1)
+-- smithy-java's ErrorTypeUtils.removeUri: drop everything from the first ':'
+-- that is not the first character.
+local function removeUri(text: string): string
+    const colon = text:find(":", 1, true)
+    if colon ~= nil and colon > 1 then
+        return text:sub(1, colon - 1)
     end
-    const hash = out:find("#", 1, true)
-    if hash ~= nil then
-        out = out:sub(hash + 1)
-    end
-    return out
+    return text
 end
 
+-- smithy-java's ErrorTypeUtils.removeNamespaceAndUri: drop everything up to
+-- the first '#' that is not the first character, then removeUri.
+local function removeNamespaceAndUri(text: string): string
+    local out = text
+    const hash = out:find("#", 1, true)
+    if hash ~= nil and hash > 1 then
+        out = out:sub(hash + 1)
+    end
+    return removeUri(out)
+end
+
+-- smithy-java's ErrorTypeUtils.readTypeAndCode: a string __type member, else
+-- a string code member.
 local function stringmember(body: schema.Document, name: string): string?
     if body:type() ~= "map" and body:type() ~= "structure" then
         return nil
@@ -40,40 +52,137 @@ local function stringmember(body: schema.Document, name: string): string?
     return value:asString()
 end
 
---- Reads an error code from response headers.
+local function readTypeAndCode(body: schema.Document): string?
+    return stringmember(body, "__type") ?? stringmember(body, "code")
+end
+
+-- The failure of a matched modeled error: its schema is the builder's,
+-- value what the builder built, and document that value when the builder
+-- builds Documents.
+local function failureOf(response: http.HttpResponse, code: string?, requestId: string?, builder: schema.ShapeBuilder<any>, value: any?, problem: ProtocolError?): ProtocolFailure
+    local document: schema.Document? = nil
+    if value ~= nil and builder is schema.SchemaGuidedDocumentBuilder then
+        document = value as schema.Document
+    end
+    return ProtocolFailure(
+        httpStatus = response.status, code = code, schema = builder:schema(), document = document,
+        requestId = requestId, parseError = problem, value = value
+    )
+end
+
+--- Reads an error's shape ID and code from response headers, as smithy-java's
+--- HeaderErrorExtractor.
 export interface HeaderErrorExtractor
     --- Returns whether the headers carry this extractor's error header.
     hasHeader: function(self: HeaderErrorExtractor, headers: http.Headers): boolean
-    --- Returns the sanitized error code, or nil when the header is absent.
+    --- Returns the error's shape ID when registry has it, trying an absolute
+    --- ID first and then the name in serviceNamespace, or nil.
+    resolveId: function(self: HeaderErrorExtractor, headers: http.Headers, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?
+    --- Returns the error code, with any namespace and URI removed, or nil
+    --- when the header is absent.
     errorCode: function(self: HeaderErrorExtractor, headers: http.Headers): string?
 end
 
---- Reads the X-Amzn-Errortype header.
+--- Reads the X-Amzn-Errortype header, as smithy-java's
+--- AmznErrorHeaderExtractor.
 export record AmznErrorHeaderExtractor is HeaderErrorExtractor
     function hasHeader(self, headers: http.Headers): boolean
-        return headers:get("x-amzn-errortype") ~= nil
+        return headers:get(ERROR_HEADER) ~= nil
     end
 
     function errorCode(self, headers: http.Headers): string?
-        const raw = headers:get("x-amzn-errortype")
-        return raw ~= nil and sanitize(raw as string) or nil
+        const raw = headers:get(ERROR_HEADER)
+        if raw == nil then
+            return nil
+        end
+        return removeNamespaceAndUri(raw as string)
+    end
+
+    function resolveId(self, headers: http.Headers, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?
+        const raw = headers:get(ERROR_HEADER)
+        if raw == nil then
+            return nil
+        end
+        local error = removeUri(raw as string)
+        const hash = error:find("#", 1, true)
+        if hash ~= nil and hash > 1 then
+            const absolute = model.ShapeId.parse(error)
+            if absolute ~= nil and absolute.member == nil and registry:contains(absolute as model.ShapeId) then
+                return absolute
+            end
+            error = error:sub(hash + 1)
+        end
+        const relative = model.ShapeId.parse(`${serviceNamespace}#${error}`)
+        if relative ~= nil and relative.member == nil and registry:contains(relative as model.ShapeId) then
+            return relative
+        end
+        return nil
     end
 end
 
---- Reads an error code from a decoded error body.
+--- Reads an error's shape ID from a decoded error payload, as smithy-java's
+--- ErrorPayloadParser.
 export interface ErrorPayloadParser
-    --- Returns the sanitized code from body __type, then body code, or nil.
-    function extractErrorType(self, body: schema.Document): string?
-        const raw = stringmember(body, "__type") ?? stringmember(body, "code")
-        return raw ~= nil and sanitize(raw as string) or nil
+    --- Returns the shape ID the document names, in namespace, or nil when it
+    --- names none or the name is not a shape ID.
+    extractErrorType: function(self: ErrorPayloadParser, document: schema.Document, namespace: string): model.ShapeId?
+
+    --- Decodes payload with codec, finds the error ID with extractErrorType,
+    --- and reads it through knownErrorFactory when typeRegistry has a builder
+    --- for it. Returns nil for any payload it cannot use, so the caller
+    --- builds the unknown-error failure, as smithy-java ignores
+    --- SerializationException and DiscriminatorException there.
+    function parsePayload(self, codec: Codec, knownErrorFactory: KnownErrorFactory, serviceId: model.ShapeId, typeRegistry: schema.TypeRegistry, operation: schema.ApiOperation, response: http.HttpResponse, payload: string): ProtocolFailure?
+        const d = codec:createDeserializer(payload)
+        const document = d:readDocument()
+        if d:failure() ~= nil then
+            return nil
+        end
+        const id = self:extractErrorType(document, serviceId.namespace)
+        if id == nil then
+            return nil
+        end
+        const builder = typeRegistry:createBuilder(id as model.ShapeId)
+        if builder == nil then
+            return nil
+        end
+        const value, problem = knownErrorFactory:createErrorFromDocument(codec, response, payload, document, builder as schema.ShapeBuilder<any>)
+        if problem ~= nil or value == nil then
+            return nil
+        end
+        return failureOf(response, (id as model.ShapeId).name, nil, builder as schema.ShapeBuilder<any>, value, nil)
     end
 end
 
--- The default payload parser: the interface's own __type-then-code rule.
+-- smithy-java's DEFAULT_ERROR_PAYLOAD_PARSER: read __type, else code, remove
+-- the namespace and URI, and name the error in the service namespace.
 local record DefaultErrorPayloadParser is ErrorPayloadParser
+    function extractErrorType(self, document: schema.Document, namespace: string): model.ShapeId?
+        const raw = readTypeAndCode(document)
+        if raw == nil then
+            return nil
+        end
+        const id = model.ShapeId.parse(`${namespace}#${removeNamespaceAndUri(raw as string)}`)
+        if id == nil or id.member ~= nil then
+            return nil
+        end
+        return id
+    end
 end
 
-const DEFAULT_PARSER = DefaultErrorPayloadParser()
+--- The default error payload parser, as smithy-java's
+--- HttpErrorDeserializer.DEFAULT_ERROR_PAYLOAD_PARSER.
+export const DEFAULT_ERROR_PAYLOAD_PARSER: ErrorPayloadParser = DefaultErrorPayloadParser()
+
+-- The unknown-error factory used when none is given, as smithy-java's
+-- DEFAULT_UNKNOWN_FACTORY: the unmodeled ProtocolFailure.
+local record DefaultUnknownErrorFactory is UnknownErrorFactory
+    function createError(self, status: integer, code: string?, requestId: string?, _: http.HttpResponse): ProtocolFailure
+        return ProtocolFailure(httpStatus = status, code = code, schema = nil, document = nil, requestId = requestId, parseError = nil)
+    end
+end
+
+const DEFAULT_UNKNOWN_FACTORY = DefaultUnknownErrorFactory()
 
 -- Reads a body in full, bounded, closes it, and returns its text, or nil past
 -- the bound.
@@ -111,27 +220,38 @@ local function readall(body: http.HttpBody, limit: integer): string?
     return ""
 end
 
---- Turns a non-success response into a ProtocolFailure. Immutable; built
---- once per client.
+--- Turns a non-success response into a ProtocolFailure, as smithy-java's
+--- HttpErrorDeserializer. Immutable; built once per client.
 export record HttpErrorDeserializer
     @readonly codec: Codec
+    --- The service whose namespace names relative error codes.
+    @readonly serviceId: model.ShapeId
+    --- nil reads the body with codec, without HTTP bindings.
+    @readonly knownErrorFactory: KnownErrorFactory? = nil
+    --- nil builds the unmodeled ProtocolFailure.
+    @readonly unknownErrorFactory: UnknownErrorFactory? = nil
     --- nil checks no header.
     @readonly headerErrorExtractor: HeaderErrorExtractor? = nil
-    --- nil is the default __type-then-code parser.
+    --- nil is DEFAULT_ERROR_PAYLOAD_PARSER.
     @readonly errorPayloadParser: ErrorPayloadParser? = nil
     --- nil is x-amzn-requestid.
     @readonly requestIdHeader: string? = nil
     --- nil is 16777216, the JsonSettings default.
     @readonly maxBodyBytes: integer? = nil
 
-    --- Reads the body in full and closes it, then finds the error code, the
-    --- modeled error it names, and that error's Document.
-    function createError(self, operation: schema.OperationSchema, response: http.HttpResponse, bindings: HttpBindingFactory): ProtocolFailure
+    --- Reads the body in full, bounded, and closes the response, then takes
+    --- smithy-java's header path or body path over typeRegistry, the call's
+    --- composed registry, to build the matched error or the unknown-error
+    --- failure.
+    function createError(self, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, response: http.HttpResponse): ProtocolFailure
         const status = response.status
         const requestId = response.headers:get(self.requestIdHeader ?? DEFAULT_REQUEST_ID_HEADER)
         const extractor = self.headerErrorExtractor
         const hasHeader = extractor ~= nil and extractor:hasHeader(response.headers)
-        const headerCode = hasHeader and (extractor as HeaderErrorExtractor):errorCode(response.headers) or nil
+        local headerCode: string? = nil
+        if hasHeader then
+            headerCode = (extractor as HeaderErrorExtractor):errorCode(response.headers)
+        end
         const text = readall(response.body, self.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES)
         response:close()
         if text == nil then
@@ -140,39 +260,52 @@ export record HttpErrorDeserializer
                 parseError = ProtocolError(reason = "error body exceeds maxBodyBytes")
             )
         end
-        local code: string? = headerCode
-        if not hasHeader then
-            if #(text as string) == 0 then
-                return ProtocolFailure(httpStatus = status, code = nil, schema = nil, document = nil, requestId = requestId, parseError = nil)
+        const payload = text as string
+        local body: http.HttpBody = http.EmptyBody.instance()
+        if #payload > 0 then
+            body = http.ByteBody(payload)
+        end
+        const buffered = http.HttpResponse(status = status, headers = response.headers, body = body, transfer = response.transfer)
+        const known: KnownErrorFactory = self.knownErrorFactory ?? DEFAULT_KNOWN_ERROR_FACTORY
+        const unknown: UnknownErrorFactory = self.unknownErrorFactory ?? DEFAULT_UNKNOWN_FACTORY
+        local result: ProtocolFailure? = nil
+        if hasHeader then
+            const id = (extractor as HeaderErrorExtractor):resolveId(response.headers, self.serviceId.namespace, typeRegistry)
+            local builder: schema.ShapeBuilder<any>? = nil
+            if id ~= nil then
+                builder = typeRegistry:createBuilder(id as model.ShapeId)
             end
-            const d = self.codec:createDeserializer(text as string)
-            const body = d:readDocument()
-            if d:failure() ~= nil or (body:type() ~= "map" and body:type() ~= "structure") then
-                return ProtocolFailure(
-                    httpStatus = status, code = nil, schema = nil, document = nil, requestId = requestId,
-                    parseError = ProtocolError(reason = "error body is not a JSON object")
+            if builder ~= nil then
+                const value, problem = known:createError(self.codec, buffered, builder as schema.ShapeBuilder<any>)
+                result = failureOf(buffered, headerCode, requestId, builder as schema.ShapeBuilder<any>, value, problem)
+            else
+                result = unknown:createError(status, headerCode, requestId, buffered)
+            end
+        elseif #payload == 0 then
+            result = unknown:createError(status, nil, requestId, buffered)
+        else
+            const parser: ErrorPayloadParser = self.errorPayloadParser ?? DEFAULT_ERROR_PAYLOAD_PARSER
+            const found = parser:parsePayload(self.codec, known, self.serviceId, typeRegistry, operation, buffered, payload)
+            if found ~= nil then
+                const matched = found as ProtocolFailure
+                result = ProtocolFailure(
+                    httpStatus = matched.httpStatus, code = matched.code, schema = matched.schema, document = matched.document,
+                    requestId = requestId, parseError = matched.parseError, value = matched.value
                 )
+            else
+                local code: string? = nil
+                const d = self.codec:createDeserializer(payload)
+                const decoded = d:readDocument()
+                if d:failure() == nil then
+                    const id = parser:extractErrorType(decoded, self.serviceId.namespace)
+                    if id ~= nil then
+                        code = (id as model.ShapeId).name
+                    end
+                end
+                result = unknown:createError(status, code, requestId, buffered)
             end
-            code = (self.errorPayloadParser ?? DEFAULT_PARSER):extractErrorType(body)
         end
-        local matched: schema.Schema? = nil
-        for _, candidate in ipairs(operation.errors) do
-            if candidate.id.name == code then
-                matched = candidate
-                break
-            end
-        end
-        if matched == nil then
-            return ProtocolFailure(httpStatus = status, code = code, schema = nil, document = nil, requestId = requestId, parseError = nil)
-        end
-        const buffered = http.HttpResponse(
-            status = status, headers = response.headers, body = http.ByteBody(text as string), transfer = response.transfer
-        )
-        const value, problem = bindings:deserializeResponse(matched as schema.Schema, buffered, self.codec, nil)
         buffered:close()
-        return ProtocolFailure(
-            httpStatus = status, code = code, schema = matched, document = problem == nil and value as schema.Document? or nil,
-            requestId = requestId, parseError = problem
-        )
+        return result as ProtocolFailure
     end
 end

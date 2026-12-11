@@ -133,8 +133,9 @@ end
 export record BodyOnlyBinding is protocol.HttpBindingFactory
     @readonly loaded: model.Model
 
-    function serializeRequest(self, operation: schema.OperationSchema, input: schema.SerializableShape, json: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, protocol.ProtocolError?)
-        const shape = self.loaded:shape(operation.id)
+    function serializeRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, json: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, protocol.ProtocolError?)
+        const shape = self.loaded:shape(operation:schema().id)
+        const target = operation:inputSchema()
         const rule = shape ~= nil and shape.traits:get("smithy.api#http") or nil
         if rule == nil then
             return nil, protocol.ProtocolError(reason = "the operation has no http trait")
@@ -143,7 +144,7 @@ export record BodyOnlyBinding is protocol.HttpBindingFactory
         const body: {[string]: schema.Document} = {}
         local present = false
         for _, name in ipairs(value:getMemberNames()) do
-            const member = operation.input:member(name)
+            const member = target:member(name)
             if member ~= nil and location(member) == nil then
                 present = true
                 const item = value:getMember(name)
@@ -156,7 +157,7 @@ export record BodyOnlyBinding is protocol.HttpBindingFactory
         builder:setPath(rule.uri as string)
         if present then
             const serializer = json:createSerializer()
-            schema.Document.ofStruct(operation.input, body):serializeContents(serializer)
+            schema.Document.ofStruct(target, body):serializeContents(serializer)
             if serializer:failure() ~= nil then
                 return nil, protocol.ProtocolError(reason = "the body does not serialize", cause = serializer:failure())
             end

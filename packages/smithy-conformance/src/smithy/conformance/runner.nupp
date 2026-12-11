@@ -198,7 +198,8 @@ end
 
 -- The kind of each ignored case of one operation, in the order the loader
 -- reads them: request cases, then response cases, then error cases. An
--- IgnoredTestCase holds no kind, so the trait entries give it.
+-- IgnoredTestCase holds no kind, as smithy-java's holds only the ID, so the
+-- trait entries give it, skipping the server entries the loader dropped.
 local function ignoredkinds(corpus: ProtocolTestCorpus, operation: HttpTestOperation): {"request" | "response" | "error"}
     const requests: {string} = {}
     const responses: {string} = {}
@@ -207,7 +208,9 @@ local function ignoredkinds(corpus: ProtocolTestCorpus, operation: HttpTestOpera
         const entries = holder ~= nil and holder.traits:get(trait) or nil
         if type(entries) == "table" and serde.json.isarray(entries) then
             for _, entry in ipairs(entries as {any}) do
-                if type(entry) == "table" and type(entry.id) == "string" then
+                -- A server entry was dropped by the loader, so it names no
+                -- ignored case.
+                if type(entry) == "table" and type(entry.id) == "string" and entry.appliesTo ~= "server" then
                     into[#into + 1] = entry.id as string
                 end
             end

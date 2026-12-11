@@ -15,6 +15,7 @@ const conformance = require("smithy.conformance")
 const {type ProtocolTestCorpus} = require("smithy.conformance.corpus")
 const {type OperationInvoker, type InvocationRequest, type InvocationOutcome} = require("smithy.conformance.runner")
 const binding = require("oraclehelpers.binding")
+const operations = require("oraclehelpers.operation")
 
 -- The failure category the report keeps: the status class.
 local function category(failure: protocol.ProtocolFailure): string
@@ -28,14 +29,15 @@ end
 --- protocol or the transport fails, which the runner reports as ERROR, and it
 --- disposes every response it receives.
 export function invokerFor(corpus: ProtocolTestCorpus): OperationInvoker
-    const rj = protocol.RestJson1Protocol(codec.JsonCodec.new(codec.JsonSettings()), binding.BodyOnlyBinding(loaded = corpus.model), nil)
+    const rj = protocol.RestJson1Protocol(corpus.service, codec.JsonCodec.new(codec.JsonSettings()), binding.BodyOnlyBinding(loaded = corpus.model), nil)
     return function(request: InvocationRequest): InvocationOutcome
-        const operation = corpus.registry:operation(request.operation)
+        const operation = operations.loadedOperation(corpus.model, corpus.registry, request.operation)
         if operation == nil then
             error("the operation is not in the registry")
         end
+        const loaded = operation as operations.LoadedOperation
         const endpoint = endpoints.Endpoint(url = request.endpoint, headers = {}, properties = {})
-        const created = rj:createRequest(operation as schema.OperationSchema, request.input, endpoint)
+        const created = rj:createRequest(loaded, request.input, endpoint)
         if created == nil then
             error("the protocol refused the request")
         end
@@ -47,7 +49,7 @@ export function invokerFor(corpus: ProtocolTestCorpus): OperationInvoker
         if response == nil then
             error("the transport failed")
         end
-        const value, failure = rj:deserializeResponse(operation as schema.OperationSchema, response as http.HttpResponse, nil)
+        const value, failure = rj:deserializeResponse(loaded, loaded:errorRegistry(), addressed as http.HttpRequest, response as http.HttpResponse)
         const received = response as http.HttpResponse
         received:close()
         if failure ~= nil then

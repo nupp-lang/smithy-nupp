@@ -17,9 +17,8 @@ const {type HttpErrorDeserializer} = require("smithy.protocol.httperror")
 --- An HTTP protocol that routes members with the HTTP binding traits.
 export interface HttpBindingClientProtocol is HttpClientProtocol
     @readonly bindings: HttpBindingFactory
-    --- The codec of document-body and structured payload content.
-    payloadCodec: function(self: HttpBindingClientProtocol): Codec
-    --- The Content-Type of a request payload.
+    --- The Content-Type of a request payload. payloadCodec comes from
+    --- ClientProtocol.
     payloadMediaType: function(self: HttpBindingClientProtocol): string
     --- Builds the ProtocolFailure of a non-success response.
     errorDeserializer: function(self: HttpBindingClientProtocol): HttpErrorDeserializer
@@ -30,14 +29,14 @@ export interface HttpBindingClientProtocol is HttpClientProtocol
     omitEmptyPayload: function(self: HttpBindingClientProtocol): boolean
 
     --- Whether response is a success: any 2xx.
-    function isSuccess(self, _: schema.OperationSchema, response: http.HttpResponse): boolean
+    function isSuccess(self, _: schema.ApiOperation, response: http.HttpResponse): boolean
         return response.status >= 200 and response.status <= 299
     end
 
     --- Serializes through the bindings with the payload codec, then sets
     --- Content-Type to payloadMediaType when a body is present, or when
     --- omitEmptyPayload is false.
-    function createRequest(self, operation: schema.OperationSchema, input: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
+    function createRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
         const request, problem = self.bindings:serializeRequest(operation, input, self:payloadCodec(), endpoint)
         if request == nil then
             return nil, problem
@@ -64,12 +63,15 @@ export interface HttpBindingClientProtocol is HttpClientProtocol
 
     --- On success, reads the response through the bindings into builder
     --- (generated client) or a Document (dynamic client); otherwise returns
-    --- createError's ProtocolFailure.
-    function deserializeResponse(self, operation: schema.OperationSchema, response: http.HttpResponse, builder: schema.ShapeBuilder<any>?): (any?, ProtocolFailure?)
+    --- Reads a 2xx response into operation:outputBuilder() through the
+    --- bindings, as smithy-java's HttpBindingClientProtocol, and any other
+    --- through createError.
+    function deserializeResponse(self, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, request: http.HttpRequest, response: http.HttpResponse): (any?, ProtocolFailure?)
         if not self:isSuccess(operation, response) then
-            return nil, self:createError(operation, response)
+            return nil, self:createError(operation, typeRegistry, request, response)
         end
-        const value, problem = self.bindings:deserializeResponse(operation.output, response, self:payloadCodec(), builder)
+        const builder = operation:outputBuilder()
+        const value, problem = self.bindings:deserializeResponse(operation:outputSchema(), response, self:payloadCodec(), builder)
         if problem ~= nil then
             const requestId = self:errorDeserializer().requestIdHeader
             response:close()
@@ -81,8 +83,9 @@ export interface HttpBindingClientProtocol is HttpClientProtocol
         return value, nil
     end
 
-    --- The ProtocolFailure of a non-success response, from errorDeserializer.
-    function createError(self, operation: schema.OperationSchema, response: http.HttpResponse): ProtocolFailure
-        return self:errorDeserializer():createError(operation, response, self.bindings)
+    --- Turns a non-success response into a ProtocolFailure through the
+    --- error deserializer.
+    function createError(self, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, _: http.HttpRequest, response: http.HttpResponse): ProtocolFailure
+        return self:errorDeserializer():createError(operation, typeRegistry, response)
     end
 end

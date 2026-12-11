@@ -13,7 +13,18 @@ module smithy.protocol.errorfactory
 const schema = require("smithy.schema")
 const http = require("smithy.http")
 const {type Codec} = require("smithy.codec")
+const {ProtocolError} = require("smithy.protocol.protocol")
 const {type ProtocolError, type ProtocolFailure, type HttpBindingFactory} = require("smithy.protocol.protocol")
+
+-- Returns a copy of response whose body is payload, so a factory can read it
+-- again; the original response is not touched.
+local function withPayload(response: http.HttpResponse, payload: string): http.HttpResponse
+    local body: http.HttpBody = http.EmptyBody.instance()
+    if #payload > 0 then
+        body = http.ByteBody(payload)
+    end
+    return http.HttpResponse(status = response.status, headers = response.headers, body = body, transfer = response.transfer)
+end
 
 --- Reads one modeled error from a buffered error response into builder,
 --- which the operation's errorRegistry made for the matched error ID, and
@@ -25,9 +36,11 @@ export interface KnownErrorFactory
     --- The body path's entry, as smithy-java's createErrorFromDocument:
     --- document is the already decoded payload. The default rebuilds the
     --- response with payload as a ByteBody and calls createError.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-protocol-contract" until that task lands.
     function createErrorFromDocument(self, codec: Codec, response: http.HttpResponse, payload: string, document: schema.Document, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
-        error("unimplemented: smithy-nupp-rewrite-core-protocol-contract")
+        const copy = withPayload(response, payload)
+        const value, problem = self:createError(codec, copy, builder)
+        copy:close()
+        return value, problem
     end
 end
 
@@ -37,6 +50,47 @@ export interface UnknownErrorFactory
     createError: function(self: UnknownErrorFactory, status: integer, code: string?, requestId: string?, response: http.HttpResponse): ProtocolFailure
 end
 
+-- Reads a whole ByteBody as text.
+local function text(body: http.HttpBody): string
+    if body is http.ByteBody then
+        if body:length() == 0 then
+            return ""
+        end
+        const reader = body:reader()
+        const read = reader:read(body:length()) ?? ""
+        reader:close()
+        return read
+    end
+    return ""
+end
+
+-- The known-error factory HttpErrorDeserializer uses when none is given,
+-- as smithy-java's DEFAULT_KNOWN_FACTORY: it reads the body with codec into
+-- builder, with no HTTP bindings, and the decoded document straight into
+-- builder. It lives here, beside KnownErrorFactory, because the pinned
+-- compiler refuses a cross-module override of an interface default
+-- (NUPP2118).
+local record CodecErrorFactory is KnownErrorFactory
+    function createError(self, codec: Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
+        const d = codec:createDeserializer(text(response.body))
+        builder:deserialize(d)
+        if d:failure() ~= nil then
+            return nil, ProtocolError(reason = "error body does not parse", cause = d:failure())
+        end
+        return builder:errorCorrection():build(), nil
+    end
+
+    @override
+    function createErrorFromDocument(self, codec: Codec, response: http.HttpResponse, payload: string, document: schema.Document, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
+        builder:deserialize(schema.Document.deserializer(document))
+        return builder:errorCorrection():build(), nil
+    end
+end
+
+--- The one CodecErrorFactory, for HttpErrorDeserializer's default. Only
+--- smithy.protocol.httperror reads it; smithy.protocol does not export it.
+export const DEFAULT_KNOWN_ERROR_FACTORY: KnownErrorFactory = CodecErrorFactory()
+
 --- The KnownErrorFactory over the HTTP binding code: it reads the error's
 --- headers, status and body through bindings with codec, as smithy-java's
 --- HttpBindingErrorFactory reads them through HttpBinding. Immutable.
@@ -45,8 +99,7 @@ export record HttpBindingErrorFactory is KnownErrorFactory
 
     --- Calls bindings:deserializeResponse(builder:schema(), response, codec,
     --- builder) and returns its value.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-protocol-contract" until that task lands.
     function createError(self, codec: Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
-        error("unimplemented: smithy-nupp-rewrite-core-protocol-contract")
+        return self.bindings:deserializeResponse(builder:schema(), response, codec, builder)
     end
 end

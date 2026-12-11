@@ -10,12 +10,14 @@ const schema = require("smithy.schema")
 const {type ProtocolTestCorpus} = require("smithy.conformance.corpus")
 const binding = require("oraclehelpers.binding")
 
--- The reason a case that sets a member with an HTTP binding trait, or whose
--- operation URI has a label, is expected to fail; nil when it is not.
-local function reason(corpus: ProtocolTestCorpus, operation: model.ShapeId, params: schema.Document): string?
+-- The reason a case that sets a member with an HTTP binding trait, or a
+-- request case whose operation URI has a label, is expected to fail; nil when
+-- it is not. A label only shapes the request, so a response or error case of
+-- a labeled operation is not listed for it.
+local function reason(corpus: ProtocolTestCorpus, operation: model.ShapeId, params: schema.Document, request: boolean): string?
     const shape = corpus.model:shape(operation)
     const rule = shape ~= nil and shape.traits:get("smithy.api#http") or nil
-    if rule ~= nil and (rule.uri as string):find("{", 1, true) ~= nil then
+    if request and rule ~= nil and (rule.uri as string):find("{", 1, true) ~= nil then
         return "needs HTTP binding: httpLabel"
     end
     const target = params:schema()
@@ -44,7 +46,7 @@ export function expectedFailures(corpus: ProtocolTestCorpus): ({[string]: string
     for _, operation in ipairs(corpus.operations) do
         for _, case in ipairs(operation.requestTests) do
             requested[case.id] = true
-            const found = reason(corpus, operation.operation, case.params)
+            const found = reason(corpus, operation.operation, case.params, true)
             if found ~= nil then
                 requests[case.id] = found as string
             end
@@ -52,7 +54,7 @@ export function expectedFailures(corpus: ProtocolTestCorpus): ({[string]: string
         for _, group in ipairs({operation.responseTests, operation.errorTests}) do
             for _, case in ipairs(group) do
                 responded[case.id] = true
-                const found = reason(corpus, operation.operation, case.params)
+                const found = reason(corpus, operation.operation, case.params, false)
                 if found ~= nil then
                     answers[case.id] = found as string
                 end
