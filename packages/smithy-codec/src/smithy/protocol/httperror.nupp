@@ -56,12 +56,29 @@ local function readTypeAndCode(body: schema.Document): string?
     return stringmember(body, "__type") ?? stringmember(body, "code")
 end
 
--- The failure of a matched modeled error: its schema is the builder's,
--- value what the builder built, and document that value when the builder
--- builds Documents.
+-- The message of a serde failure raised while reading a value: the table
+-- {path, trait, message} that smithy.schema's Document readers raise on a
+-- type mismatch, the Nupp form of smithy-java's SerializationException. Any
+-- other raised value, a cancellation or a plain string included, gives nil,
+-- and the caller raises it again unchanged.
+local function serdeMessage(raised: any): string?
+    if type(raised) ~= "table" or coroutine.iscancelled(raised) then
+        return nil
+    end
+    const shaped = raised as {[string]: any}
+    if type(shaped.message) == "string" and type(shaped.trait) == "string" and type(shaped.path) == "string" then
+        return shaped.message as string
+    end
+    return nil
+end
+
 -- Whether a built error value is a Document: it answers the Document
--- methods a structure Document has. A Document is an interface with no
--- runtime identity, so this checks the methods rather than the builder kind.
+-- methods a structure Document has. `value is schema.Document` cannot be
+-- written: Document is an interface with no runtime identity, which the
+-- pinned compiler refuses to test (NUPP3001), and smithy.schema exports
+-- none of the Document records. So this checks the methods. An error record
+-- that has all four methods would count as a Document, which no generated
+-- error does.
 local function isDocument(value: any?): boolean
     if type(value) ~= "table" then
         return false
@@ -71,6 +88,9 @@ local function isDocument(value: any?): boolean
         and type(candidate.getMemberNames) == "function" and type(candidate.asShape) == "function"
 end
 
+-- The failure of a matched modeled error: its schema is the builder's,
+-- value what the builder built, and document that value when it is a
+-- Document.
 local function failureOf(response: http.HttpResponse, code: string?, requestId: string?, builder: schema.ShapeBuilder<any>, value: any?, problem: ProtocolError?): ProtocolFailure
     local document: schema.Document? = nil
     if isDocument(value) then
@@ -232,6 +252,35 @@ local function readall(body: http.HttpBody, limit: integer): string?
     return ""
 end
 
+-- The unknown-error code of a payload: the name of the ID parser finds in
+-- the service namespace, or nil. smithy-java's parsePayload records that
+-- name as RESPONSE_ERROR_CODE as soon as it has an ID, so the code holds
+-- even when no builder matches or the read then fails. parsePayload carries
+-- no context here, so the code is read again. A serde failure here, as
+-- smithy-java's DiscriminatorException, leaves no code.
+--- @raises any when parser raises anything but a serde failure.
+local function payloadCode(codec: Codec, serviceId: model.ShapeId, parser: ErrorPayloadParser, payload: string): string?
+    local code: string? = nil
+    const ok, raised = pcall(function(): nil
+        const d = codec:createDeserializer(payload)
+        const decoded = d:readDocument()
+        if d:failure() == nil then
+            const id = parser:extractErrorType(decoded, serviceId.namespace)
+            if id ~= nil then
+                code = (id as model.ShapeId).name
+            end
+        end
+        return nil
+    end)
+    if not ok then
+        if serdeMessage(raised) == nil then
+            error(raised, 0)
+        end
+        return nil
+    end
+    return code
+end
+
 --- Turns a non-success response into a ProtocolFailure, as smithy-java's
 --- HttpErrorDeserializer. Immutable; built once per client.
 export record HttpErrorDeserializer
@@ -256,7 +305,8 @@ export record HttpErrorDeserializer
     --- composed registry, to build the matched error or the unknown-error
     --- failure. A failed read on the header path is the failure's
     --- parseError; on the body path it gives the unknown-error failure.
-    --- @raises any when the coroutine is cancelled during a factory call.
+    --- @raises any when a factory or parser raises anything but a serde
+    --- failure, a cancellation included, as smithy-java lets it propagate.
     function createError(self, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, response: http.HttpResponse): ProtocolFailure
         const status = response.status
         const requestId = response.headers:get(self.requestIdHeader ?? DEFAULT_REQUEST_ID_HEADER)
@@ -290,9 +340,9 @@ export record HttpErrorDeserializer
                 builder = typeRegistry:createBuilder(id as model.ShapeId)
             end
             if builder ~= nil then
-                -- smithy-java does not catch here: a failed read on the header
-                -- path reaches the caller. Here it is kept as the failure's
-                -- parseError, with the matched schema (§D6 step 2).
+                -- smithy-java catches nothing here. A serde failure of the read
+                -- is kept as the failure's parseError, with the matched schema
+                -- (§D6 step 2); any other raise propagates unchanged.
                 const into = builder as schema.ShapeBuilder<any>
                 local value: any? = nil
                 local problem: ProtocolError? = nil
@@ -301,11 +351,12 @@ export record HttpErrorDeserializer
                     return nil
                 end)
                 if not ok then
-                    if coroutine.iscancelled(raised) then
+                    const message = serdeMessage(raised)
+                    if message == nil then
                         error(raised, 0)
                     end
                     value = nil
-                    problem = ProtocolError(reason = "error body does not read into the error")
+                    problem = ProtocolError(reason = `error body does not read into the error: ${message}`)
                 end
                 result = failureOf(buffered, headerCode, requestId, into, value, problem)
             else
@@ -315,33 +366,26 @@ export record HttpErrorDeserializer
             result = unknown:createError(status, nil, requestId, buffered)
         else
             const parser: ErrorPayloadParser = self.errorPayloadParser ?? DEFAULT_ERROR_PAYLOAD_PARSER
-            -- As smithy-java's makeErrorFromPayload, a parser that raises is
-            -- ignored and the unknown-error failure is built.
+            -- As smithy-java's makeErrorFromPayload, which catches only
+            -- SerializationException and DiscriminatorException, a serde
+            -- failure is ignored and the unknown-error failure is built; any
+            -- other raise propagates unchanged.
             local found: ProtocolFailure? = nil
             const ok, raised = pcall(function(): nil
                 found = parser:parsePayload(self.codec, known, self.serviceId, typeRegistry, operation, buffered, payload)
                 return nil
             end)
-            if not ok and coroutine.iscancelled(raised) then
+            if not ok and serdeMessage(raised) == nil then
                 error(raised, 0)
             end
-            if found ~= nil then
+            if ok and found ~= nil then
                 const matched = found as ProtocolFailure
                 result = ProtocolFailure(
                     httpStatus = matched.httpStatus, code = matched.code, schema = matched.schema, document = matched.document,
                     requestId = requestId, parseError = matched.parseError, value = matched.value
                 )
             else
-                local code: string? = nil
-                const d = self.codec:createDeserializer(payload)
-                const decoded = d:readDocument()
-                if d:failure() == nil then
-                    const id = parser:extractErrorType(decoded, self.serviceId.namespace)
-                    if id ~= nil then
-                        code = (id as model.ShapeId).name
-                    end
-                end
-                result = unknown:createError(status, code, requestId, buffered)
+                result = unknown:createError(status, payloadCode(self.codec, self.serviceId, parser, payload), requestId, buffered)
             end
         end
         buffered:close()

@@ -514,16 +514,19 @@ function suite.testErrorBodyParseFailure(): nil
     test.eq(((byDocument.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
 end
 
--- A KnownErrorFactory that records each call and reads with the codec, or
--- raises when told to.
+-- A KnownErrorFactory that records each call and reads with the codec. With
+-- raises = "plain" it raises a plain string, as a bug would; with "serde"
+-- it raises the {path, trait, message} serde failure a Document read raises.
 local record RecordingKnownFactory is protocol.KnownErrorFactory
     calls: {string}
-    @readonly raises: boolean
+    @readonly raises: string? = nil
 
     function createError(self, json: codec.Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, protocol.ProtocolError?)
         self.calls[#self.calls + 1] = `known ${builder:schema().id:tostring()}`
-        if self.raises then
+        if self.raises == "plain" then
             error("the factory failed")
+        elseif self.raises == "serde" then
+            error({path = "ItemNotFound.message", trait = "type", message = "Expected a string document, found integer"})
         end
         const d = json:createDeserializer(text(response.body))
         builder:deserialize(d)
@@ -531,6 +534,21 @@ local record RecordingKnownFactory is protocol.KnownErrorFactory
             return nil, protocol.ProtocolError(reason = "recorded read failed", cause = d:failure())
         end
         return builder:build(), nil
+    end
+end
+
+-- An ErrorPayloadParser whose extractErrorType raises, inside the default
+-- parsePayload: a plain string, or the serde failure shape. A test cannot
+-- override parsePayload itself, since the pinned compiler refuses a
+-- cross-module override of an interface default (NUPP2118).
+local record RaisingParser is protocol.ErrorPayloadParser
+    @readonly mode: string
+
+    function extractErrorType(self, _: schema.Document, _: string): model.ShapeId?
+        if self.mode == "plain" then
+            error("the parser failed")
+        end
+        error({path = "", trait = "type", message = "Expected a map document, found list"})
     end
 end
 
@@ -581,7 +599,7 @@ end
 
 function suite.testInjectedFactoriesAreUsed(): nil
     local _, operation, errors = restjson1()
-    const known = RecordingKnownFactory(calls = {}, raises = false)
+    const known = RecordingKnownFactory(calls = {})
     const unknown = RecordingUnknownFactory(calls = {})
     const errorDeserializer = deserializer(known, unknown)
     -- A modeled error on the header path reads through the known factory.
@@ -619,11 +637,21 @@ function suite.testFailedReadOnTheHeaderPathKeepsTheMatchedError(): nil
     const garbage = deserializer(nil, nil):createError(operation, errors, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}}, "<html>"))
     test.eq((garbage.schema as schema.Schema).id:tostring(), "a#ItemNotFound")
     test.eq(garbage.parseError ~= nil, true)
-    -- A known factory that raises on the header path.
-    const raising = deserializer(RecordingKnownFactory(calls = {}, raises = true), nil)
-    const raised = raising:createError(operation, errors, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":"gone"}`))
+    -- The default factory's serde failure keeps its message in the reason.
+    const wrongReason = deserializer(nil, nil):createError(operation, errors, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":5}`))
+    test.eq(wrongReason.parseError ~= nil, true)
+    -- A known factory that raises a serde failure on the header path: kept
+    -- as parseError with its message, and the matched schema.
+    const serde = deserializer(RecordingKnownFactory(calls = {}, raises = "serde"), nil)
+    const raised = serde:createError(operation, errors, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":"gone"}`))
     test.eq((raised.schema as schema.Schema).id:tostring(), "a#ItemNotFound")
-    test.eq(raised.parseError?.reason, "error body does not read into the error")
+    test.eq(raised.parseError?.reason, "error body does not read into the error: Expected a string document, found integer")
+    -- Any other raise propagates, as smithy-java's header path catches
+    -- nothing.
+    const plain = deserializer(RecordingKnownFactory(calls = {}, raises = "plain"), nil)
+    test.raises(function(): nil
+        plain:createError(operation, errors, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":"gone"}`))
+    end, "the factory failed")
 end
 
 function suite.testFailedReadOnTheBodyPathIsTheUnknownError(): nil
@@ -643,12 +671,31 @@ function suite.testFailedReadOnTheBodyPathIsTheUnknownError(): nil
     local _, viaProtocol = rj:deserializeResponse(operation, errors, request(), response(404, {}, wrongType))
     test.eq(viaProtocol?.schema, nil)
     test.eq(viaProtocol?.code, "ItemNotFound")
-    -- A known factory that raises on the body path.
+    -- A known factory that raises a serde failure on the body path: the
+    -- unknown-error failure, as smithy-java ignores SerializationException.
     const unknown = RecordingUnknownFactory(calls = {})
-    const raising = deserializer(RecordingKnownFactory(calls = {}, raises = true), unknown)
-    const raised = raising:createError(operation, errors, response(404, {}, `{"__type":"ItemNotFound","message":"gone"}`))
+    const serde = deserializer(RecordingKnownFactory(calls = {}, raises = "serde"), unknown)
+    const raised = serde:createError(operation, errors, response(404, {}, `{"__type":"ItemNotFound","message":"gone"}`))
     test.eq(raised.code, "recorded:ItemNotFound")
     test.eq(table.concat(unknown.calls, ","), "unknown 404 ItemNotFound -")
+    -- Any other raise propagates, from a factory or from a parser.
+    const plain = deserializer(RecordingKnownFactory(calls = {}, raises = "plain"), unknown)
+    test.raises(function(): nil
+        plain:createError(operation, errors, response(404, {}, `{"__type":"ItemNotFound","message":"gone"}`))
+    end, "the factory failed")
+    for _, mode in ipairs({"plain", "serde"}) do
+        const parsing = protocol.HttpErrorDeserializer(
+            codec = codec.JsonCodec.new(codec.JsonSettings()), serviceId = id(SERVICE),
+            errorPayloadParser = RaisingParser(mode = mode), unknownErrorFactory = RecordingUnknownFactory(calls = {})
+        )
+        if mode == "plain" then
+            test.raises(function(): nil
+                parsing:createError(operation, errors, response(404, {}, `{"__type":"ItemNotFound"}`))
+            end, "the parser failed")
+        else
+            test.eq(parsing:createError(operation, errors, response(404, {}, `{"__type":"ItemNotFound"}`)).code, "recorded:-")
+        end
+    end
     -- A wrong-typed member that is not the discriminator still names it.
     const nested = deserializer(nil, nil):createError(operation, errors, response(404, {}, `{"code":"ItemNotFound","message":[1]}`))
     test.eq(nested.schema, nil)

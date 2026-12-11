@@ -50,6 +50,22 @@ export interface UnknownErrorFactory
     createError: function(self: UnknownErrorFactory, status: integer, code: string?, requestId: string?, response: http.HttpResponse): ProtocolFailure
 end
 
+-- The message of a serde failure raised while reading a value: the table
+-- {path, trait, message} that smithy.schema's Document readers raise on a
+-- type mismatch, the Nupp form of smithy-java's SerializationException. Any
+-- other raised value, a cancellation or a plain string included, gives nil,
+-- and the caller raises it again unchanged.
+local function serdeMessage(raised: any): string?
+    if type(raised) ~= "table" or coroutine.iscancelled(raised) then
+        return nil
+    end
+    const shaped = raised as {[string]: any}
+    if type(shaped.message) == "string" and type(shaped.trait) == "string" and type(shaped.path) == "string" then
+        return shaped.message as string
+    end
+    return nil
+end
+
 -- Reads a whole ByteBody as text.
 local function text(body: http.HttpBody): string
     if body is http.ByteBody then
@@ -71,12 +87,13 @@ end
 -- compiler refuses a cross-module override of an interface default
 -- (NUPP2118).
 --
--- A read that raises, such as the Document deserializer's on a wrong-typed
--- member, comes back as a ProtocolError, as smithy-java's raises a
--- SerializationException; HttpErrorDeserializer then decides, per path,
--- whether it is kept or replaced by the unknown-error failure.
+-- A read that raises a serde failure, such as the Document deserializer's
+-- on a wrong-typed member, comes back as a ProtocolError with its message,
+-- where smithy-java's raises a SerializationException; HttpErrorDeserializer
+-- then decides, per path, whether it is kept or replaced by the
+-- unknown-error failure. Any other raise propagates unchanged.
 local record CodecErrorFactory is KnownErrorFactory
-    --- @raises any when the coroutine is cancelled during the read.
+    --- @raises any when the read raises anything but a serde failure, a cancellation included.
     function createError(self, codec: Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
         const d = codec:createDeserializer(text(response.body))
         const ok, raised = pcall(function(): nil
@@ -84,10 +101,11 @@ local record CodecErrorFactory is KnownErrorFactory
             return nil
         end)
         if not ok then
-            if coroutine.iscancelled(raised) then
+            const message = serdeMessage(raised)
+            if message == nil then
                 error(raised, 0)
             end
-            return nil, ProtocolError(reason = "error body does not read into the error")
+            return nil, ProtocolError(reason = `error body does not read into the error: ${message}`)
         end
         if d:failure() ~= nil then
             return nil, ProtocolError(reason = "error body does not parse", cause = d:failure())
@@ -95,7 +113,7 @@ local record CodecErrorFactory is KnownErrorFactory
         return builder:errorCorrection():build(), nil
     end
 
-    --- @raises any when the coroutine is cancelled during the read.
+    --- @raises any when the read raises anything but a serde failure, a cancellation included.
     @override
     function createErrorFromDocument(self, codec: Codec, response: http.HttpResponse, payload: string, document: schema.Document, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
         const ok, raised = pcall(function(): nil
@@ -103,10 +121,11 @@ local record CodecErrorFactory is KnownErrorFactory
             return nil
         end)
         if not ok then
-            if coroutine.iscancelled(raised) then
+            const message = serdeMessage(raised)
+            if message == nil then
                 error(raised, 0)
             end
-            return nil, ProtocolError(reason = "error body does not read into the error")
+            return nil, ProtocolError(reason = `error body does not read into the error: ${message}`)
         end
         return builder:errorCorrection():build(), nil
     end
