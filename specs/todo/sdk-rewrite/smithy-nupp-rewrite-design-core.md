@@ -331,23 +331,34 @@ Smithy-Java's `dynamic-schemas` in `smithy.schema`):
   structure or union it builds, the service shape ID, and a `values` store
   with one slot per member index of the target; Smithy-Java's member
   consumers are helpers, not state. Its constructor takes the target and the
-  service, as Smithy-Java's does, refuses a target that is not a structure
-  or union, and sizes `values` from the target's members. The stub,
+  service, as Smithy-Java's does, and refuses a target that is not a
+  structure or union. Where Smithy-Java allocates one array slot per member,
+  the constructor starts `values` empty, since a Nupp table needs no size,
+  and each member's slot is filled when it is set. The stub,
   `packages/smithy-schema/src/smithy/schema/documentbuilder.nupp`, gives the
-  constructor's and fields' types. As in Smithy-Java, the service is the
-  default namespace of a relative shape ID in a document member's
-  discriminator. Members read, set or corrected land in `values`, and
-  `build` returns them. `build` raises for a union with neither a known nor
-  an unknown member set, as Smithy-Java's raises for a union with no value;
-  a union that holds only an unknown member builds. The compat surface
-  snapshot lists a record's fields, private ones included, and no
-  constructor, so #61's regenerated `surface.json` lists the three private
-  fields with the stubbed methods. Two differences from Smithy-Java are
-  recorded as decision rows under `## Integration`: a union's unknown member
-  is kept under `$unknown` in the slot after the last member of `values`,
-  and `errorCorrection` fills each required member that has no default with
-  its Smithy error-correction value; a required union or document member
-  stays absent.
+  constructor's and fields' types. As in Smithy-Java, the builder keeps the
+  service and passes it on. Smithy-Java's javadoc names it the default
+  namespace of a relative shape ID in a document member's discriminator, but
+  its `StructDocument.convertDocument` threads it without reading it, and
+  the landed `Document` has no default-namespace hook. So nothing reads it
+  until a later task gives `Document` that hook. Members read, set or
+  corrected land in `values`, and `build` returns them. `build` raises for a
+  union with neither a known nor an unknown member set, as Smithy-Java's
+  raises for a union with no value; a union that holds only an unknown
+  member builds. The compat surface snapshot lists a record's fields,
+  private ones included, and no constructor, so #61's regenerated
+  `surface.json` lists the three private fields with the stubbed methods.
+  Two differences from Smithy-Java are recorded as decision rows under `##
+  Integration`: a union's unknown member is kept under `$unknown` in the
+  slot after the last member of `values`, and `errorCorrection` fills each
+  required member that has no default with its Smithy error-correction
+  value; a required union or document member stays absent. The builder's
+  `$unknown` is the structure Document `{tag = name}`, the member's wire
+  name only, as Smithy-Java's generated unknown variant holds only the name:
+  a `ShapeDeserializer` reports an unknown member by name and does not read
+  its value. That is narrower than the landed `Value.construct`, whose
+  `$unknown` also keeps the member's value, because it reads the whole input
+  Document.
 - `TypeRegistry` takes builders of any value: `Factory` becomes
   `function(): ShapeBuilder<any>`, so `TypeRegistryBuilder:putType`
   accepts either kind, `createBuilder` returns `ShapeBuilder<any>?`, and
@@ -964,6 +975,7 @@ PRs: split
     - Every landed implementer of a changed interface takes the new signatures: `AmznErrorHeaderExtractor` and the `HeaderErrorExtractor`, `HttpBindingFactory` and `ProtocolRegistry` stand-ins in `packages/smithy-codec/tests/restjson1test.nupp` and `registrytest.nupp`; `testErrorBodyParseFailure` expects the unknown-error failure, as §D6 says; `RestJson1Protocol.errorCode` is removed and `testErrorCodeSanitization` checks the same 11 fixture cases through `AmznErrorHeaderExtractor:errorCode`, `resolveId` and `DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType` with the §D6 expected IDs.
     - The conformance helpers gain a test-only `ApiOperation` over the corpus model and registry that meets the §D5 loaded-view contract, reading service errors from the model; the test-only invoker and body-only binding take the new signatures, and scope `core.restjson1` reports the same status for every case as before the change.
     - The runner's ignored-case kind lookup skips `appliesTo: "server"` entries, and the expected-failures helper lists a labeled operation's request cases only, as §D4 says, with no change to `packages/smithy-conformance/surface.json`; tests prove an ignored case that shares the ID of a dropped `server` case reports its own kind, and a response case of a labeled operation is not listed.
+    - In `packages/smithy-schema/src/smithy/schema/documentbuilder.nupp`, the constructor's doc comment says it starts `values` empty, as §D5 says, not that it sizes it; the builder's doc comment says an unknown union member's `$unknown` holds only `{tag = name}`; `sh scripts/pkg.sh smithy-schema test` passes.
     - A test over a model whose service declares an error proves a test-only loaded operation built from that model and its registry and a hand-built generated-style operation give the same `errorSchemas()`, `errorRegistry()` IDs and `ProtocolFailure` code and schema for it, and proves each header and body code-resolution case in `## Tests`.
     - `smithy.protocol` is exported from no package root, so the proof of the new signatures is `sh scripts/pkg.sh smithy-codec check` plus the landed restJson1 and registry tests passing through them in `sh scripts/pkg.sh smithy-codec test`, and `sh scripts/pkg.sh smithy-conformance test` passes; `packages/smithy-codec/surface.json` does not change.
     - It proves mapping R2 and the operation half of decision D3; rollback reverts this PR alone.
