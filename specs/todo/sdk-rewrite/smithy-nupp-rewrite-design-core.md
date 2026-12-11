@@ -327,19 +327,25 @@ Smithy-Java's `dynamic-schemas` in `smithy.schema`):
 - `SchemaGuidedDocumentBuilder` (`smithy.schema.documentbuilder`,
   stubbed), Smithy-Java's `dynamic-schemas` builder: a
   `ShapeBuilder<Document>` that builds a schema-backed structure Document.
-  As in Smithy-Java, its constructor takes the target schema, refuses one
-  that is not a structure or union, and sizes a private `values` store from
-  the target's members, one slot per member index; members read, set or
-  corrected land in that store, and `build` returns them. A union's unknown
-  member is kept in one more private slot, `unknown`, so `build` can return
-  it under `$unknown`. `build` raises for a union with no member set, as
-  Smithy-Java's does. Both fields are private, so the record's only public
-  additions are its constructor and the stubbed methods. One difference is
-  recorded: Smithy-Java's `errorCorrection` is still a no-op (a `TODO`),
-  while this design's fills each required member that has no default with
-  its Smithy error-correction value, so a loaded output matches a generated
-  one; its reason is "missing feature", and a required union or document
-  member stays absent.
+  It holds what Smithy-Java's holds, three private fields: `target`, the
+  structure or union it builds; `service`, the service shape ID; and
+  `values`, one slot per member index of `target`. Its constructor is
+  Smithy-Java's, `constructor(self, target: Schema, service:
+  model.ShapeId)`: it refuses a target that is not a structure or union and
+  sizes `values` from the target's members. As in Smithy-Java, `service` is
+  the default namespace of a relative shape ID in a document member's
+  discriminator. Members read, set or corrected land in `values`, and
+  `build` returns them; `build` raises for a union with no member set, as
+  Smithy-Java's does. The compat surface snapshot lists the record's fields,
+  private ones included, and no constructor, so #61's regenerated
+  `surface.json` lists `@private target: Schema`, `@private service:
+  model.ShapeId` and `@private values: {Document?}` with the stubbed
+  methods. Two differences from Smithy-Java are recorded as decision rows
+  under `## Integration`: a union's unknown member is kept under `$unknown`
+  in the slot after the last member of `values`, and `errorCorrection`
+  fills each required member that has no default with its Smithy
+  error-correction value; a required union or document member stays
+  absent.
 - `TypeRegistry` takes builders of any value: `Factory` becomes
   `function(): ShapeBuilder<any>`, so `TypeRegistryBuilder:putType`
   accepts either kind, `createBuilder` returns `ShapeBuilder<any>?`, and
@@ -608,8 +614,8 @@ replaces `JsonCodec.new(policy: JsonPolicy)`, and the field
 `JsonCodec.policy` becomes `JsonCodec.settings`. The constructor of
 `JsonShapeSerializer`, which takes the policy today, takes `JsonSettings`;
 `JsonShapeDeserializer` has no public constructor, and its private reader
-takes the settings from `JsonCodec:createDeserializer`. `smithy.codec` exports `JsonSettings` and no
-longer exports `JsonPolicy`.
+takes the settings from `JsonCodec:createDeserializer`. `smithy.codec`
+exports `JsonSettings` and no longer exports `JsonPolicy`.
 
 ## Algorithms
 
@@ -730,7 +736,7 @@ posted on #27; the protocol placement of §D8 already merged in #55.
   The core keeps the landed signature without one. `ClientProtocol` now
   lives in `smithy.client`, so the client design, which owns the
   invocation context, may add it as a revision of this contract.
-- Three Smithy-Java departures need decision rows. Two have the reason
+- Five Smithy-Java departures need decision rows. Two have the reason
   "missing feature": the `HttpBindingFactory` seam stands in for
   `HttpBinding` until the segment builds binding code, and `ClientProtocol`
   omits `Context` until the client design defines one. The third has the
@@ -740,12 +746,23 @@ posted on #27; the protocol placement of §D8 already merged in #55.
   to be equal. The spec's `queryParams` entry reads "`queryParams` applies
   no constraints on additional query parameters"
   (https://smithy.io/2.0/additional-specs/http-protocol-compliance-tests.html,
-  HTTP request test case, `queryParams`). These rows are proposals only,
-  posted on #27, and are not in the architecture yet. The architecture must
-  take the first two in a reviewed revision before the segment's binding
-  tasks start; the segment design names that revision as their
-  prerequisite. This spec does not depend on any of them, because its tasks
-  build no binding code.
+  HTTP request test case, `queryParams`). The fourth has the reason "missing
+  feature": Smithy-Java's `SchemaGuidedDocumentBuilder.errorCorrection` is a
+  `TODO` that returns the builder unchanged, while this design's fills each
+  required member that has no default, so a loaded output with a missing
+  required member matches a generated one, whose builders correct it. The
+  fifth has the reason "a bug": Smithy-Java's `SchemaGuidedDocumentBuilder`
+  drops an unknown union member, since its member consumer stores by member
+  index only, and its `build` then raises for that union; its generated
+  unions keep the member as `$unknown`, so its loaded and generated values
+  differ. This design's builder keeps it under `$unknown`, as the landed
+  `Value` and JSON codec do, in the slot of `values` after the last member,
+  with no other field. These rows are proposals only, posted on #27, and are
+  not in the architecture yet; the architecture takes them in one reviewed
+  revision. It must take the first two before the segment's binding tasks
+  start; the segment design names that revision as their prerequisite. This
+  spec does not depend on any of them, because its tasks build no binding
+  code.
 - `model-ingestion` reads Smithy JSON AST only; the IDL is not supported.
   The edit states that JSON AST is the preview's model input format.
 
@@ -925,14 +942,14 @@ PRs: split
       - Tests prove the `ApiOperation` assertions in `## Tests` through a test-only implementation; `sh scripts/pkg.sh smithy-schema test` passes.
       - It proves decision D1. Rollback reverts this PR alone.
     - [ ] `smithy-nupp-rewrite-core-document-builder` Add SchemaGuidedDocumentBuilder and widen TypeRegistry (AR1, AR2, AR7, §D5)
-      - Door: one-way: `SchemaGuidedDocumentBuilder` becomes an export of `smithy.schema`, with a public constructor that takes its target schema, and `TypeRegistry`'s `Factory`, `createBuilder` and `deserialize` signatures, and with them `TypeRegistryBuilder:putType`'s factory, widen to any value; `DynamicOperation`, generated clients and `HttpErrorDeserializer` build values through them.
-      - `SchemaGuidedDocumentBuilder` replaces its stub bodies, `TypeRegistry` takes the §D5 signatures, `smithy.schema` exports the builder, and `packages/smithy-schema/surface.json` is regenerated, listing its constructor and no private field.
+      - Door: one-way: `SchemaGuidedDocumentBuilder` becomes an export of `smithy.schema`, with Smithy-Java's constructor `constructor(self, target: Schema, service: model.ShapeId)` and three private fields the surface snapshot lists, `target: Schema`, `service: model.ShapeId` and `values: {Document?}`, and `TypeRegistry`'s `Factory`, `createBuilder` and `deserialize` signatures, and with them `TypeRegistryBuilder:putType`'s factory, widen to any value; `DynamicOperation`, generated clients and `HttpErrorDeserializer` build values through them.
+      - `SchemaGuidedDocumentBuilder` replaces its stub bodies, `TypeRegistry` takes the §D5 signatures, `smithy.schema` exports the builder, and `packages/smithy-schema/surface.json` is regenerated, listing the builder with exactly the private fields `target`, `service` and `values` and its stubbed methods, as the `Door:` line names them.
       - Tests prove the document-builder assertions in `## Tests`, and the landed `TypeRegistry` tests pass with generated-style builders; `sh scripts/pkg.sh smithy-schema test` passes.
       - `packages/smithy-schema/tests/apioperationtest.nupp` adds the stream-member case in `## Tests` whose `smithy.api#streaming` sits on the member itself.
       - It proves mapping R1: loaded values and generated values use one `ShapeBuilder` and `TypeRegistry` path. Rollback reverts this PR alone.
     - [ ] `smithy-nupp-rewrite-core-json-settings` Rename JsonPolicy to JsonSettings (AR2, AR7, §D7)
       - Door: one-way: `smithy.codec` replaces the export `JsonPolicy` with `JsonSettings`, and `JsonCodec.new` and the `JsonShapeSerializer` constructor take it.
-      - `JsonCodec`, `JsonShapeSerializer` and `JsonShapeDeserializer` take `JsonSettings` as D7 gives; `JsonPolicy` is removed; `smithy.codec` exports `JsonSettings`; `packages/smithy-codec/surface.json` is regenerated.
+      - `JsonCodec` and `JsonShapeSerializer` take `JsonSettings` as D7 gives, and `JsonShapeDeserializer`'s private reader gets it from `JsonCodec:createDeserializer`; `JsonPolicy` is removed; `smithy.codec` exports `JsonSettings`; `packages/smithy-codec/surface.json` is regenerated.
       - The landed JSON codec and restJson1 tests pass unchanged in behavior, and `sh scripts/pkg.sh smithy-codec test` passes.
       - It proves decision D4 for the codec: `JsonCodec` and `JsonSettings` hold only immutable settings and add no table keyed by schema outside a schema extension.
       - The JSON codec benchmark is not rerun: no algorithm changes. Rollback reverts this PR alone.
