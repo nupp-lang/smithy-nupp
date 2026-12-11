@@ -1,16 +1,19 @@
 --[[
-TypeRegistry: shape IDs to generated ShapeBuilder factories, one registry per
-client instance, with compose and Document deserialization as in Smithy-Java.
+TypeRegistry: shape IDs to ShapeBuilder factories, one registry per client
+instance, with compose and Document deserialization as in Smithy-Java. A
+factory makes a generated builder or a SchemaGuidedDocumentBuilder, as
+Smithy-Java's TypeRegistry.createBuilder(id, type) does for either kind.
 No registry is global.
 ]]
 module smithy.schema.typeregistry
 
 const model = require("smithy.model")
 const {type Document} = require("smithy.schema.document")
-const {type ShapeBuilder, type SerializableStruct} = require("smithy.schema.serialization")
+const {type ShapeBuilder} = require("smithy.schema.serialization")
 
---- Makes a new builder for one generated shape.
-export type Factory = function(): ShapeBuilder<SerializableStruct>
+--- Makes a new builder for one shape: a generated builder or a
+--- SchemaGuidedDocumentBuilder.
+export type Factory = function(): ShapeBuilder<any>
 
 -- TypeRegistryBuilder.build makes a TypeRegistry, which is declared after it;
 -- this starts as a stub so the captured binding is initialized, and is set once
@@ -68,7 +71,7 @@ export record TypeRegistry
 
     --- Returns a new builder for id, or nil so callers fall back to a generic
     --- service error.
-    function createBuilder(self, id: model.ShapeId): ShapeBuilder<SerializableStruct>?
+    function createBuilder(self, id: model.ShapeId): ShapeBuilder<any>?
         const factory = self.factories[id:tostring()]
         if factory ~= nil then
             return factory()
@@ -95,9 +98,10 @@ export record TypeRegistry
         return false
     end
 
-    --- Builds the generated shape document:discriminator() names, or returns
-    --- nil when it names nothing this registry knows.
-    function deserialize(self, document: Document): SerializableStruct?
+    --- Builds the value document:discriminator() names, through the
+    --- registered builder, or returns nil when it names nothing this
+    --- registry knows.
+    function deserialize(self, document: Document): any?
         const id = document:discriminator()
         if id == nil then
             return nil

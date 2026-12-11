@@ -41,6 +41,14 @@ local function registry(): schema.SchemaRegistry
             member("data", "a#Body"),
         }),
         shape("a#Plain", "structure", {member("name", "a#Str")}),
+        shape("a#Bytes", "blob", {}),
+        shape("a#UploadInput", "structure", {
+            member("name", "a#Str"),
+            member("payload", "a#Bytes", {["smithy.api#streaming"] = {}}),
+        }),
+        shape("a#Upload", "operation", {}, {}, schema.OperationDescriptor(
+            input = id("a#UploadInput"), output = id("a#Plain"), errors = {}, service = id("a#Service"), auth = {}, endpointRules = nil
+        )),
         shape("a#Put", "operation", {}, {}, schema.OperationDescriptor(
             input = id("a#PutInput"), output = id("a#Plain"), errors = {}, service = id("a#Service"), auth = {}, endpointRules = nil
         )),
@@ -132,6 +140,13 @@ function suite.streamMembersFindTheTrait(): nil
     test.eq(operation(built, "a#Put"):outputStreamMember(), nil)
     test.eq(operation(built, "a#Get"):inputStreamMember(), nil)
     test.eq((operation(built, "a#Get"):outputStreamMember() as schema.MemberSchema).name, "data")
+end
+
+function suite.streamMembersFindTheMembersOwnTrait(): nil
+    const built = registry()
+    -- smithy.api#streaming on the member itself, with a plain blob target.
+    test.eq((operation(built, "a#Upload"):inputStreamMember() as schema.MemberSchema).name, "payload")
+    test.eq(operation(built, "a#Upload"):outputStreamMember(), nil)
 end
 
 function suite.operationSchemaKeepsItsLandedFields(): nil

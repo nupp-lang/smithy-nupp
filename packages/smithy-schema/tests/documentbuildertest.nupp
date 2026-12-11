@@ -1,0 +1,292 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+local suite = {}
+
+const D = schema.Document
+const NULL = serde.json.NULL
+const SLICE = "../../services/slice/model/slice.json"
+const SERVICE = "example.slice#Slice"
+
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`missing fixture: ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+local function slice(): schema.SchemaRegistry
+    const loaded = model.ModelAssembler.create(model.LoadOptions(service = id(SERVICE), declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("slice.json", read(SLICE)):assemble():unwrap()
+    return schema.SchemaRegistry.fromModel(loaded) as schema.SchemaRegistry
+end
+
+local function traits(values: {[string]: any}): model.TraitMap
+    const order: {string} = {}
+    for key in pairs(values) do
+        order[#order + 1] = key
+    end
+    table.sort(order)
+    return model.TraitMap(order = order, values = values)
+end
+
+local function shape(name: string, kind: string, members: {schema.MemberDescriptor}): schema.SchemaDescriptor
+    return schema.SchemaDescriptor(id = id(name), kind = kind, traits = traits({}), members = members, operation = nil)
+end
+
+local function member(name: string, target: string, own: {[string]: any}?): schema.MemberDescriptor
+    return schema.MemberDescriptor(name = name, target = id(target), traits = traits(own ?? {}), required = (own ?? {})["smithy.api#required"] ~= nil)
+end
+
+-- a#Shape is a union {circle, square}; a#Box has required members of each
+-- kind, one with a default, and a required union.
+local function local_(): schema.SchemaRegistry
+    const built, problem = schema.SchemaRegistry.build({
+        shape("smithy.api#Unit", "structure", {}),
+        shape("a#Str", "string", {}),
+        shape("a#Int", "integer", {}),
+        shape("a#Bool", "boolean", {}),
+        shape("a#Dbl", "double", {}),
+        shape("a#Tags", "list", {member("member", "a#Str")}),
+        shape("a#Notes", "map", {member("key", "a#Str"), member("value", "a#Str")}),
+        shape("a#Inner", "structure", {member("label", "a#Str")}),
+        shape("a#Shape", "union", {member("circle", "a#Int"), member("square", "a#Int")}),
+        shape("a#Box", "structure", {
+            member("name", "a#Str", {["smithy.api#required"] = {}}),
+            member("count", "a#Int", {["smithy.api#required"] = {}}),
+            member("flag", "a#Bool", {["smithy.api#required"] = {}}),
+            member("ratio", "a#Dbl", {["smithy.api#required"] = {}}),
+            member("tags", "a#Tags", {["smithy.api#required"] = {}}),
+            member("notes", "a#Notes", {["smithy.api#required"] = {}}),
+            member("inner", "a#Inner", {["smithy.api#required"] = {}}),
+            member("shape", "a#Shape", {["smithy.api#required"] = {}}),
+            member("level", "a#Int", {["smithy.api#required"] = {}, ["smithy.api#default"] = 7}),
+            member("optional", "a#Str"),
+        }),
+    })
+    test.eq(problem, nil)
+    return built as schema.SchemaRegistry
+end
+
+local function builder(target: schema.Schema): schema.SchemaGuidedDocumentBuilder
+    return schema.SchemaGuidedDocumentBuilder(target, id(SERVICE))
+end
+
+-- Reads raw JSON text through a Document deserializer into a builder.
+local function fromJson(target: schema.Schema, text: string): schema.Document
+    const raw = serde.json.decodevalue(text, NULL)
+    return builder(target):deserialize(D.deserializer(D.of(raw))):build() as schema.Document
+end
+
+local function equalDocuments(left: schema.Document?, right: schema.Document?): boolean
+    if left == nil or right == nil then
+        return left == right
+    end
+    const a = left as schema.Document
+    const b = right as schema.Document
+    if a:type() ~= b:type() then
+        return false
+    end
+    const kind = a:type()
+    if kind == "structure" or kind == "union" or kind == "map" then
+        const names = a:getMemberNames()
+        if #names ~= #b:getMemberNames() then
+            return false
+        end
+        for _, name in ipairs(names) do
+            if not equalDocuments(a:getMember(name), b:getMember(name)) then
+                return false
+            end
+        end
+        return true
+    elseif kind == "list" then
+        if a:size() ~= b:size() then
+            return false
+        end
+        for index = 1, a:size() do
+            if not equalDocuments(a:asList()[index], b:asList()[index]) then
+                return false
+            end
+        end
+        return true
+    end
+    return D.scalar(a) == D.scalar(b)
+end
+
+function suite.deserializesGetItemOutputLikeOfStruct(): nil
+    const built = slice()
+    const output = built:get(id("example.slice#GetItemOutput")) as schema.Schema
+    const item = built:get(id("example.slice#Item")) as schema.Schema
+    const value = fromJson(output, `{"item":{"id":"a","name":"Widget","count":3}}`)
+    const expected = D.ofStruct(output, {
+        item = D.ofStruct(item, {id = D.of("a", item:member("id")), name = D.of("Widget", item:member("name")), count = D.of(3, item:member("count"))}),
+    })
+    test.eq(equalDocuments(value, expected), true)
+    test.eq((value:schema() as schema.Schema).id:tostring(), "example.slice#GetItemOutput")
+    test.eq(((value:getMember("item") as schema.Document):getMember("count") as schema.Document):asInteger(), 3)
+    -- An absent member stays absent; a null member stays absent too.
+    const sparse = fromJson(output, `{"item":{"id":"a","name":null}}`)
+    test.eq((sparse:getMember("item") as schema.Document):getMember("name"), nil)
+    test.eq((sparse:getMember("item") as schema.Document):getMember("count"), nil)
+end
+
+function suite.readsListsMapsAndNestedStructures(): nil
+    const built = local_()
+    const box = built:get(id("a#Box")) as schema.Schema
+    const value = fromJson(box, `{"tags":["x","y"],"notes":{"k":"v"},"inner":{"label":"l"},"ratio":1.5,"flag":true}`)
+    const tags = value:getMember("tags") as schema.Document
+    test.eq(tags:size(), 2)
+    test.eq((tags:asList()[2] as schema.Document):asString(), "y")
+    test.eq(((value:getMember("notes") as schema.Document):getMember("k") as schema.Document):asString(), "v")
+    test.eq(((value:getMember("inner") as schema.Document):getMember("label") as schema.Document):asString(), "l")
+    test.eq((value:getMember("ratio") as schema.Document):asDouble(), 1.5)
+    test.eq((value:getMember("flag") as schema.Document):asBoolean(), true)
+end
+
+function suite.keepsAnUnknownUnionMember(): nil
+    const built = local_()
+    const union = built:get(id("a#Shape")) as schema.Schema
+    const known = fromJson(union, `{"circle":2}`)
+    test.eq((known:getMember("circle") as schema.Document):asInteger(), 2)
+    test.eq(known:getMember("$unknown"), nil)
+    -- A union that holds only an unknown member builds, under $unknown.
+    const unknown = fromJson(union, `{"triangle":3}`)
+    test.eq(((unknown:getMember("$unknown") as schema.Document):getMember("tag") as schema.Document):asString(), "triangle")
+    test.eq(unknown:getMember("circle"), nil)
+end
+
+function suite.buildOfAUnionWithNoMemberRaises(): nil
+    const built = local_()
+    const union = built:get(id("a#Shape")) as schema.Schema
+    test.raises(function(): nil
+        builder(union):build()
+    end, "No value set for union document")
+    test.raises(function(): nil
+        builder(union):deserialize(D.deserializer(D.of((serde.json.decodevalue("{}", NULL))))):build()
+    end, "No value set for union document")
+end
+
+function suite.refusesATargetThatIsNotAStructureOrUnion(): nil
+    const built = local_()
+    test.raises(function(): nil
+        builder(built:get(id("a#Str")) as schema.Schema)
+    end, "can only build a structure or union")
+    test.raises(function(): nil
+        builder(built:get(id("a#Tags")) as schema.Schema)
+    end, "can only build a structure or union")
+end
+
+function suite.errorCorrectionFillsRequiredMembers(): nil
+    const built = local_()
+    const box = built:get(id("a#Box")) as schema.Schema
+    const value = builder(box):errorCorrection():build() as schema.Document
+    test.eq((value:getMember("name") as schema.Document):asString(), "")
+    test.eq((value:getMember("count") as schema.Document):asInteger(), 0)
+    test.eq((value:getMember("flag") as schema.Document):asBoolean(), false)
+    test.eq((value:getMember("ratio") as schema.Document):asDouble(), 0.0)
+    test.eq((value:getMember("tags") as schema.Document):size(), 0)
+    test.eq((value:getMember("notes") as schema.Document):size(), 0)
+    test.eq((value:getMember("inner") as schema.Document):size(), 0)
+    -- A required union stays absent, a member with a default is not
+    -- corrected, and an optional member stays absent.
+    test.eq(value:getMember("shape"), nil)
+    test.eq(value:getMember("level"), nil)
+    test.eq(value:getMember("optional"), nil)
+    -- A member already set keeps its value.
+    const set = builder(box)
+    set:setMemberValue(box:member("count") as schema.MemberSchema, 4)
+    test.eq((set:errorCorrection():build():getMember("count") as schema.Document):asInteger(), 4)
+end
+
+function suite.setMemberValueChecksTheMember(): nil
+    const built = local_()
+    const box = built:get(id("a#Box")) as schema.Schema
+    const inner = built:get(id("a#Inner")) as schema.Schema
+    const b = builder(box)
+    b:setMemberValue(box:member("name") as schema.MemberSchema, "n")
+    b:setMemberValue(box:member("tags") as schema.MemberSchema, D.of({"a"}, box:member("tags")))
+    const value = b:build()
+    test.eq((value:getMember("name") as schema.Document):asString(), "n")
+    test.eq((value:getMember("tags") as schema.Document):size(), 1)
+    test.eq(b:schema(), box)
+    test.raises(function(): nil
+        b:setMemberValue(inner:member("label") as schema.MemberSchema, "x")
+    end, "is not a member of")
+end
+
+-- A generated-style builder for the slice's ItemNotFound.
+local record Failure is schema.SerializableStruct
+    @readonly shape: schema.Schema
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+
+    function serializeMembers(self, _: schema.ShapeSerializer): nil
+        return nil
+    end
+end
+
+local record FailureBuilder is schema.ShapeBuilder<schema.SerializableStruct>
+    @readonly shape: schema.Schema
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+
+    function deserialize(self, _: schema.ShapeDeserializer): schema.ShapeBuilder<schema.SerializableStruct>
+        return self
+    end
+
+    function setMemberValue(self, _: schema.MemberSchema, _: any): nil
+        return nil
+    end
+
+    function errorCorrection(self): schema.ShapeBuilder<schema.SerializableStruct>
+        return self
+    end
+
+    function build(self): schema.SerializableStruct
+        return Failure(shape = self.shape)
+    end
+end
+
+function suite.typeRegistryHoldsGeneratedAndDocumentFactories(): nil
+    const built = slice()
+    const notFoundId = id("example.slice#ItemNotFound")
+    const itemId = id("example.slice#Item")
+    const notFound = built:get(notFoundId) as schema.Schema
+    const item = built:get(itemId) as schema.Schema
+    const operationErrors = schema.TypeRegistry.builder()
+        :putType(notFoundId, function(): schema.ShapeBuilder<any>
+            return FailureBuilder(shape = notFound)
+        end)
+        :build()
+    const serviceErrors = schema.TypeRegistry.builder()
+        :putType(notFoundId, function(): schema.ShapeBuilder<any>
+            return builder(notFound)
+        end)
+        :putType(itemId, function(): schema.ShapeBuilder<any>
+            return builder(item)
+        end)
+        :build()
+    const composed = schema.TypeRegistry.compose(operationErrors, serviceErrors)
+    -- Operation entries come first.
+    test.eq(composed:createBuilder(notFoundId) is FailureBuilder, true)
+    test.eq(composed:createBuilder(itemId) is schema.SchemaGuidedDocumentBuilder, true)
+    -- deserialize returns whichever kind the registry builds.
+    const generated = composed:deserialize(D.ofStruct(notFound, {})) as Failure
+    test.eq(generated.shape, notFound)
+    const loaded = composed:deserialize(D.ofStruct(item, {id = D.of("a")})) as schema.Document
+    test.eq((loaded:getMember("id") as schema.Document):asString(), "a")
+    test.eq((loaded:schema() as schema.Schema).id:tostring(), "example.slice#Item")
+end
+
+return suite
