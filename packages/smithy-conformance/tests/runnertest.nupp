@@ -259,16 +259,41 @@ function suite.helperFailsWhenTheCasesOfASharedIdDisagree(): nil
     const failures, disagreed = expected.expectedFailures(loaded as conformance.ProtocolTestCorpus)
     test.eq(failures, nil)
     test.eq(disagreed, "Same")
-    -- An operation URI with a label is an expected failure too.
+    -- An operation URI with a label makes only its request cases expected
+    -- failures: a label shapes the request, so a response case of a labeled
+    -- operation is not listed.
+    const labeledRequest = `[{"id":"Ask","protocol":"${RESTJSON1}","method":"GET","uri":"/a/x","params":{"name":"x"}}]`
     const labeled = model.ModelSource(label = "labeled.json", text = `{"smithy":"2.0","shapes":{`
         .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}]},`
         .. `"a#Op":{"type":"operation","input":{"target":"a#Out"},"output":{"target":"a#Out"},"traits":{`
         .. `"smithy.api#http":{"method":"GET","uri":"/a/{name}"},`
-        .. `"smithy.test#httpResponseTests":${response}}},`
+        .. `"smithy.test#httpRequestTests":${labeledRequest},"smithy.test#httpResponseTests":${response}}},`
         .. `"a#Out":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}}}}`)
     const second = conformance.ProtocolTestCorpus.load({labeled}, id("a#Service"), conformance.TestFilter(protocols = {id(RESTJSON1)}))
-    const labels = expected.expectedFailures(second as conformance.ProtocolTestCorpus)
-    test.eq((labels as {[string]: string}).Same, "needs HTTP binding: httpLabel")
+    const labels = expected.expectedFailures(second as conformance.ProtocolTestCorpus) as {[string]: string}
+    test.eq(labels.Ask, "needs HTTP binding: httpLabel")
+    test.eq(labels.Same, nil)
+end
+
+function suite.ignoredCaseSharingADroppedServerCaseIdReportsItsOwnKind(): nil
+    -- The request case Same applies to servers, so the loader drops it; the
+    -- response case Same is skipped and must report as a response.
+    const request = `[{"id":"Same","protocol":"${RESTJSON1}","method":"POST","uri":"/a","appliesTo":"server"}]`
+    const response = `[{"id":"Same","protocol":"${RESTJSON1}","code":200}]`
+    const source = model.ModelSource(label = "server.json", text = `{"smithy":"2.0","shapes":{`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}]},`
+        .. `"a#Op":{"type":"operation","input":{"target":"a#Out"},"output":{"target":"a#Out"},"traits":{`
+        .. `"smithy.api#http":{"method":"POST","uri":"/a"},`
+        .. `"smithy.test#httpRequestTests":${request},"smithy.test#httpResponseTests":${response}}},`
+        .. `"a#Out":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}}}}`)
+    const filter = conformance.TestFilter(protocols = {id(RESTJSON1)}, skip = {Same = "skipped"})
+    const corpus, problem = conformance.ProtocolTestCorpus.load({source}, id("a#Service"), filter)
+    test.eq(problem, nil)
+    const report = conformance.ProtocolTestRunner(invoker = invoker.invokerFor(corpus as conformance.ProtocolTestCorpus), filter = filter)
+        :run("server", corpus as conformance.ProtocolTestCorpus)
+    test.eq(#report.results, 1)
+    test.eq(report.results[1].status, "UNSUPPORTED")
+    test.eq(report.results[1].kind, "response")
 end
 
 function suite.reportCountsByStatus(): nil
