@@ -6,6 +6,7 @@ ShapeBuilder path as generated types.
 ]]
 module smithy.schema.documentbuilder
 
+const model = require("smithy.model")
 const {type Schema, type MemberSchema} = require("smithy.schema.schema")
 const {type ShapeBuilder, type ShapeDeserializer} = require("smithy.schema.serialization")
 const {type Document} = require("smithy.schema.document")
@@ -13,7 +14,22 @@ const {type Document} = require("smithy.schema.document")
 --- Builds one Document of target, a structure, union or error schema. One
 --- builder builds one value; it is not shared between calls.
 export record SchemaGuidedDocumentBuilder is ShapeBuilder<Document>
-    @readonly target: Schema
+    -- The structure or union built, as smithy-java's target.
+    @private target: Schema
+    -- The default namespace of a relative shape ID in a document member's
+    -- discriminator, as smithy-java's service.
+    @private service: model.ShapeId
+    -- One slot per member of target, by zero-based member index plus one, as
+    -- smithy-java's values array; nil is absent. For a union, the slot after
+    -- the last member holds an unknown member, built under $unknown.
+    @private values: {Document?}
+
+    --- Sizes values from target, as smithy-java's constructor does.
+    --- @raises string when target is not a structure or union.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
+    constructor(self, target: Schema, service: model.ShapeId)
+        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+    end
 
     --- Returns target.
     --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
@@ -34,15 +50,17 @@ export record SchemaGuidedDocumentBuilder is ShapeBuilder<Document>
         error("unimplemented: smithy-nupp-rewrite-core-document-builder")
     end
 
-    --- Fills each required member that is still absent with its Smithy
-    --- error-correction default, as smithy-java's errorCorrection, and
-    --- returns self.
+    --- Fills each required member that is still absent and has no default
+    --- with its Smithy error-correction value, and returns self. A required
+    --- union or document member stays absent. smithy-java's errorCorrection
+    --- is still a no-op; the core design records the difference.
     --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
     function errorCorrection(self): ShapeBuilder<Document>
         error("unimplemented: smithy-nupp-rewrite-core-document-builder")
     end
 
     --- Returns the structure Document of target with the members set so far.
+    --- @raises string when target is a union with no known or unknown member set.
     --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
     function build(self): Document
         error("unimplemented: smithy-nupp-rewrite-core-document-builder")
