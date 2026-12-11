@@ -514,6 +514,159 @@ function suite.testErrorBodyParseFailure(): nil
     test.eq(((byDocument.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
 end
 
+-- A KnownErrorFactory that records each call and reads with the codec, or
+-- raises when told to.
+local record RecordingKnownFactory is protocol.KnownErrorFactory
+    calls: {string}
+    @readonly raises: boolean
+
+    function createError(self, json: codec.Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, protocol.ProtocolError?)
+        self.calls[#self.calls + 1] = `known ${builder:schema().id:tostring()}`
+        if self.raises then
+            error("the factory failed")
+        end
+        const d = json:createDeserializer(text(response.body))
+        builder:deserialize(d)
+        if d:failure() ~= nil then
+            return nil, protocol.ProtocolError(reason = "recorded read failed", cause = d:failure())
+        end
+        return builder:build(), nil
+    end
+end
+
+-- An UnknownErrorFactory that records what it is given.
+local record RecordingUnknownFactory is protocol.UnknownErrorFactory
+    calls: {string}
+
+    function createError(self, status: integer, code: string?, requestId: string?, _: http.HttpResponse): protocol.ProtocolFailure
+        self.calls[#self.calls + 1] = `unknown ${status} ${code ?? "-"} ${requestId ?? "-"}`
+        return protocol.ProtocolFailure(httpStatus = status, code = `recorded:${code ?? "-"}`, schema = nil, document = nil, requestId = requestId, parseError = nil)
+    end
+end
+
+-- A builder that builds Documents but is not a SchemaGuidedDocumentBuilder.
+local record WrappingBuilder is schema.ShapeBuilder<any>
+    @readonly inner: schema.ShapeBuilder<any>
+
+    function schema(self): schema.Schema
+        return self.inner:schema()
+    end
+
+    function deserialize(self, deserializer: schema.ShapeDeserializer): schema.ShapeBuilder<any>
+        self.inner:deserialize(deserializer)
+        return self
+    end
+
+    function setMemberValue(self, member: schema.MemberSchema, value: any): nil
+        self.inner:setMemberValue(member, value)
+        return nil
+    end
+
+    function errorCorrection(self): schema.ShapeBuilder<any>
+        self.inner:errorCorrection()
+        return self
+    end
+
+    function build(self): any
+        return self.inner:build()
+    end
+end
+
+local function deserializer(known: protocol.KnownErrorFactory?, unknown: protocol.UnknownErrorFactory?): protocol.HttpErrorDeserializer
+    return protocol.HttpErrorDeserializer(
+        codec = codec.JsonCodec.new(codec.JsonSettings()), serviceId = id(SERVICE), knownErrorFactory = known,
+        unknownErrorFactory = unknown, headerErrorExtractor = protocol.AmznErrorHeaderExtractor()
+    )
+end
+
+function suite.testInjectedFactoriesAreUsed(): nil
+    local _, operation, errors = restjson1()
+    const known = RecordingKnownFactory(calls = {}, raises = false)
+    const unknown = RecordingUnknownFactory(calls = {})
+    const errorDeserializer = deserializer(known, unknown)
+    -- A modeled error on the header path reads through the known factory.
+    const byHeader = errorDeserializer:createError(operation, errors,
+        response(404, {{"X-Amzn-Errortype", "ItemNotFound"}, {"x-amzn-requestid", "r1"}}, `{"message":"gone"}`))
+    test.eq((byHeader.schema as schema.Schema).id:tostring(), "a#ItemNotFound")
+    test.eq(((byHeader.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
+    -- On the body path, through its createErrorFromDocument default.
+    const byBody = errorDeserializer:createError(operation, errors, response(404, {}, `{"__type":"ItemNotFound","message":"gone"}`))
+    test.eq((byBody.schema as schema.Schema).id:tostring(), "a#ItemNotFound")
+    test.eq(table.concat(known.calls, ","), "known a#ItemNotFound,known a#ItemNotFound")
+    -- An unmatched error, by header, by body and with no body, goes to the
+    -- unknown factory with the status, code and request ID.
+    test.eq(errorDeserializer:createError(operation, errors, response(400, {{"X-Amzn-Errortype", "Throttling"}, {"x-amzn-requestid", "r2"}}, "")).code, "recorded:Throttling")
+    test.eq(errorDeserializer:createError(operation, errors, response(400, {}, `{"__type":"Missing"}`)).code, "recorded:Missing")
+    test.eq(errorDeserializer:createError(operation, errors, response(503, {}, "")).code, "recorded:-")
+    test.eq(table.concat(unknown.calls, ","), "unknown 400 Throttling r2,unknown 400 Missing -,unknown 503 - -")
+    test.eq(#known.calls, 2)
+end
+
+function suite.testFailedReadOnTheHeaderPathKeepsTheMatchedError(): nil
+    const rj, operation, errors = restjson1()
+    -- smithy-java lets a failed header-path read through; here it is the
+    -- failure's parseError, with the matched schema (§D6 step 2).
+    const wrongType = `{"message":5}`
+    for _, errorDeserializer in ipairs({deserializer(nil, nil), rj:errorDeserializer()}) do
+        const failure = errorDeserializer:createError(operation, errors, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}}, wrongType))
+        test.eq((failure.schema as schema.Schema).id:tostring(), "a#ItemNotFound")
+        test.eq(failure.code, "ItemNotFound")
+        test.eq(failure.value, nil)
+        test.eq(failure.document, nil)
+        test.eq(failure.parseError ~= nil, true)
+    end
+    -- A body that is not JSON at all, on the header path.
+    const garbage = deserializer(nil, nil):createError(operation, errors, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}}, "<html>"))
+    test.eq((garbage.schema as schema.Schema).id:tostring(), "a#ItemNotFound")
+    test.eq(garbage.parseError ~= nil, true)
+    -- A known factory that raises on the header path.
+    const raising = deserializer(RecordingKnownFactory(calls = {}, raises = true), nil)
+    const raised = raising:createError(operation, errors, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":"gone"}`))
+    test.eq((raised.schema as schema.Schema).id:tostring(), "a#ItemNotFound")
+    test.eq(raised.parseError?.reason, "error body does not read into the error")
+end
+
+function suite.testFailedReadOnTheBodyPathIsTheUnknownError(): nil
+    const rj, operation, errors = restjson1()
+    -- As smithy-java's makeErrorFromPayload, a modeled error whose payload
+    -- does not read into it is the unknown-error failure, with the code.
+    const wrongType = `{"__type":"ItemNotFound","message":5}`
+    for _, errorDeserializer in ipairs({deserializer(nil, nil), rj:errorDeserializer()}) do
+        const failure = errorDeserializer:createError(operation, errors, response(404, {{"x-amzn-requestid", "r3"}}, wrongType))
+        test.eq(failure.schema, nil)
+        test.eq(failure.value, nil)
+        test.eq(failure.code, "ItemNotFound")
+        test.eq(failure.requestId, "r3")
+        test.eq(failure.parseError, nil)
+    end
+    -- Through the protocol as a whole.
+    local _, viaProtocol = rj:deserializeResponse(operation, errors, request(), response(404, {}, wrongType))
+    test.eq(viaProtocol?.schema, nil)
+    test.eq(viaProtocol?.code, "ItemNotFound")
+    -- A known factory that raises on the body path.
+    const unknown = RecordingUnknownFactory(calls = {})
+    const raising = deserializer(RecordingKnownFactory(calls = {}, raises = true), unknown)
+    const raised = raising:createError(operation, errors, response(404, {}, `{"__type":"ItemNotFound","message":"gone"}`))
+    test.eq(raised.code, "recorded:ItemNotFound")
+    test.eq(table.concat(unknown.calls, ","), "unknown 404 ItemNotFound -")
+    -- A wrong-typed member that is not the discriminator still names it.
+    const nested = deserializer(nil, nil):createError(operation, errors, response(404, {}, `{"code":"ItemNotFound","message":[1]}`))
+    test.eq(nested.schema, nil)
+    test.eq(nested.code, "ItemNotFound")
+end
+
+function suite.testDocumentIsSetForAnyBuilderThatBuildsDocuments(): nil
+    local _, built = loadModel()
+    const operation = loadedOperation(loadModel())
+    const notFound = built:get(id("a#ItemNotFound")) as schema.Schema
+    const wrapped = schema.TypeRegistry.builder():putType(notFound.id, function(): schema.ShapeBuilder<any>
+        return WrappingBuilder(inner = schema.SchemaGuidedDocumentBuilder(notFound, id(SERVICE)))
+    end):build()
+    const failure = deserializer(nil, nil):createError(operation, wrapped, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":"gone"}`))
+    test.eq(((failure.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
+    test.eq(failure.value, failure.document)
+end
+
 function suite.testSetServiceEndpointMergesBasePath(): nil
     const data = fixture()
     const rj = restjson1()

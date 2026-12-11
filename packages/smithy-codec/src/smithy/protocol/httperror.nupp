@@ -59,9 +59,21 @@ end
 -- The failure of a matched modeled error: its schema is the builder's,
 -- value what the builder built, and document that value when the builder
 -- builds Documents.
+-- Whether a built error value is a Document: it answers the Document
+-- methods a structure Document has. A Document is an interface with no
+-- runtime identity, so this checks the methods rather than the builder kind.
+local function isDocument(value: any?): boolean
+    if type(value) ~= "table" then
+        return false
+    end
+    const candidate = value as {[string]: any}
+    return type(candidate.discriminator) == "function" and type(candidate.serializeContents) == "function"
+        and type(candidate.getMemberNames) == "function" and type(candidate.asShape) == "function"
+end
+
 local function failureOf(response: http.HttpResponse, code: string?, requestId: string?, builder: schema.ShapeBuilder<any>, value: any?, problem: ProtocolError?): ProtocolFailure
     local document: schema.Document? = nil
-    if value ~= nil and builder is schema.SchemaGuidedDocumentBuilder then
+    if isDocument(value) then
         document = value as schema.Document
     end
     return ProtocolFailure(
@@ -242,7 +254,9 @@ export record HttpErrorDeserializer
     --- Reads the body in full, bounded, and closes the response, then takes
     --- smithy-java's header path or body path over typeRegistry, the call's
     --- composed registry, to build the matched error or the unknown-error
-    --- failure.
+    --- failure. A failed read on the header path is the failure's
+    --- parseError; on the body path it gives the unknown-error failure.
+    --- @raises any when the coroutine is cancelled during a factory call.
     function createError(self, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, response: http.HttpResponse): ProtocolFailure
         const status = response.status
         const requestId = response.headers:get(self.requestIdHeader ?? DEFAULT_REQUEST_ID_HEADER)
@@ -276,8 +290,24 @@ export record HttpErrorDeserializer
                 builder = typeRegistry:createBuilder(id as model.ShapeId)
             end
             if builder ~= nil then
-                const value, problem = known:createError(self.codec, buffered, builder as schema.ShapeBuilder<any>)
-                result = failureOf(buffered, headerCode, requestId, builder as schema.ShapeBuilder<any>, value, problem)
+                -- smithy-java does not catch here: a failed read on the header
+                -- path reaches the caller. Here it is kept as the failure's
+                -- parseError, with the matched schema (§D6 step 2).
+                const into = builder as schema.ShapeBuilder<any>
+                local value: any? = nil
+                local problem: ProtocolError? = nil
+                const ok, raised = pcall(function(): nil
+                    value, problem = known:createError(self.codec, buffered, into)
+                    return nil
+                end)
+                if not ok then
+                    if coroutine.iscancelled(raised) then
+                        error(raised, 0)
+                    end
+                    value = nil
+                    problem = ProtocolError(reason = "error body does not read into the error")
+                end
+                result = failureOf(buffered, headerCode, requestId, into, value, problem)
             else
                 result = unknown:createError(status, headerCode, requestId, buffered)
             end
@@ -285,7 +315,16 @@ export record HttpErrorDeserializer
             result = unknown:createError(status, nil, requestId, buffered)
         else
             const parser: ErrorPayloadParser = self.errorPayloadParser ?? DEFAULT_ERROR_PAYLOAD_PARSER
-            const found = parser:parsePayload(self.codec, known, self.serviceId, typeRegistry, operation, buffered, payload)
+            -- As smithy-java's makeErrorFromPayload, a parser that raises is
+            -- ignored and the unknown-error failure is built.
+            local found: ProtocolFailure? = nil
+            const ok, raised = pcall(function(): nil
+                found = parser:parsePayload(self.codec, known, self.serviceId, typeRegistry, operation, buffered, payload)
+                return nil
+            end)
+            if not ok and coroutine.iscancelled(raised) then
+                error(raised, 0)
+            end
             if found ~= nil then
                 const matched = found as ProtocolFailure
                 result = ProtocolFailure(

@@ -70,19 +70,44 @@ end
 -- builder. It lives here, beside KnownErrorFactory, because the pinned
 -- compiler refuses a cross-module override of an interface default
 -- (NUPP2118).
+--
+-- A read that raises, such as the Document deserializer's on a wrong-typed
+-- member, comes back as a ProtocolError, as smithy-java's raises a
+-- SerializationException; HttpErrorDeserializer then decides, per path,
+-- whether it is kept or replaced by the unknown-error failure.
 local record CodecErrorFactory is KnownErrorFactory
+    --- @raises any when the coroutine is cancelled during the read.
     function createError(self, codec: Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
         const d = codec:createDeserializer(text(response.body))
-        builder:deserialize(d)
+        const ok, raised = pcall(function(): nil
+            builder:deserialize(d)
+            return nil
+        end)
+        if not ok then
+            if coroutine.iscancelled(raised) then
+                error(raised, 0)
+            end
+            return nil, ProtocolError(reason = "error body does not read into the error")
+        end
         if d:failure() ~= nil then
             return nil, ProtocolError(reason = "error body does not parse", cause = d:failure())
         end
         return builder:errorCorrection():build(), nil
     end
 
+    --- @raises any when the coroutine is cancelled during the read.
     @override
     function createErrorFromDocument(self, codec: Codec, response: http.HttpResponse, payload: string, document: schema.Document, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
-        builder:deserialize(schema.Document.deserializer(document))
+        const ok, raised = pcall(function(): nil
+            builder:deserialize(schema.Document.deserializer(document))
+            return nil
+        end)
+        if not ok then
+            if coroutine.iscancelled(raised) then
+                error(raised, 0)
+            end
+            return nil, ProtocolError(reason = "error body does not read into the error")
+        end
         return builder:errorCorrection():build(), nil
     end
 end
