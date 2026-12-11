@@ -8,8 +8,197 @@ module smithy.schema.documentbuilder
 
 const model = require("smithy.model")
 const {type Schema, type MemberSchema} = require("smithy.schema.schema")
-const {type ShapeBuilder, type ShapeDeserializer} = require("smithy.schema.serialization")
+const {type ShapeBuilder, type ShapeDeserializer, type StructMemberConsumer, type ListMemberConsumer, type MapMemberConsumer} = require("smithy.schema.serialization")
+const document = require("smithy.schema.document")
 const {type Document} = require("smithy.schema.document")
+const {TraitKeys} = require("smithy.schema.traits")
+
+const Documents = document.Documents
+const UNKNOWN = document.UNKNOWN
+
+-- Reads one value of target, a member schema, as a Document. Declared before
+-- the consumers that call it and set once they exist.
+local readValue: function(d: ShapeDeserializer, target: Schema): Document = function(_: ShapeDeserializer, _: Schema): Document
+    error("smithy.schema.documentbuilder: used before module initialization finished")
+end
+
+-- What one structure or union read fills: a slot per member index plus one,
+-- and for a union the slot after the last member for an unknown member.
+local record Slots
+    values: {Document?}
+    size: integer
+end
+
+-- Stores each present member by its index, as smithy-java's StructConsumer
+-- does. A null member stays absent. An unknown member of a union is kept as
+-- {tag = name} in the slot after the last member, the core's recorded
+-- difference from smithy-java, which drops it; a structure ignores it.
+local record StructConsumer is StructMemberConsumer<Slots>
+    @readonly union: boolean
+
+    function accept(self, state: Slots, member: MemberSchema, d: ShapeDeserializer): nil
+        if d:isNull() then
+            d:readNull()
+            return nil
+        end
+        state.values[member.index + 1] = readValue(d, member)
+        return nil
+    end
+
+    function unknownMember(self, state: Slots, name: string): nil
+        if self.union then
+            state.values[state.size + 1] = Documents.of({tag = name})
+        end
+        return nil
+    end
+end
+
+const STRUCT = StructConsumer(union = false)
+const UNION = StructConsumer(union = true)
+
+local record Items
+    values: {Document?}
+    count: integer
+end
+
+-- Reads each list item; a null item stays nil, as in a sparse list.
+local record ListConsumer is ListMemberConsumer<Items>
+    @readonly element: Schema
+
+    function accept(self, state: Items, d: ShapeDeserializer): nil
+        state.count += 1
+        if d:isNull() then
+            d:readNull()
+            return nil
+        end
+        state.values[state.count] = readValue(d, self.element)
+        return nil
+    end
+end
+
+local record Entries
+    values: {[string]: Document}
+    order: {string}
+end
+
+-- Reads each map entry in wire order; a null value keeps its key.
+local record MapConsumer is MapMemberConsumer<Entries>
+    @readonly element: Schema
+
+    function accept(self, state: Entries, key: string, d: ShapeDeserializer): nil
+        state.order[#state.order + 1] = key
+        if d:isNull() then
+            d:readNull()
+            return nil
+        end
+        state.values[key] = readValue(d, self.element)
+        return nil
+    end
+end
+
+local function targetOf(schema: Schema): Schema
+    if schema is MemberSchema then
+        return schema.target
+    end
+    return schema
+end
+
+-- Reads target's members into slots.
+local function readSlots(d: ShapeDeserializer, target: Schema, slots: Slots): nil
+    if target.kind == "union" then
+        d:readStruct(target, slots, UNION)
+    else
+        d:readStruct(target, slots, STRUCT)
+    end
+    return nil
+end
+
+-- The structure Document of target holding the filled slots.
+local function structureOf(target: Schema, slots: {Document?}): Document
+    const typed = targetOf(target)
+    const members: {[string]: Document} = {}
+    const names: {string} = {}
+    for _, member in ipairs(typed.members) do
+        const value = slots[member.index + 1]
+        if value ~= nil then
+            members[member.name] = value
+            names[#names + 1] = member.name
+        end
+    end
+    const unknown = slots[#typed.members + 1]
+    if unknown ~= nil and typed.kind == "union" then
+        members[UNKNOWN] = unknown
+        names[#names + 1] = UNKNOWN
+    end
+    return document.structure(typed, members, names)
+end
+
+readValue = function(d: ShapeDeserializer, target: Schema): Document
+    const kind = target.kind
+    if kind == "structure" or kind == "union" then
+        const typed = targetOf(target)
+        const slots = Slots(values = {}, size = #typed.members)
+        readSlots(d, typed, slots)
+        return structureOf(typed, slots.values)
+    elseif kind == "list" then
+        const items = Items(values = {}, count = 0)
+        d:readList(target, items, ListConsumer(element = target.members[1]))
+        return document.ListDocument(schemaRef = targetOf(target), items = items.values, count = items.count)
+    elseif kind == "map" then
+        const entries = Entries(values = {}, order = {})
+        d:readStringMap(target, entries, MapConsumer(element = target.members[2]))
+        return document.MapDocument(schemaRef = targetOf(target), entries = entries.values, order = entries.order)
+    elseif kind == "document" then
+        return d:readDocument()
+    elseif kind == "boolean" then
+        return Documents.of(d:readBoolean(target), target)
+    elseif kind == "byte" then
+        return Documents.of(d:readByte(target), target)
+    elseif kind == "short" then
+        return Documents.of(d:readShort(target), target)
+    elseif kind == "integer" or kind == "intEnum" then
+        return Documents.of(d:readInteger(target), target)
+    elseif kind == "long" then
+        return Documents.of(d:readLong(target), target)
+    elseif kind == "float" then
+        return Documents.of(d:readFloat(target), target)
+    elseif kind == "double" then
+        return Documents.of(d:readDouble(target), target)
+    elseif kind == "bigInteger" then
+        return Documents.of(d:readBigInteger(target), target)
+    elseif kind == "bigDecimal" then
+        return Documents.of(d:readBigDecimal(target), target)
+    elseif kind == "blob" then
+        return Documents.of(d:readBlob(target), target)
+    elseif kind == "timestamp" then
+        return Documents.of(d:readTimestamp(target), target)
+    end
+    return Documents.of(d:readString(target), target)
+end
+
+-- The Smithy client error-correction value of a required member's target,
+-- or nil when it has none: a union or a document stays absent.
+local function correction(target: Schema): Document?
+    const kind = target.kind
+    if kind == "boolean" then
+        return Documents.of(false, target)
+    elseif kind == "byte" or kind == "short" or kind == "integer" or kind == "intEnum" or kind == "long" then
+        return Documents.of(0, target)
+    elseif kind == "float" or kind == "double" or kind == "timestamp" then
+        return Documents.of(0.0, target)
+    elseif kind == "bigInteger" or kind == "bigDecimal" then
+        return Documents.of("0", target)
+    elseif kind == "string" or kind == "enum" or kind == "blob" then
+        return Documents.of("", target)
+    elseif kind == "list" then
+        return document.ListDocument(schemaRef = target, items = {}, count = 0)
+    elseif kind == "map" then
+        return document.MapDocument(schemaRef = target, entries = {}, order = {})
+    elseif kind == "structure" then
+        return document.structure(target, {}, {})
+    end
+    return nil
+end
 
 --- Builds one Document of target, a structure, union or error schema. One
 --- builder builds one value; it is not shared between calls.
@@ -26,43 +215,70 @@ export record SchemaGuidedDocumentBuilder is ShapeBuilder<Document>
 
     --- Sizes values from target, as smithy-java's constructor does.
     --- @raises string when target is not a structure or union.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
     constructor(self, target: Schema, service: model.ShapeId)
-        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+        const typed = targetOf(target)
+        if typed.kind ~= "structure" and typed.kind ~= "union" then
+            error(`SchemaGuidedDocumentBuilder can only build a structure or union, but got ${typed.id:tostring()}`)
+        end
+        self.target = typed
+        self.service = service
+        self.values = {}
     end
 
     --- Returns target.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
     function schema(self): Schema
-        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+        return self.target
     end
 
     --- Reads target's members from deserializer, keeping an unknown union
     --- member under $unknown, and returns self.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
     function deserialize(self, deserializer: ShapeDeserializer): ShapeBuilder<Document>
-        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+        const slots = Slots(values = self.values, size = #self.target.members)
+        readSlots(deserializer, self.target, slots)
+        return self
     end
 
     --- Sets one member to value, a Document or a raw value Document.of accepts.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
+    --- @raises string when member is not a member of target.
     function setMemberValue(self, member: MemberSchema, value: any): nil
-        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+        if self.target:member(member.name) ~= member then
+            error(`${member.id:tostring()} is not a member of ${self.target.id:tostring()}`)
+        end
+        self.values[member.index + 1] = Documents.of(value, member)
+        return nil
     end
 
     --- Fills each required member that is still absent and has no default
     --- with its Smithy error-correction value, and returns self. A required
     --- union or document member stays absent. smithy-java's errorCorrection
     --- is still a no-op; the core design records the difference.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
     function errorCorrection(self): ShapeBuilder<Document>
-        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+        for _, member in ipairs(self.target.members) do
+            if member.required and self.values[member.index + 1] == nil and member:getTrait(TraitKeys.default) == nil then
+                const value = correction(member.target)
+                if value ~= nil then
+                    self.values[member.index + 1] = value
+                end
+            end
+        end
+        return self
     end
 
     --- Returns the structure Document of target with the members set so far.
     --- @raises string when target is a union with no known or unknown member set.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
     function build(self): Document
-        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+        if self.target.kind == "union" then
+            local set = false
+            for index = 1, #self.target.members + 1 do
+                if self.values[index] ~= nil then
+                    set = true
+                    break
+                end
+            end
+            if not set then
+                error(`No value set for union document: ${self.target.id:tostring()}`)
+            end
+        end
+        return structureOf(self.target, self.values)
     end
 end
