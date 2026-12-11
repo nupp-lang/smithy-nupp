@@ -14,6 +14,18 @@ const {type Document} = require("smithy.schema.document")
 --- builder builds one value; it is not shared between calls.
 export record SchemaGuidedDocumentBuilder is ShapeBuilder<Document>
     @readonly target: Schema
+    -- One slot per member of target, by zero-based member index plus one, as
+    -- smithy-java's values array; nil is absent.
+    @private values: {Document?}
+    -- A union's unknown member, returned under $unknown.
+    @private unknown: Document?
+
+    --- Sizes the member store from target.
+    --- @raises string when target is not a structure or union.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
+    constructor(self, target: Schema)
+        error("unimplemented: smithy-nupp-rewrite-core-document-builder")
+    end
 
     --- Returns target.
     --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
@@ -34,15 +46,17 @@ export record SchemaGuidedDocumentBuilder is ShapeBuilder<Document>
         error("unimplemented: smithy-nupp-rewrite-core-document-builder")
     end
 
-    --- Fills each required member that is still absent with its Smithy
-    --- error-correction default, as smithy-java's errorCorrection, and
-    --- returns self.
+    --- Fills each required member that is still absent and has no default
+    --- with its Smithy error-correction value, and returns self. A required
+    --- union or document member stays absent. smithy-java's errorCorrection
+    --- is still a no-op; this is a recorded difference.
     --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
     function errorCorrection(self): ShapeBuilder<Document>
         error("unimplemented: smithy-nupp-rewrite-core-document-builder")
     end
 
     --- Returns the structure Document of target with the members set so far.
+    --- @raises string when target is a union and no member is set.
     --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
     function build(self): Document
         error("unimplemented: smithy-nupp-rewrite-core-document-builder")
