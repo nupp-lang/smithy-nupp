@@ -327,25 +327,27 @@ Smithy-Java's `dynamic-schemas` in `smithy.schema`):
 - `SchemaGuidedDocumentBuilder` (`smithy.schema.documentbuilder`,
   stubbed), Smithy-Java's `dynamic-schemas` builder: a
   `ShapeBuilder<Document>` that builds a schema-backed structure Document.
-  It holds what Smithy-Java's holds, three private fields: `target`, the
-  structure or union it builds; `service`, the service shape ID; and
-  `values`, one slot per member index of `target`. Its constructor is
-  Smithy-Java's, `constructor(self, target: Schema, service:
-  model.ShapeId)`: it refuses a target that is not a structure or union and
-  sizes `values` from the target's members. As in Smithy-Java, `service` is
-  the default namespace of a relative shape ID in a document member's
+  Its state is Smithy-Java's state: three private fields, the target
+  structure or union it builds, the service shape ID, and a `values` store
+  with one slot per member index of the target; Smithy-Java's member
+  consumers are helpers, not state. Its constructor takes the target and the
+  service, as Smithy-Java's does, refuses a target that is not a structure
+  or union, and sizes `values` from the target's members. The stub,
+  `packages/smithy-schema/src/smithy/schema/documentbuilder.nupp`, gives the
+  constructor's and fields' types. As in Smithy-Java, the service is the
+  default namespace of a relative shape ID in a document member's
   discriminator. Members read, set or corrected land in `values`, and
-  `build` returns them; `build` raises for a union with no member set, as
-  Smithy-Java's does. The compat surface snapshot lists the record's fields,
-  private ones included, and no constructor, so #61's regenerated
-  `surface.json` lists `@private target: Schema`, `@private service:
-  model.ShapeId` and `@private values: {Document?}` with the stubbed
-  methods. Two differences from Smithy-Java are recorded as decision rows
-  under `## Integration`: a union's unknown member is kept under `$unknown`
-  in the slot after the last member of `values`, and `errorCorrection`
-  fills each required member that has no default with its Smithy
-  error-correction value; a required union or document member stays
-  absent.
+  `build` returns them. `build` raises for a union with neither a known nor
+  an unknown member set, as Smithy-Java's raises for a union with no value;
+  a union that holds only an unknown member builds. The compat surface
+  snapshot lists a record's fields, private ones included, and no
+  constructor, so #61's regenerated `surface.json` lists the three private
+  fields with the stubbed methods. Two differences from Smithy-Java are
+  recorded as decision rows under `## Integration`: a union's unknown member
+  is kept under `$unknown` in the slot after the last member of `values`,
+  and `errorCorrection` fills each required member that has no default with
+  its Smithy error-correction value; a required union or document member
+  stays absent.
 - `TypeRegistry` takes builders of any value: `Factory` becomes
   `function(): ShapeBuilder<any>`, so `TypeRegistryBuilder:putType`
   accepts either kind, `createBuilder` returns `ShapeBuilder<any>?`, and
@@ -757,12 +759,13 @@ posted on #27; the protocol placement of §D8 already merged in #55.
   unions keep the member as `$unknown`, so its loaded and generated values
   differ. This design's builder keeps it under `$unknown`, as the landed
   `Value` and JSON codec do, in the slot of `values` after the last member,
-  with no other field. These rows are proposals only, posted on #27, and are
-  not in the architecture yet; the architecture takes them in one reviewed
-  revision. It must take the first two before the segment's binding tasks
-  start; the segment design names that revision as their prerequisite. This
-  spec does not depend on any of them, because its tasks build no binding
-  code.
+  with no other field. These rows are proposals only, posted on #27 as D9 to
+  D13
+  (https://github.com/nupp-lang/smithy-nupp/issues/27#issuecomment-7628179869),
+  and are not in the architecture yet. It must take the first two in a
+  reviewed revision before the segment's binding tasks start; the segment
+  design names that revision as their prerequisite. This spec does not
+  depend on any of them, because its tasks build no binding code.
 - `model-ingestion` reads Smithy JSON AST only; the IDL is not supported.
   The edit states that JSON AST is the preview's model input format.
 
@@ -795,7 +798,8 @@ posted on #27; the protocol placement of §D8 already merged in #55.
   `Document.ofStruct` gives, keeps an unknown union member under
   `$unknown`, fills required members in `errorCorrection` and leaves a
   required union member absent, raises on a target that is not a
-  structure or union and on `build` of an empty union; a
+  structure or union and on `build` of a union with no known or unknown
+  member, and builds a union that holds only an unknown member; a
   `TypeRegistry` composed from generated-style and Document factories
   returns each by ID, operation entries first.
 - Protocol revision (§D6): the landed restJson1 tests pass with

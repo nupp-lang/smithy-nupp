@@ -60,7 +60,7 @@ export record SchemaGuidedDocumentBuilder is ShapeBuilder<Document>
     end
 
     --- Returns the structure Document of target with the members set so far.
-    --- @raises string when target is a union and no member is set.
+    --- @raises string when target is a union with no known or unknown member set.
     --- @raises string "unimplemented: smithy-nupp-rewrite-core-document-builder" until that task lands.
     function build(self): Document
         error("unimplemented: smithy-nupp-rewrite-core-document-builder")
