@@ -235,8 +235,12 @@ or error case of a labeled operation passes and is not listed;
 the helper computes that list from the corpus, never by hand. `skip` and
 `expectedFailures` are keyed by case ID alone, so an ID that a request case
 and a response case share applies to both; the helper computes the list per
-case and fails its own test when the two cases of a shared ID disagree. The
-corpus holds 16 shared IDs. The 12 pairs that run set the same `params` on
+case and fails its own test, naming the ID, when the two cases of a shared ID
+disagree. Under the label rule the request case and the response case of a
+labeled operation's shared ID always disagree, so such an ID fails the
+helper's test, where listing it would run the response case as `XPASS`. The
+corpus has no such ID, and the binding design removes the label rule with
+the list. The corpus holds 16 shared IDs. The 12 pairs that run set the same `params` on
 the same shape, so they agree; the other 4 are skipped, and one of them,
 the `server-only` `RestJsonServersDontSerializeNullStructureValues`, has
 different `params` and is dropped. The run then
@@ -450,7 +454,10 @@ not from the operation.
    builder gives the unknown-error failure, and the body is not consulted
    for a code. A failed read is not swallowed here, as Smithy-Java lets it
    propagate: the result carries the matched `schema` and the read's
-   `ProtocolError` as `parseError`.
+   `ProtocolError` as `parseError`. A read that raises the Document
+   deserializer's serde error, the table `{path, trait, message}`, is a
+   failed read whose `ProtocolError` reason holds its `message`; any other
+   raise, cancellation included, propagates unchanged.
 3. Empty body with no error header: the unknown-error failure.
 4. Body path: `errorPayloadParser:parsePayload(...)` decodes the body with
    `codec`, takes the ID from `extractErrorType(document, namespace)`, sets
@@ -458,7 +465,13 @@ not from the operation.
    through `knownErrorFactory:createErrorFromDocument(...)`. A decode
    failure, an unparsable discriminator, a failed read or no builder gives
    the unknown-error failure, as Smithy-Java ignores `SerializationException`
-   and `DiscriminatorException` there.
+   and `DiscriminatorException` there. Of raised values, only the serde
+   error of step 2 is caught; any other raise propagates unchanged.
+   Smithy-Java's `parsePayload` sets `RESPONSE_ERROR_CODE` as soon as it has
+   an ID, even with no builder. The Nupp `parsePayload` returns nil then and
+   carries no context, so `createError` reads the ID again with
+   `extractErrorType`, under the same catch rule, and passes its name to
+   step 5 as the code.
 5. The unknown-error failure is `unknownErrorFactory:createError(status,
    code, requestId, response)`; the default returns the landed unmodeled
    `ProtocolFailure`. The code argument stands in for Smithy-Java's
@@ -471,7 +484,11 @@ status, from which Smithy-Java derives its `ErrorFault`, and returns a
 landed, where Smithy-Java defaults it to null, and the no-binding default
 known factory is declared in the module that declares `KnownErrorFactory`,
 because the pinned compiler refuses a cross-module override of an
-interface default (NUPP2118). `requestIdHeader` and `maxBodyBytes` are
+interface default (NUPP2118). So `smithy.protocol.errorfactory` exports it
+as the constant `DEFAULT_KNOWN_ERROR_FACTORY: KnownErrorFactory` for
+`HttpErrorDeserializer`, where Smithy-Java's `DEFAULT_KNOWN_FACTORY` is a
+private static. Its record stays local, and `smithy.protocol`'s
+`init.nupp` does not re-export the constant. `requestIdHeader` and `maxBodyBytes` are
 landed additions with no Smithy-Java counterpart.
 
 The two code paths resolve IDs differently, as Smithy-Java's do:
@@ -515,8 +532,9 @@ it is a Document. `KnownErrorFactory`, with Smithy-Java's
 `createErrorFromDocument` default, `UnknownErrorFactory` and
 `HttpBindingErrorFactory`, the binding's implementation, are stubbed in
 `smithy.protocol.errorfactory`. With no `knownErrorFactory`, the
-deserializer reads the body with `codec` into the builder without HTTP
-bindings, as Smithy-Java's `DEFAULT_KNOWN_FACTORY`. `RestJson1Protocol`
+deserializer uses `DEFAULT_KNOWN_ERROR_FACTORY`, which reads the body with
+`codec` into the builder without HTTP bindings, as Smithy-Java's
+`DEFAULT_KNOWN_FACTORY`. `RestJson1Protocol`
 builds its error deserializer with `serviceId = service` and
 `HttpBindingErrorFactory(bindings = bindings)`. With this seam,
 `HttpErrorDeserializer` names no binding type, so §D8 can put it in
@@ -554,6 +572,9 @@ match Smithy-Java's modules. The codec contracts stay where Smithy-Java's
 a module of `smithy-client`. `smithy.client` and `smithy.client.http`
 export the moved names, `smithy.binding` exports `HttpBindingClientProtocol`,
 `HttpBindingErrorFactory` and `HttpBindingFactory`, and `smithy.aws` exports `RestJsonClientProtocol`.
+`DEFAULT_KNOWN_ERROR_FACTORY` moves into `smithy.client.http` with
+`KnownErrorFactory`, as an export of that module that `smithy.client`
+does not re-export.
 `smithy.protocol` is removed, and `smithy-codec` keeps only `smithy.codec`,
 whose source roots shrink to `smithy-model` and `smithy-schema`: it drops
 `smithy-http` and `smithy-endpoints`, which only `smithy.protocol` needed.
@@ -969,9 +990,9 @@ PRs: split
       - It proves decision D4 for the codec: `JsonCodec` and `JsonSettings` hold only immutable settings and add no table keyed by schema outside a schema extension.
       - The JSON codec benchmark is not rerun: no algorithm changes. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-core-protocol-contract` Revise the protocol contract to Smithy-Java's shape (AR2, AR3, AR7, §D6)
-    - Door: one-way: `ClientProtocol`, `HttpBindingFactory`, `HttpBindingClientProtocol` and `HttpErrorDeserializer` signatures change, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `DEFAULT_ERROR_PAYLOAD_PARSER` is a new export, the public static `RestJson1Protocol.errorCode` is removed, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, `ProtocolFailure` gains `value`, error codes resolve by Smithy-Java's header and body rules (a body code only in the service namespace), and `KnownErrorFactory`, `UnknownErrorFactory` and `HttpBindingErrorFactory` are added; binding, client, dynamic and generated code call them.
+    - Door: one-way: `ClientProtocol`, `HttpBindingFactory`, `HttpBindingClientProtocol` and `HttpErrorDeserializer` signatures change, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `DEFAULT_ERROR_PAYLOAD_PARSER` and `DEFAULT_KNOWN_ERROR_FACTORY` are new exports, the public static `RestJson1Protocol.errorCode` is removed, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, `ProtocolFailure` gains `value`, error codes resolve by Smithy-Java's header and body rules (a body code only in the service namespace), and `KnownErrorFactory`, `UnknownErrorFactory` and `HttpBindingErrorFactory` are added; binding, client, dynamic and generated code call them.
     - The signatures in D6 replace the landed ones in place in `smithy.protocol`, `payloadCodec` moves to `ClientProtocol`, `deserializeResponse` reads `operation:outputBuilder()`, `HttpErrorDeserializer` takes `knownErrorFactory` and `unknownErrorFactory` in place of the `bindings` argument, and `HttpBindingErrorFactory:createError` replaces its stub body.
-    - `HttpErrorDeserializer` follows the §D6 steps and code-resolution table over the composed `typeRegistry` it is given, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `DEFAULT_ERROR_PAYLOAD_PARSER` is exported, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, and `ProtocolFailure` gains `value`.
+    - `HttpErrorDeserializer` follows the §D6 steps and code-resolution table over the composed `typeRegistry` it is given, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `DEFAULT_ERROR_PAYLOAD_PARSER` is exported, `smithy.protocol.errorfactory` exports `DEFAULT_KNOWN_ERROR_FACTORY`, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, and `ProtocolFailure` gains `value`.
     - Every landed implementer of a changed interface takes the new signatures: `AmznErrorHeaderExtractor` and the `HeaderErrorExtractor`, `HttpBindingFactory` and `ProtocolRegistry` stand-ins in `packages/smithy-codec/tests/restjson1test.nupp` and `registrytest.nupp`; `testErrorBodyParseFailure` expects the unknown-error failure, as §D6 says; `RestJson1Protocol.errorCode` is removed and `testErrorCodeSanitization` checks the same 11 fixture cases through `AmznErrorHeaderExtractor:errorCode`, `resolveId` and `DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType` with the §D6 expected IDs.
     - The conformance helpers gain a test-only `ApiOperation` over the corpus model and registry that meets the §D5 loaded-view contract, reading service errors from the model; the test-only invoker and body-only binding take the new signatures, and scope `core.restjson1` reports the same status for every case as before the change.
     - The runner's ignored-case kind lookup skips `appliesTo: "server"` entries, and the expected-failures helper lists a labeled operation's request cases only, as §D4 says, with no change to `packages/smithy-conformance/surface.json`; tests prove an ignored case that shares the ID of a dropped `server` case reports its own kind, and a response case of a labeled operation is not listed.
@@ -989,5 +1010,7 @@ PRs: split
     - `scripts/bootstrap.sh` and `scripts/test-bootstrap.sh` give `smithy-codec` only the `smithy-model` and `smithy-schema` source roots and point `smithy-conformance`'s test roots at `smithy-aws`; `sh scripts/bootstrap.sh --verify` passes.
     - `smithy.client`, `smithy.binding` and `smithy.aws` export the moved names from their roots, and their new `surface.json` snapshots, made with the compat `surface --update` command, list each moved name with its D6 signature; `packages/smithy-codec/surface.json` keeps only `smithy.codec`'s names.
     - `packages/smithy-compat/src/smithy/compat/boundaries.nupp` forbids `smithy.codec` from importing `smithy.http`, `smithy.endpoints`, `smithy.client` and `smithy.binding`, with a failing fixture, and the compat `verify` command passes.
+    - `DEFAULT_KNOWN_ERROR_FACTORY` moves with `KnownErrorFactory`, as §D8 says, and one `serdeMessage` helper, not exported from `smithy.client`, replaces the two copies in `httperror.nupp` and `errorfactory.nupp`.
+    - Tests prove a cancellation raised inside a known-factory read, on the header path and on the body path, propagates out of `HttpErrorDeserializer:createError` unchanged.
     - Scope `core.restjson1` reports the same status for every case as before the move, through the test-only invoker now built on `RestJsonClientProtocol`, and `sh scripts/check-all.sh` passes.
     - It proves mapping R11, the protocol half of mapping R3, and decision D5. Rollback reverts this PR alone, since no later task builds on the new packages before it merges.
