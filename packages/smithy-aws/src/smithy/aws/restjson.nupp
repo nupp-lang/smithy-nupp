@@ -1,25 +1,24 @@
 --[[
-The generic Smithy restJson1 protocol, as smithy-java's RestJsonClientProtocol:
-an HttpBindingClientProtocol with the JSON codec, media type
-application/json, omitted empty payloads and the X-Amzn-Errortype header
-extractor.
+The Smithy restJson1 protocol, as smithy-java's aws-client-restjson
+RestJsonClientProtocol: an HttpBindingClientProtocol with the JSON codec,
+media type application/json, omitted empty payloads and the
+X-Amzn-Errortype header extractor.
 ]]
-module smithy.protocol.restjson1
+module smithy.aws.restjson
 
 const model = require("smithy.model")
 const {type Codec} = require("smithy.codec")
-const {type HttpBindingFactory} = require("smithy.protocol.protocol")
-const {type HttpBindingClientProtocol} = require("smithy.protocol.httpbinding")
-const {HttpErrorDeserializer, AmznErrorHeaderExtractor} = require("smithy.protocol.httperror")
-const {type HttpErrorDeserializer} = require("smithy.protocol.httperror")
-const {HttpBindingErrorFactory} = require("smithy.protocol.errorfactory")
+const {HttpErrorDeserializer, AmznErrorHeaderExtractor} = require("smithy.client.http")
+const {type HttpErrorDeserializer} = require("smithy.client.http")
+const {HttpBindingErrorFactory} = require("smithy.binding.protocol")
+const {type HttpBindingFactory, type HttpBindingClientProtocol} = require("smithy.binding.protocol")
 
 const ID = model.ShapeId.parse("aws.protocols#restJson1") as model.ShapeId
 const HEADER = AmznErrorHeaderExtractor()
 
 --- restJson1 over a codec and a binding factory, for one service. Immutable;
 --- built once per client.
-export record RestJson1Protocol is HttpBindingClientProtocol
+export record RestJsonClientProtocol is HttpBindingClientProtocol
     @readonly id: model.ShapeId
     @readonly bindings: HttpBindingFactory
     @private codec: Codec

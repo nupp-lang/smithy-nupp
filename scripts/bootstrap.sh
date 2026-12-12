@@ -27,7 +27,7 @@ src_roots() {
         smithy-schema) echo "../smithy-model/src" ;;
         smithy-transport) echo "../smithy-http/src" ;;
         smithy-endpoints) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src" ;;
-        smithy-codec) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src" ;;
+        smithy-codec) echo "../smithy-model/src ../smithy-schema/src" ;;
         smithy-client) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src ../smithy-codec/src" ;;
         smithy-binding) echo "$(src_roots smithy-client) ../smithy-client/src" ;;
         smithy-dynamic) echo "$(src_roots smithy-client) ../smithy-client/src" ;;
@@ -47,7 +47,7 @@ test_roots() {
         smithy-transport) echo "tests/helpers" ;;
         smithy-aws) echo "../smithy-transport/src ../smithy-transport/tests/helpers" ;;
         smithy-codegen) echo "../smithy-codec/src ../smithy-binding/src ../smithy-client/src ../smithy-aws/src" ;;
-        smithy-conformance) echo "tests/helpers ../smithy-endpoints/src ../smithy-codec/src" ;;
+        smithy-conformance) echo "tests/helpers ../smithy-endpoints/src ../smithy-codec/src ../smithy-client/src ../smithy-binding/src ../smithy-aws/src" ;;
         *) echo "" ;;
     esac
 }

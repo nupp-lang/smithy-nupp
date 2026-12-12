@@ -11,7 +11,8 @@ const schema = require("smithy.schema")
 const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
 const codec = require("smithy.codec")
-const protocol = require("smithy.protocol")
+const client = require("smithy.client")
+const {type HttpBindingFactory} = require("smithy.binding")
 
 -- The traits that put a member somewhere other than the JSON body.
 const LOCATIONS = {
@@ -130,15 +131,15 @@ end
 --- member with no HTTP binding trait as the JSON body, with no body when the
 --- structure has none. deserializeResponse reads the JSON body into the
 --- target's members with no HTTP binding trait and ignores headers and status.
-export record BodyOnlyBinding is protocol.HttpBindingFactory
+export record BodyOnlyBinding is HttpBindingFactory
     @readonly loaded: model.Model
 
-    function serializeRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, json: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, protocol.ProtocolError?)
+    function serializeRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, json: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
         const shape = self.loaded:shape(operation:schema().id)
         const target = operation:inputSchema()
         const rule = shape ~= nil and shape.traits:get("smithy.api#http") or nil
         if rule == nil then
-            return nil, protocol.ProtocolError(reason = "the operation has no http trait")
+            return nil, client.ProtocolError(reason = "the operation has no http trait")
         end
         const value = input as schema.Document
         const body: {[string]: schema.Document} = {}
@@ -159,18 +160,18 @@ export record BodyOnlyBinding is protocol.HttpBindingFactory
             const serializer = json:createSerializer()
             schema.Document.ofStruct(target, body):serializeContents(serializer)
             if serializer:failure() ~= nil then
-                return nil, protocol.ProtocolError(reason = "the body does not serialize", cause = serializer:failure())
+                return nil, client.ProtocolError(reason = "the body does not serialize", cause = serializer:failure())
             end
             builder:setBody(http.ByteBody(serializer:output()))
         end
         const built = builder:build()
         if built == nil then
-            return nil, protocol.ProtocolError(reason = "the request does not build")
+            return nil, client.ProtocolError(reason = "the request does not build")
         end
         return built, nil
     end
 
-    function deserializeResponse(self, target: schema.Schema, response: http.HttpResponse, json: codec.Codec, _: schema.ShapeBuilder<any>?): (any?, protocol.ProtocolError?)
+    function deserializeResponse(self, target: schema.Schema, response: http.HttpResponse, json: codec.Codec, _: schema.ShapeBuilder<any>?): (any?, client.ProtocolError?)
         const text = bodytext(response.body)
         if text == "" then
             return schema.Document.ofStruct(target, {}), nil
@@ -178,11 +179,11 @@ export record BodyOnlyBinding is protocol.HttpBindingFactory
         const d = json:createDeserializer(text)
         const raw = readplain(d, target)
         if d:failure() ~= nil then
-            return nil, protocol.ProtocolError(reason = "body does not parse", cause = d:failure())
+            return nil, client.ProtocolError(reason = "body does not parse", cause = d:failure())
         end
         const built, violations = schema.Value.construct(target, schema.Document.of(raw), schema.ValueLimits())
         if built == nil then
-            return nil, protocol.ProtocolError(reason = "body does not match the shape", member = violations[1].path)
+            return nil, client.ProtocolError(reason = "body does not match the shape", member = violations[1].path)
         end
         return built, nil
     end

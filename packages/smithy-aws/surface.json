@@ -1,0 +1,8 @@
+{
+  "formatVersion": 1,
+  "package": "smithy.aws",
+  "exports": [
+    { "name": "RestJsonClientProtocol", "signature": "const = restjson.RestJsonClientProtocol" },
+    { "name": "RestJsonClientProtocol", "signature": "type = record { @readonly id: model.ShapeId; @readonly bindings: HttpBindingFactory; @private codec: Codec; @private errors: HttpErrorDeserializer; function payloadCodec(self): Codec; function payloadMediaType(self): string; function errorDeserializer(self): HttpErrorDeserializer; function omitEmptyPayload(self): boolean }" }
+  ]
+}

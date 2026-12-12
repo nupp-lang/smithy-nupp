@@ -51,6 +51,10 @@ export function defaults(): {BoundaryRule}
         reason = "the conformance oracle runs through an injected invoker and names no client, provider, transport or generator"
     )
     rules[#rules + 1] = BoundaryRule(
+        package = "smithy.codec", forbidden = {"smithy.http", "smithy.endpoints", "smithy.client", "smithy.binding"},
+        reason = "smithy.codec holds only the codec contracts and names no HTTP, endpoint, client or binding type"
+    )
+    rules[#rules + 1] = BoundaryRule(
         package = "smithy.client", forbidden = {"smithy.binding", "smithy.dynamic"},
         reason = "smithy.client builds before smithy.binding and smithy.dynamic, which import it"
     )

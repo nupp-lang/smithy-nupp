@@ -7,6 +7,9 @@ return {
         "tests/helpers",
         "../smithy-endpoints/src",
         "../smithy-codec/src",
+        "../smithy-client/src",
+        "../smithy-binding/src",
+        "../smithy-aws/src",
     },
     build = { outDir = "build" },
 }

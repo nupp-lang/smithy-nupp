@@ -6,7 +6,8 @@ const codec = require("smithy.codec")
 local suite = {}
 
 const NULL = serde.json.NULL
-const FIXTURE = "tests/fixtures/restjson1.json"
+-- The restJson1 fixture lives with the restJson1 protocol's tests.
+const FIXTURE = "../smithy-aws/tests/fixtures/restjson1.json"
 const NS = "aws.protocoltests.restjson#"
 
 local function read(path: string): string

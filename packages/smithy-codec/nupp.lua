@@ -1,10 +1,4 @@
 return {
-    include = {
-        "src",
-        "../smithy-model/src",
-        "../smithy-schema/src",
-        "../smithy-http/src",
-        "../smithy-endpoints/src",
-    },
+    include = { "src", "../smithy-model/src", "../smithy-schema/src" },
     build = { outDir = "build" },
 }

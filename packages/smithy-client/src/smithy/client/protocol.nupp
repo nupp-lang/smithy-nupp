@@ -1,10 +1,11 @@
 --[[
-The ClientProtocol contract, the HttpBindingFactory it is composed with, and
-the protocol error records. smithy.protocol never imports smithy.binding or
-smithy.client: bindings arrive through HttpBindingFactory, and failures are
+The ClientProtocol contract, the protocol error records and the protocol
+registry, as smithy-java's client-core ClientProtocol and
+ClientProtocolFactory. smithy.client never imports smithy.binding: bindings
+arrive through the protocol a client is given, and failures are
 ProtocolFailure values rather than SdkError.
 ]]
-module smithy.protocol.protocol
+module smithy.client.protocol
 
 const model = require("smithy.model")
 const schema = require("smithy.schema")
@@ -34,13 +35,6 @@ export record ProtocolFailure
     @readonly value: any? = nil
 end
 
---- Routes members to HTTP locations; smithy.binding implements it. The
---- protocol passes its own codec, so body format stays with the protocol.
-export interface HttpBindingFactory
-    serializeRequest: function(self: HttpBindingFactory, operation: schema.ApiOperation, input: schema.SerializableShape, codec: Codec, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
-    deserializeResponse: function(self: HttpBindingFactory, target: schema.Schema, response: http.HttpResponse, codec: Codec, builder: schema.ShapeBuilder<any>?): (any?, ProtocolError?)
-end
-
 --- Serializes requests and reads responses for one wire protocol.
 --- Immutable; built once per client and shared.
 export interface ClientProtocol
@@ -53,4 +47,37 @@ export interface ClientProtocol
     --- other into a ProtocolFailure through typeRegistry, the call's
     --- composition of operation:errorRegistry() and the client's registry.
     deserializeResponse: function(self: ClientProtocol, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, request: http.HttpRequest, response: http.HttpResponse): (any?, ProtocolFailure?)
+end
+
+-- ProtocolRegistry: an explicit protocol table keyed by protocol shape ID,
+-- replacing Java service-loader discovery. Nothing registers at import time.
+
+--- A frozen table of protocol factories. A factory takes the service, as
+--- smithy-java's ProtocolSettings carry it.
+export record ProtocolRegistry
+    @readonly factories: {[string]: function(service: model.ShapeId): ClientProtocol}
+
+    --- Copies entries, so later changes to the caller's table change nothing.
+    constructor(self, entries: {[string]: function(service: model.ShapeId): ClientProtocol})
+        const copy: {[string]: function(service: model.ShapeId): ClientProtocol} = {}
+        for id, factory in pairs(entries) do
+            copy[id] = factory
+        end
+        self.factories = copy
+    end
+
+    --- Returns the protocol of the first service protocol, in declared
+    --- order, that has an entry, built for service.
+    function select(self, service: model.ShapeId, serviceProtocols: {model.ShapeId}): (ClientProtocol?, ProtocolError?)
+        const names: {string} = {}
+        for _, id in ipairs(serviceProtocols) do
+            const key = id:tostring()
+            const factory = self.factories[key]
+            if factory ~= nil then
+                return factory(service), nil
+            end
+            names[#names + 1] = key
+        end
+        return nil, ProtocolError(reason = `unsupported-protocol: ${table.concat(names, ", ")}`)
+    end
 end
