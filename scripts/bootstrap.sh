@@ -18,7 +18,7 @@ set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
 # Fixed dependency order, shared with check-all.sh.
-PACKAGES="smithy-model smithy-compat smithy-schema smithy-http smithy-codec smithy-binding smithy-endpoints smithy-client smithy-dynamic smithy-transport smithy-aws smithy-endpoint-compiler smithy-codegen smithy-conformance"
+PACKAGES="smithy-model smithy-compat smithy-schema smithy-http smithy-codec smithy-endpoints smithy-client smithy-binding smithy-dynamic smithy-transport smithy-aws smithy-endpoint-compiler smithy-codegen smithy-conformance"
 
 # The src roots of a package's transitive architecture dependencies, in
 # dependency order.
@@ -28,8 +28,8 @@ src_roots() {
         smithy-transport) echo "../smithy-http/src" ;;
         smithy-endpoints) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src" ;;
         smithy-codec) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src" ;;
-        smithy-binding) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src ../smithy-codec/src" ;;
         smithy-client) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src ../smithy-codec/src" ;;
+        smithy-binding) echo "$(src_roots smithy-client) ../smithy-client/src" ;;
         smithy-dynamic) echo "$(src_roots smithy-client) ../smithy-client/src" ;;
         smithy-endpoint-compiler) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src" ;;
         smithy-aws) echo "$(src_roots smithy-client) ../smithy-binding/src ../smithy-client/src" ;;
@@ -52,7 +52,7 @@ test_roots() {
     esac
 }
 
-SLICE_ROOTS="build/generated/slice ../../packages/smithy-model/src ../../packages/smithy-schema/src ../../packages/smithy-http/src ../../packages/smithy-codec/src ../../packages/smithy-binding/src ../../packages/smithy-endpoints/src ../../packages/smithy-client/src ../../packages/smithy-aws/src ../../packages/smithy-dynamic/src ../../packages/smithy-client/tests/helpers"
+SLICE_ROOTS="build/generated/slice ../../packages/smithy-model/src ../../packages/smithy-schema/src ../../packages/smithy-http/src ../../packages/smithy-codec/src ../../packages/smithy-endpoints/src ../../packages/smithy-client/src ../../packages/smithy-binding/src ../../packages/smithy-aws/src ../../packages/smithy-dynamic/src ../../packages/smithy-client/tests/helpers"
 
 # Renders its arguments as a Lua string list body: "a", "b".
 lua_list() {

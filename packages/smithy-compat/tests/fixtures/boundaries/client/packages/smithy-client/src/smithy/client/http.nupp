@@ -1,0 +1,5 @@
+module smithy.client.http
+
+local binding = require("smithy.binding.protocol")
+local dynamic = require("smithy.dynamic")
+local codec = require("smithy.codec")

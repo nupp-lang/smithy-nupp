@@ -6,6 +6,7 @@ return {
         "../smithy-http/src",
         "../smithy-endpoints/src",
         "../smithy-codec/src",
+        "../smithy-client/src",
     },
     build = { outDir = "build" },
 }
