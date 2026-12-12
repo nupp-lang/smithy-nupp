@@ -30,6 +30,20 @@ function suite.forbidsTheConformanceOracleFromNamingAClient(): nil
     test.eq(table.concat(imported, ","), "smithy.aws,smithy.client,smithy.codegen,smithy.dynamic,smithy.transport")
 end
 
+function suite.forbidsTheClientFromImportingTheBindingOrDynamicClient(): nil
+    const root = "tests/fixtures/boundaries/client"
+    const violations = compat.ImportBoundaryCheck.check(root, compat.ImportBoundaryCheck.defaults())
+    -- smithy.codec is an allowed import; the two others are not.
+    const imported: {string} = {}
+    for _, violation in ipairs(violations) do
+        test.eq(violation.package, "smithy.client")
+        test.eq(violation.file, "packages/smithy-client/src/smithy/client/http.nupp")
+        test.contains(violation.reason, "smithy.client builds before smithy.binding")
+        imported[#imported + 1] = violation.imported
+    end
+    test.eq(table.concat(imported, ","), "smithy.binding.protocol,smithy.dynamic")
+end
+
 function suite.acceptsTheDefaultRulesOverTheRepository(): nil
     const violations = compat.ImportBoundaryCheck.check("../..", compat.ImportBoundaryCheck.defaults())
     for _, violation in ipairs(violations) do

@@ -53,15 +53,15 @@ writesEveryManifest() {
     expect_manifest packages/smithy-transport/nupp.lua "$(pkg "\"src\", $H, \"tests/helpers\"")"
     expect_manifest packages/smithy-endpoints/nupp.lua "$(pkg "\"src\", $M, $S, $H")"
     expect_manifest packages/smithy-codec/nupp.lua "$(pkg "\"src\", $M, $S, $H, $E")"
-    expect_manifest packages/smithy-binding/nupp.lua "$(pkg "\"src\", $M, $S, $H, $E, $C")"
     expect_manifest packages/smithy-client/nupp.lua "$(pkg "\"src\", $CLIENT, \"tests/helpers\"")"
+    expect_manifest packages/smithy-binding/nupp.lua "$(pkg "\"src\", $CLIENT, \"../smithy-client/src\"")"
     expect_manifest packages/smithy-dynamic/nupp.lua "$(pkg "\"src\", $CLIENT, \"../smithy-client/src\", \"../smithy-client/tests/helpers\"")"
     expect_manifest packages/smithy-endpoint-compiler/nupp.lua "$(pkg "\"src\", $M, $S, $H, $E")"
     expect_manifest packages/smithy-aws/nupp.lua "$(pkg "\"src\", $CLIENT, \"../smithy-binding/src\", \"../smithy-client/src\", \"../smithy-transport/src\", \"../smithy-transport/tests/helpers\"")"
     expect_manifest packages/smithy-codegen/nupp.lua "$(pkg "\"src\", $M, $S, $H, $E, \"../smithy-endpoint-compiler/src\", \"../smithy-codec/src\", \"../smithy-binding/src\", \"../smithy-client/src\", \"../smithy-aws/src\"")"
 
     P='../../packages'
-    expect_manifest services/slice/nupp.lua "return { include = { \"build/generated/slice\", \"$P/smithy-model/src\", \"$P/smithy-schema/src\", \"$P/smithy-http/src\", \"$P/smithy-codec/src\", \"$P/smithy-binding/src\", \"$P/smithy-endpoints/src\", \"$P/smithy-client/src\", \"$P/smithy-aws/src\", \"$P/smithy-dynamic/src\", \"$P/smithy-client/tests/helpers\" }, build = { outDir = \"build/out\" } }"
+    expect_manifest services/slice/nupp.lua "return { include = { \"build/generated/slice\", \"$P/smithy-model/src\", \"$P/smithy-schema/src\", \"$P/smithy-http/src\", \"$P/smithy-codec/src\", \"$P/smithy-endpoints/src\", \"$P/smithy-client/src\", \"$P/smithy-binding/src\", \"$P/smithy-aws/src\", \"$P/smithy-dynamic/src\", \"$P/smithy-client/tests/helpers\" }, build = { outDir = \"build/out\" } }"
 
     # A rerun over an unchanged tree succeeds and --verify accepts it.
     sh "$WORK/scripts/bootstrap.sh" >/dev/null || fail $name "rerun exited $?"
