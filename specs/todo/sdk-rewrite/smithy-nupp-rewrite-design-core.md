@@ -236,13 +236,16 @@ the helper computes that list from the corpus, never by hand. `skip` and
 `expectedFailures` are keyed by case ID alone, so an ID that a request case
 and a response case share applies to both; the helper computes the list per
 case and fails its own test, naming the ID, when the two cases of a shared ID
-disagree. Under the label rule the request case and the response case of a
-labeled operation's shared ID always disagree, so such an ID fails the
-helper's test, where listing it would run the response case as `XPASS`. The
-corpus has no such ID, and the binding design removes the label rule with
-the list. The corpus holds 16 shared IDs. The 12 pairs that run set the same `params` on
-the same shape, so they agree; the other 4 are skipped, and one of them,
-the `server-only` `RestJsonServersDontSerializeNullStructureValues`, has
+disagree. In a labeled operation the label rule lists the request case of
+a shared ID. The response or error case is listed only when its own
+`params` set a member with an HTTP binding trait. When it does, both cases
+are listed and they agree. When it does not, they disagree, and the
+helper's test fails where listing the ID would run that case as `XPASS`.
+The corpus has no labeled operation, and the binding design removes the
+label rule with the list. The corpus holds 16 shared IDs. The 12 pairs
+that run set the same `params` on the same shape, so they agree; the
+other 4 are skipped, and one of them, the `server-only`
+`RestJsonServersDontSerializeNullStructureValues`, has
 different `params` and is dropped. The run then
 reports those cases `XFAIL` and every other case `PASS`, and an `XPASS`
 fails it. The segment and binding designs remove the list when the real
@@ -488,8 +491,8 @@ interface default (NUPP2118). So `smithy.protocol.errorfactory` exports it
 as the constant `DEFAULT_KNOWN_ERROR_FACTORY: KnownErrorFactory` for
 `HttpErrorDeserializer`, where Smithy-Java's `DEFAULT_KNOWN_FACTORY` is a
 private static. Its record stays local, and `smithy.protocol`'s
-`init.nupp` does not re-export the constant. `requestIdHeader` and `maxBodyBytes` are
-landed additions with no Smithy-Java counterpart.
+`init.nupp` does not re-export the constant. `requestIdHeader` and
+`maxBodyBytes` are landed additions with no Smithy-Java counterpart.
 
 The two code paths resolve IDs differently, as Smithy-Java's do:
 
