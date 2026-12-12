@@ -201,19 +201,26 @@ local function correction(target: Schema): Document?
 end
 
 --- Builds one Document of target, a structure, union or error schema. One
---- builder builds one value; it is not shared between calls.
+--- builder builds one value; it is not shared between calls. An unknown
+--- union member's $unknown holds only {tag = name}.
 export record SchemaGuidedDocumentBuilder is ShapeBuilder<Document>
     -- The structure or union built, as smithy-java's target.
     @private target: Schema
-    -- The default namespace of a relative shape ID in a document member's
-    -- discriminator, as smithy-java's service.
+    -- The service shape ID, stored and passed on but unread, as in
+    -- smithy-java: its javadoc names it the default namespace of a relative
+    -- shape ID in a document member's discriminator, and its
+    -- StructDocument.convertDocument threads it without reading it.
     @private service: model.ShapeId
     -- One slot per member of target, by zero-based member index plus one, as
     -- smithy-java's values array; nil is absent. For a union, the slot after
-    -- the last member holds an unknown member, built under $unknown.
+    -- the last member holds an unknown member, built under $unknown as
+    -- {tag = name}: the member's wire name only, as a ShapeDeserializer
+    -- reports an unknown member by name and does not read its value.
     @private values: {Document?}
 
-    --- Sizes values from target, as smithy-java's constructor does.
+    --- Starts values empty: where smithy-java allocates one array slot per
+    --- member, a Nupp table needs no size, and each slot is filled when its
+    --- member is set.
     --- @raises string when target is not a structure or union.
     constructor(self, target: Schema, service: model.ShapeId)
         const typed = targetOf(target)

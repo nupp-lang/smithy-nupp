@@ -20,9 +20,10 @@ export record ProtocolError
     @readonly cause: SerdeError? = nil
 end
 
---- A non-success response. schema and document are the matched modeled
---- error and its Document, both nil for an unmodeled error; parseError is set
---- when the error body could not be parsed.
+--- A non-success response. schema is the matched modeled error's schema,
+--- value the error its builder built, and document that value when it is a
+--- Document; all three are nil for an unmodeled error. parseError is set
+--- when the error body could not be read into the matched error.
 export record ProtocolFailure
     @readonly httpStatus: integer
     @readonly code: string?
@@ -30,12 +31,13 @@ export record ProtocolFailure
     @readonly document: schema.Document?
     @readonly requestId: string?
     @readonly parseError: ProtocolError?
+    @readonly value: any? = nil
 end
 
 --- Routes members to HTTP locations; smithy.binding implements it. The
 --- protocol passes its own codec, so body format stays with the protocol.
 export interface HttpBindingFactory
-    serializeRequest: function(self: HttpBindingFactory, operation: schema.OperationSchema, input: schema.SerializableShape, codec: Codec, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
+    serializeRequest: function(self: HttpBindingFactory, operation: schema.ApiOperation, input: schema.SerializableShape, codec: Codec, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
     deserializeResponse: function(self: HttpBindingFactory, target: schema.Schema, response: http.HttpResponse, codec: Codec, builder: schema.ShapeBuilder<any>?): (any?, ProtocolError?)
 end
 
@@ -43,7 +45,12 @@ end
 --- Immutable; built once per client and shared.
 export interface ClientProtocol
     @readonly id: model.ShapeId
-    createRequest: function(self: ClientProtocol, operation: schema.OperationSchema, input: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
+    --- The codec the protocol serializes payloads with.
+    payloadCodec: function(self: ClientProtocol): Codec
+    createRequest: function(self: ClientProtocol, operation: schema.ApiOperation, input: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
     setServiceEndpoint: function(self: ClientProtocol, request: http.HttpRequest, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
-    deserializeResponse: function(self: ClientProtocol, operation: schema.OperationSchema, response: http.HttpResponse, builder: schema.ShapeBuilder<any>?): (any?, ProtocolFailure?)
+    --- Reads a success response into operation:outputBuilder(), or turns any
+    --- other into a ProtocolFailure through typeRegistry, the call's
+    --- composition of operation:errorRegistry() and the client's registry.
+    deserializeResponse: function(self: ClientProtocol, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, request: http.HttpRequest, response: http.HttpResponse): (any?, ProtocolFailure?)
 end

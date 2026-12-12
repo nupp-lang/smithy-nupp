@@ -8,13 +8,14 @@ const model = require("smithy.model")
 const {ProtocolError} = require("smithy.protocol.protocol")
 const {type ProtocolError, type ClientProtocol} = require("smithy.protocol.protocol")
 
---- A frozen table of protocol factories.
+--- A frozen table of protocol factories. A factory takes the service, as
+--- smithy-java's ProtocolSettings carry it.
 export record ProtocolRegistry
-    @readonly factories: {[string]: function(): ClientProtocol}
+    @readonly factories: {[string]: function(service: model.ShapeId): ClientProtocol}
 
     --- Copies entries, so later changes to the caller's table change nothing.
-    constructor(self, entries: {[string]: function(): ClientProtocol})
-        const copy: {[string]: function(): ClientProtocol} = {}
+    constructor(self, entries: {[string]: function(service: model.ShapeId): ClientProtocol})
+        const copy: {[string]: function(service: model.ShapeId): ClientProtocol} = {}
         for id, factory in pairs(entries) do
             copy[id] = factory
         end
@@ -22,14 +23,14 @@ export record ProtocolRegistry
     end
 
     --- Returns the protocol of the first service protocol, in declared
-    --- order, that has an entry.
-    function select(self, serviceProtocols: {model.ShapeId}): (ClientProtocol?, ProtocolError?)
+    --- order, that has an entry, built for service.
+    function select(self, service: model.ShapeId, serviceProtocols: {model.ShapeId}): (ClientProtocol?, ProtocolError?)
         const names: {string} = {}
         for _, id in ipairs(serviceProtocols) do
             const key = id:tostring()
             const factory = self.factories[key]
             if factory ~= nil then
-                return factory(), nil
+                return factory(service), nil
             end
             names[#names + 1] = key
         end

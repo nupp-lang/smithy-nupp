@@ -7,37 +7,34 @@ extractor.
 module smithy.protocol.restjson1
 
 const model = require("smithy.model")
-const schema = require("smithy.schema")
-const http = require("smithy.http")
 const {type Codec} = require("smithy.codec")
 const {type HttpBindingFactory} = require("smithy.protocol.protocol")
 const {type HttpBindingClientProtocol} = require("smithy.protocol.httpbinding")
 const {HttpErrorDeserializer, AmznErrorHeaderExtractor} = require("smithy.protocol.httperror")
-const {type HttpErrorDeserializer, type ErrorPayloadParser} = require("smithy.protocol.httperror")
+const {type HttpErrorDeserializer} = require("smithy.protocol.httperror")
+const {HttpBindingErrorFactory} = require("smithy.protocol.errorfactory")
 
 const ID = model.ShapeId.parse("aws.protocols#restJson1") as model.ShapeId
 const HEADER = AmznErrorHeaderExtractor()
 
--- The default __type-then-code payload parser, the one HttpErrorDeserializer
--- uses when none is given.
-local record Payload is ErrorPayloadParser
-end
-
-const PAYLOAD = Payload()
-
---- restJson1 over a codec and a binding factory. Immutable; built once per
---- client.
+--- restJson1 over a codec and a binding factory, for one service. Immutable;
+--- built once per client.
 export record RestJson1Protocol is HttpBindingClientProtocol
     @readonly id: model.ShapeId
     @readonly bindings: HttpBindingFactory
     @private codec: Codec
     @private errors: HttpErrorDeserializer
 
-    constructor(self, codec: Codec, bindings: HttpBindingFactory, requestIdHeader: string?)
+    --- service names relative error codes, as smithy-java's
+    --- ProtocolSettings.service gives its HttpErrorDeserializer serviceId.
+    constructor(self, service: model.ShapeId, codec: Codec, bindings: HttpBindingFactory, requestIdHeader: string?)
         self.id = ID
         self.codec = codec
         self.bindings = bindings
-        self.errors = HttpErrorDeserializer(codec = codec, headerErrorExtractor = HEADER, requestIdHeader = requestIdHeader ?? "x-amzn-requestid")
+        self.errors = HttpErrorDeserializer(
+            codec = codec, serviceId = service, knownErrorFactory = HttpBindingErrorFactory(bindings = bindings),
+            headerErrorExtractor = HEADER, requestIdHeader = requestIdHeader ?? "x-amzn-requestid"
+        )
     end
 
     function payloadCodec(self): Codec
@@ -54,15 +51,5 @@ export record RestJson1Protocol is HttpBindingClientProtocol
 
     function omitEmptyPayload(self): boolean
         return true
-    end
-
-    --- The code this protocol's error deserializer matches: X-Amzn-Errortype
-    --- when present, else body __type, then body code, sanitized; nil when
-    --- none is present.
-    function errorCode(headers: http.Headers, body: schema.Document?): string?
-        if HEADER:hasHeader(headers) then
-            return HEADER:errorCode(headers)
-        end
-        return body ~= nil and PAYLOAD:extractErrorType(body as schema.Document) or nil
     end
 end

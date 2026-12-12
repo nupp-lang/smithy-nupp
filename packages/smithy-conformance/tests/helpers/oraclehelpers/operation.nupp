@@ -1,0 +1,109 @@
+--[[
+A test-only loaded ApiOperation over the corpus model and registry, meeting
+the core design's §D5 loaded-view contract until the segment lands
+smithy.dynamic's DynamicOperation: schemas from the registry, auth from the
+landed OperationSchema, and an error registry of the operation's errors
+composed with the errors the service shape declares in the model, each a
+SchemaGuidedDocumentBuilder.
+]]
+module oraclehelpers.operation
+
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+
+local record LoadedService is schema.ApiService
+    @readonly shape: schema.Schema
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+end
+
+local function factory(target: schema.Schema, service: model.ShapeId): function(): schema.ShapeBuilder<any>
+    return function(): schema.ShapeBuilder<any>
+        return schema.SchemaGuidedDocumentBuilder(target, service)
+    end
+end
+
+--- The loaded view of one operation. Immutable.
+export record LoadedOperation is schema.ApiOperation
+    @readonly operation: schema.OperationSchema
+    @readonly own: schema.Schema
+    @readonly owner: schema.Schema
+    @readonly errors: schema.TypeRegistry
+
+    function schema(self): schema.Schema
+        return self.own
+    end
+
+    function inputSchema(self): schema.Schema
+        return self.operation.input
+    end
+
+    function outputSchema(self): schema.Schema
+        return self.operation.output
+    end
+
+    function errorSchemas(self): {schema.Schema}
+        return self.operation.errors
+    end
+
+    function errorRegistry(self): schema.TypeRegistry
+        return self.errors
+    end
+
+    function effectiveAuthSchemes(self): {model.ShapeId}
+        return self.operation.auth
+    end
+
+    function service(self): schema.ApiService
+        return LoadedService(shape = self.owner)
+    end
+
+    function inputBuilder(self): schema.ShapeBuilder<any>
+        return schema.SchemaGuidedDocumentBuilder(self.operation.input, self.owner.id)
+    end
+
+    function outputBuilder(self): schema.ShapeBuilder<any>
+        return schema.SchemaGuidedDocumentBuilder(self.operation.output, self.owner.id)
+    end
+end
+
+--- Builds the loaded view of id from loaded and registry, or nil when the
+--- registry has no such operation or service. The service's errors are the
+--- targets of the service shape's errors property, as smithy-java's
+--- ServiceShape#getErrors.
+export function loadedOperation(loaded: model.Model, registry: schema.SchemaRegistry, id: model.ShapeId): LoadedOperation?
+    const landed = registry:operation(id)
+    const own = registry:get(id)
+    if landed == nil or own == nil then
+        return nil
+    end
+    const owner = registry:get(landed.service)
+    if owner == nil then
+        return nil
+    end
+    const serviceId = landed.service
+    const operationErrors = schema.TypeRegistry.builder()
+    for _, error in ipairs(landed.errors) do
+        operationErrors:putType(error.id, factory(error, serviceId))
+    end
+    const serviceErrors = schema.TypeRegistry.builder()
+    const shape = loaded:shape(serviceId)
+    const listed = shape ~= nil and shape.properties.errors or nil
+    if type(listed) == "table" then
+        for _, item in ipairs(listed as {any}) do
+            const target = type(item) == "table" and type(item.target) == "string" and model.ShapeId.parse(item.target as string) or nil
+            if target ~= nil then
+                const errorSchema = registry:get(target as model.ShapeId)
+                if errorSchema ~= nil then
+                    serviceErrors:putType(target as model.ShapeId, factory(errorSchema as schema.Schema, serviceId))
+                end
+            end
+        end
+    end
+    return LoadedOperation(
+        operation = landed, own = own, owner = owner,
+        errors = schema.TypeRegistry.compose(operationErrors:build(), serviceErrors:build())
+    )
+end
