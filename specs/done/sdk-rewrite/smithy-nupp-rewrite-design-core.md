@@ -958,18 +958,18 @@ PRs: split
 
 ## Tasks
 
-- [ ] `smithy-nupp-rewrite-core-oracle` Prepare the protocol test oracle
-  - [ ] `smithy-nupp-rewrite-core-oracle-inputs` Load and compare protocol test cases (**PARALLEL**)
-    - [ ] `smithy-nupp-rewrite-core-oracle-corpus` Build the restJson1 corpus and its loader (AR1, AR6, AR8, §D2)
+- [x] `smithy-nupp-rewrite-core-oracle` Prepare the protocol test oracle
+  - [x] `smithy-nupp-rewrite-core-oracle-inputs` Load and compare protocol test cases (**PARALLEL**)
+    - [x] `smithy-nupp-rewrite-core-oracle-corpus` Build the restJson1 corpus and its loader (AR1, AR6, AR8, §D2)
       - `packages/smithy-conformance/corpus/restjson1.json` holds every request, response and error case of `packages/smithy-aws/tests/fixtures/restjson1.json` as `smithy.test` traits, with that fixture's source commit, and the 16 skipped cases with their reasons.
       - `ProtocolTestCorpus.load` and `ProtocolTestCorpus:operation` replace their stub bodies with the D2 algorithm, keeping every stub signature.
       - Tests prove the corpus loads with 26 request, 27 response and 11 error cases, and each `CorpusError` kind in `## Tests`; `sh scripts/pkg.sh smithy-conformance test` passes.
       - It imports only `smithy.model`, `smithy.schema` and `smithy.http`; rollback reverts this PR alone.
-    - [ ] `smithy-nupp-rewrite-core-oracle-assertions` Build the protocol test comparators (AR6, AR8, §D3)
+    - [x] `smithy-nupp-rewrite-core-oracle-assertions` Build the protocol test comparators (AR6, AR8, §D3)
       - Every function in `packages/smithy-conformance/src/smithy/conformance/assertions.nupp` replaces its stub body, keeping its signature.
       - Tests prove each comparator assertion in `## Tests`, including reordered JSON keys, numeric equality, the 256-byte bound and a sensitive member's `***`; `sh scripts/pkg.sh smithy-conformance test` passes.
       - It changes no other package; rollback reverts this PR alone.
-  - [ ] `smithy-nupp-rewrite-core-oracle-runner` Run protocol test cases through an injected invoker (AR3, AR4, AR6, AR8, §D4)
+  - [x] `smithy-nupp-rewrite-core-oracle-runner` Run protocol test cases through an injected invoker (AR3, AR4, AR6, AR8, §D4)
     - `ProtocolTestRunner:run`, `ProtocolTestReport:count` and `ProtocolTestReport:passed` replace their stub bodies with the D4 algorithm, keeping every stub signature.
     - `packages/smithy-conformance/tests/helpers/` holds the D4 body-only `HttpBindingFactory` and a test-only invoker over `RestJsonClientProtocol`, that binding and `InMemoryTransport`, and computes `expectedFailures` from the corpus by the D4 rule, failing its own test when the request and response cases of a shared ID disagree; `scripts/bootstrap.sh` gives `smithy-conformance` those helpers and the `smithy-endpoints`, `smithy-codec`, `smithy-client`, `smithy-binding` and `smithy-aws` sources as test roots.
     - Scope `core.restjson1` reports `PASS` for every case that exercises no HTTP binding trait and `XFAIL` with its trait for the rest, and no `FAIL`, `ERROR` or `XPASS`.
@@ -977,26 +977,26 @@ PRs: split
     - Tests prove the `ERROR`, leaked-response `FAIL`, `XPASS` and single-close cases in `## Tests`.
     - `packages/smithy-compat/src/smithy/compat/boundaries.nupp` forbids `smithy.conformance` from importing `smithy.client`, `smithy.dynamic`, `smithy.aws`, `smithy.transport` and `smithy.codegen`, with a boundary test fixture; the compat `verify` command and `sh scripts/pkg.sh smithy-compat test` pass.
     - It proves decision D3 for the oracle: no source under `packages/smithy-conformance/src/` names a client type. Rollback reverts this PR alone.
-- [ ] `smithy-nupp-rewrite-core-corrections` Align the landed contracts with Smithy-Java
-  - [ ] `smithy-nupp-rewrite-core-corrections-base` Add the missing operation view, document builder and settings name (**PARALLEL**)
-    - [ ] `smithy-nupp-rewrite-core-api-operation` Add ApiOperation and ApiService (AR1, AR2, AR7, §D5)
+- [x] `smithy-nupp-rewrite-core-corrections` Align the landed contracts with Smithy-Java
+  - [x] `smithy-nupp-rewrite-core-corrections-base` Add the missing operation view, document builder and settings name (**PARALLEL**)
+    - [x] `smithy-nupp-rewrite-core-api-operation` Add ApiOperation and ApiService (AR1, AR2, AR7, §D5)
       - Door: one-way: `ApiOperation` and `ApiService` become exports of `smithy.schema` that protocols, bindings, clients, generated operations and `smithy.dynamic`'s `DynamicOperation` implement or call.
       - The four default methods of `ApiOperation` replace their stub bodies, `smithy.schema` exports `ApiOperation` and `ApiService`, and `packages/smithy-schema/surface.json` is regenerated with the compat `surface --update` command; `OperationSchema` and `SchemaRegistry` keep every landed field and signature.
       - Tests prove the `ApiOperation` assertions in `## Tests` through a test-only implementation; `sh scripts/pkg.sh smithy-schema test` passes.
       - It proves decision D1. Rollback reverts this PR alone.
-    - [ ] `smithy-nupp-rewrite-core-document-builder` Add SchemaGuidedDocumentBuilder and widen TypeRegistry (AR1, AR2, AR7, §D5)
+    - [x] `smithy-nupp-rewrite-core-document-builder` Add SchemaGuidedDocumentBuilder and widen TypeRegistry (AR1, AR2, AR7, §D5)
       - Door: one-way: `SchemaGuidedDocumentBuilder` becomes an export of `smithy.schema`, with Smithy-Java's constructor `constructor(self, target: Schema, service: model.ShapeId)` and three private fields the surface snapshot lists, `target: Schema`, `service: model.ShapeId` and `values: {Document?}`, and `TypeRegistry`'s `Factory`, `createBuilder` and `deserialize` signatures, and with them `TypeRegistryBuilder:putType`'s factory, widen to any value; `DynamicOperation`, generated clients and `HttpErrorDeserializer` build values through them.
       - `SchemaGuidedDocumentBuilder` replaces its stub bodies, `TypeRegistry` takes the §D5 signatures, `smithy.schema` exports the builder, and `packages/smithy-schema/surface.json` is regenerated, listing the builder with exactly the private fields `target`, `service` and `values` and its stubbed methods, as the `Door:` line names them.
       - Tests prove the document-builder assertions in `## Tests`, and the landed `TypeRegistry` tests pass with generated-style builders; `sh scripts/pkg.sh smithy-schema test` passes.
       - `packages/smithy-schema/tests/apioperationtest.nupp` adds the stream-member case in `## Tests` whose `smithy.api#streaming` sits on the member itself.
       - It proves mapping R1: loaded values and generated values use one `ShapeBuilder` and `TypeRegistry` path. Rollback reverts this PR alone.
-    - [ ] `smithy-nupp-rewrite-core-json-settings` Rename JsonPolicy to JsonSettings (AR2, AR7, §D7)
+    - [x] `smithy-nupp-rewrite-core-json-settings` Rename JsonPolicy to JsonSettings (AR2, AR7, §D7)
       - Door: one-way: `smithy.codec` replaces the export `JsonPolicy` with `JsonSettings`, and `JsonCodec.new` and the `JsonShapeSerializer` constructor take it.
       - `JsonCodec` and `JsonShapeSerializer` take `JsonSettings` as D7 gives, and `JsonShapeDeserializer`'s private reader gets it from `JsonCodec:createDeserializer`; `JsonPolicy` is removed; `smithy.codec` exports `JsonSettings`; `packages/smithy-codec/surface.json` is regenerated.
       - The landed JSON codec and restJson1 tests pass unchanged in behavior: `sh scripts/pkg.sh smithy-codec test` runs the JSON codec tests and, since the move, `sh scripts/pkg.sh smithy-aws test` the restJson1 tests.
       - It proves decision D4 for the codec: `JsonCodec` and `JsonSettings` hold only immutable settings and add no table keyed by schema outside a schema extension.
       - The JSON codec benchmark is not rerun: no algorithm changes. Rollback reverts this PR alone.
-  - [ ] `smithy-nupp-rewrite-core-protocol-contract` Revise the protocol contract to Smithy-Java's shape (AR2, AR3, AR7, §D6)
+  - [x] `smithy-nupp-rewrite-core-protocol-contract` Revise the protocol contract to Smithy-Java's shape (AR2, AR3, AR7, §D6)
     - Door: one-way: `ClientProtocol`, `HttpBindingFactory`, `HttpBindingClientProtocol` and `HttpErrorDeserializer` signatures change, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `DEFAULT_ERROR_PAYLOAD_PARSER` and `DEFAULT_KNOWN_ERROR_FACTORY` are new exports, the public static `RestJson1Protocol.errorCode` is removed, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, `ProtocolFailure` gains `value`, error codes resolve by Smithy-Java's header and body rules (a body code only in the service namespace), and `KnownErrorFactory`, `UnknownErrorFactory` and `HttpBindingErrorFactory` are added; binding, client, dynamic and generated code call them.
     - The signatures in D6 replace the landed ones in place in `smithy.protocol`, `payloadCodec` moves to `ClientProtocol`, `deserializeResponse` reads `operation:outputBuilder()`, `HttpErrorDeserializer` takes `knownErrorFactory` and `unknownErrorFactory` in place of the `bindings` argument, and `HttpBindingErrorFactory:createError` replaces its stub body.
     - `HttpErrorDeserializer` follows the §D6 steps and code-resolution table over the composed `typeRegistry` it is given, `HeaderErrorExtractor` gains `resolveId`, `ErrorPayloadParser` takes Smithy-Java's `extractErrorType` and `parsePayload`, `DEFAULT_ERROR_PAYLOAD_PARSER` is exported, `smithy.protocol.errorfactory` exports `DEFAULT_KNOWN_ERROR_FACTORY`, `ProtocolRegistry` factories and `RestJson1Protocol` take the service, and `ProtocolFailure` gains `value`.
@@ -1007,11 +1007,11 @@ PRs: split
     - A test over a model whose service declares an error proves a test-only loaded operation built from that model and its registry and a hand-built generated-style operation give the same `errorSchemas()`, `errorRegistry()` IDs and `ProtocolFailure` code and schema for it, and proves each header and body code-resolution case in `## Tests`.
     - The protocol names were exported from no package root before the move, so the proof of the new signatures is each package's `check` plus the landed restJson1 and registry tests passing through them: since the move, `sh scripts/pkg.sh smithy-client check`, `sh scripts/pkg.sh smithy-binding check` and `sh scripts/pkg.sh smithy-aws check`, the restJson1 tests in `sh scripts/pkg.sh smithy-aws test` and the registry tests in `sh scripts/pkg.sh smithy-client test`, while `sh scripts/pkg.sh smithy-codec test` runs only `jsoncodectest.nupp`; `sh scripts/pkg.sh smithy-conformance test` passes, and `packages/smithy-codec/surface.json` does not change.
     - It proves mapping R2 and the operation half of decision D3; rollback reverts this PR alone.
-  - [ ] `smithy-nupp-rewrite-core-protocol-build-order` Build smithy-client before smithy-binding (AR4, AR8, §D8)
+  - [x] `smithy-nupp-rewrite-core-protocol-build-order` Build smithy-client before smithy-binding (AR4, AR8, §D8)
     - `scripts/bootstrap.sh`, `scripts/check-all.sh` and `scripts/test-bootstrap.sh` use the D8 package order, and `smithy-binding`'s source roots add `smithy-client`; `sh scripts/bootstrap.sh --verify`, `sh scripts/test-bootstrap.sh` and `sh scripts/check-all.sh` pass.
     - `packages/smithy-compat/src/smithy/compat/boundaries.nupp` forbids `smithy.client` from importing `smithy.binding` and `smithy.dynamic`, with a failing fixture; the compat `verify` command and `sh scripts/pkg.sh smithy-compat test` pass.
     - It moves no source file and changes no public name; rollback reverts this PR alone.
-  - [ ] `smithy-nupp-rewrite-core-protocol-move` Move the protocols to Smithy-Java's packages (AR2, AR4, AR7, §D8)
+  - [x] `smithy-nupp-rewrite-core-protocol-move` Move the protocols to Smithy-Java's packages (AR2, AR4, AR7, §D8)
     - Door: one-way: `smithy.protocol` is removed, its names become exports of `smithy.client`, `smithy.client.http`, `smithy.binding` and `smithy.aws`, and `RestJsonClientProtocol` replaces `RestJson1Protocol`; every client, binding and provider imports them from there.
     - Each symbol moves to the package and module the D8 table names, with its D6 signature unchanged except the rename; `packages/smithy-codec/src/smithy/protocol/` is gone, and the restJson1 and registry tests and `tests/fixtures/restjson1.json` move with their code.
     - `scripts/bootstrap.sh` and `scripts/test-bootstrap.sh` give `smithy-codec` only the `smithy-model` and `smithy-schema` source roots and point `smithy-conformance`'s test roots at `smithy-aws`; `sh scripts/bootstrap.sh --verify` passes.
