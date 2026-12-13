@@ -204,10 +204,11 @@ The test-only invoker builds `RestJsonClientProtocol` from
 sources and those of the packages it imports; when the runner task landed,
 the protocol was `smithy-codec`'s `RestJson1Protocol`. There
 `HttpBindingClientProtocol:createRequest`'s call of `length()` on the
-`HttpBody` union did not type-check (NUPP2005), though its own package's
-check passes. The runner task narrows the union with `is` before the call,
-with the same behavior; that is its one change outside `smithy-conformance`,
-`smithy-compat` and the scripts. The same fault appeared in `smithy-http`
+`HttpBody` union did not type-check (NUPP2005), though `smithy-codec`'s
+own check, where the module then lived, passed. The runner task narrows
+the union with `is` before the call, with the same behavior; that is its
+one change outside `smithy-conformance`, `smithy-compat` and the scripts.
+The same fault appeared in `smithy-http`
 once `smithy.schema` exported `ApiOperation`: the ApiOperation and
 JsonSettings PR (#71) narrows `body:close()` in `HttpResponse:dispose` and
 `request.body:replayable()` in `InMemoryTransport:send` the same way. All
@@ -970,7 +971,7 @@ PRs: split
       - It changes no other package; rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-core-oracle-runner` Run protocol test cases through an injected invoker (AR3, AR4, AR6, AR8, §D4)
     - `ProtocolTestRunner:run`, `ProtocolTestReport:count` and `ProtocolTestReport:passed` replace their stub bodies with the D4 algorithm, keeping every stub signature.
-    - `packages/smithy-conformance/tests/helpers/` holds the D4 body-only `HttpBindingFactory` and a test-only invoker over `RestJsonClientProtocol`, that binding and `InMemoryTransport`, and computes `expectedFailures` from the corpus by the D4 rule, failing its own test when the request and response cases of a shared ID disagree; `scripts/bootstrap.sh` gives `smithy-conformance` those helpers and the `smithy-endpoints` and `smithy-codec` sources as test roots.
+    - `packages/smithy-conformance/tests/helpers/` holds the D4 body-only `HttpBindingFactory` and a test-only invoker over `RestJsonClientProtocol`, that binding and `InMemoryTransport`, and computes `expectedFailures` from the corpus by the D4 rule, failing its own test when the request and response cases of a shared ID disagree; `scripts/bootstrap.sh` gives `smithy-conformance` those helpers and the `smithy-endpoints`, `smithy-codec`, `smithy-client`, `smithy-binding` and `smithy-aws` sources as test roots.
     - Scope `core.restjson1` reports `PASS` for every case that exercises no HTTP binding trait and `XFAIL` with its trait for the rest, and no `FAIL`, `ERROR` or `XPASS`.
     - The doc comment on `assertUriEquals` in `packages/smithy-conformance/src/smithy/conformance/assertions.nupp` no longer cites Smithy-Java for its query rule, as §D3 says.
     - Tests prove the `ERROR`, leaked-response `FAIL`, `XPASS` and single-close cases in `## Tests`.
@@ -992,7 +993,7 @@ PRs: split
     - [ ] `smithy-nupp-rewrite-core-json-settings` Rename JsonPolicy to JsonSettings (AR2, AR7, §D7)
       - Door: one-way: `smithy.codec` replaces the export `JsonPolicy` with `JsonSettings`, and `JsonCodec.new` and the `JsonShapeSerializer` constructor take it.
       - `JsonCodec` and `JsonShapeSerializer` take `JsonSettings` as D7 gives, and `JsonShapeDeserializer`'s private reader gets it from `JsonCodec:createDeserializer`; `JsonPolicy` is removed; `smithy.codec` exports `JsonSettings`; `packages/smithy-codec/surface.json` is regenerated.
-      - The landed JSON codec and restJson1 tests pass unchanged in behavior, and `sh scripts/pkg.sh smithy-codec test` passes.
+      - The landed JSON codec and restJson1 tests pass unchanged in behavior: `sh scripts/pkg.sh smithy-codec test` runs the JSON codec tests and, since the move, `sh scripts/pkg.sh smithy-aws test` the restJson1 tests.
       - It proves decision D4 for the codec: `JsonCodec` and `JsonSettings` hold only immutable settings and add no table keyed by schema outside a schema extension.
       - The JSON codec benchmark is not rerun: no algorithm changes. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-core-protocol-contract` Revise the protocol contract to Smithy-Java's shape (AR2, AR3, AR7, §D6)
@@ -1004,7 +1005,7 @@ PRs: split
     - The runner's ignored-case kind lookup skips `appliesTo: "server"` entries, and the expected-failures helper lists a labeled operation's request cases only, as §D4 says, with no change to `packages/smithy-conformance/surface.json`; tests prove an ignored case that shares the ID of a dropped `server` case reports its own kind, and a response case of a labeled operation is not listed.
     - In `packages/smithy-schema/src/smithy/schema/documentbuilder.nupp`, the constructor's doc comment says it starts `values` empty, as §D5 says, not that it sizes it; the builder's doc comment says an unknown union member's `$unknown` holds only `{tag = name}`; `sh scripts/pkg.sh smithy-schema test` passes.
     - A test over a model whose service declares an error proves a test-only loaded operation built from that model and its registry and a hand-built generated-style operation give the same `errorSchemas()`, `errorRegistry()` IDs and `ProtocolFailure` code and schema for it, and proves each header and body code-resolution case in `## Tests`.
-    - `smithy.protocol` is exported from no package root, so the proof of the new signatures is `sh scripts/pkg.sh smithy-codec check` plus the landed restJson1 and registry tests passing through them in `sh scripts/pkg.sh smithy-codec test`, and `sh scripts/pkg.sh smithy-conformance test` passes; `packages/smithy-codec/surface.json` does not change.
+    - The protocol names were exported from no package root before the move, so the proof of the new signatures is each package's `check` plus the landed restJson1 and registry tests passing through them: since the move, `sh scripts/pkg.sh smithy-client check`, `sh scripts/pkg.sh smithy-binding check` and `sh scripts/pkg.sh smithy-aws check`, the restJson1 tests in `sh scripts/pkg.sh smithy-aws test` and the registry tests in `sh scripts/pkg.sh smithy-client test`, while `sh scripts/pkg.sh smithy-codec test` runs only `jsoncodectest.nupp`; `sh scripts/pkg.sh smithy-conformance test` passes, and `packages/smithy-codec/surface.json` does not change.
     - It proves mapping R2 and the operation half of decision D3; rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-core-protocol-build-order` Build smithy-client before smithy-binding (AR4, AR8, §D8)
     - `scripts/bootstrap.sh`, `scripts/check-all.sh` and `scripts/test-bootstrap.sh` use the D8 package order, and `smithy-binding`'s source roots add `smithy-client`; `sh scripts/bootstrap.sh --verify`, `sh scripts/test-bootstrap.sh` and `sh scripts/check-all.sh` pass.
