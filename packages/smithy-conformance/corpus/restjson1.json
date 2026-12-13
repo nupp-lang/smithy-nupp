@@ -9,7 +9,7 @@
         "smithy-aws-protocol-tests/model/restJson1/json-structs.smithy",
         "smithy-aws-protocol-tests/model/restJson1/unions.smithy"
       ],
-      "fixture": "packages/smithy-codec/tests/fixtures/restjson1.json"
+      "fixture": "packages/smithy-aws/tests/fixtures/restjson1.json"
     },
     "smithy.nupp.conformance#skipped": {
       "RestJsonServersDontSerializeNullStructureValues": "server-only",

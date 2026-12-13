@@ -178,8 +178,8 @@ exactly the source roots `scripts/bootstrap.sh` gives package B
 (`src_roots`): B's transitive runtime dependencies, any of which B's
 runtime modules may import.
 Test roots (`test_roots`) are not runtime edges and are listed after the
-block. The block is the graph after `smithy-nupp-rewrite-core-protocol-move`
-lands; the differences from today's roots are listed after the block too.
+block. The block is the graph `smithy-nupp-rewrite-core-protocol-move`
+landed, and it matches today's roots.
 
 ```text
 smithy.model -> smithy.schema
@@ -193,7 +193,7 @@ smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.codec, smithy
 smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.codec, smithy.binding, smithy.client -> smithy.aws
 smithy.model, smithy.schema, smithy.http, smithy.endpoints -> smithy.endpointcompiler
 smithy.model, smithy.schema, smithy.http, smithy.endpoints, smithy.endpointcompiler -> smithy.codegen
-smithy.model, smithy.schema, smithy.http, smithy.codec, smithy.binding, smithy.endpoints, smithy.client, smithy.aws, smithy.dynamic -> services/slice
+smithy.model, smithy.schema, smithy.http, smithy.codec, smithy.endpoints, smithy.client, smithy.binding, smithy.aws, smithy.dynamic -> services/slice
 ```
 
 `smithy.model`, `smithy.http` and `smithy.compat` import no other runtime
@@ -207,16 +207,9 @@ Test roots, which only a package's own tests import: `smithy-client` and
 its helpers, so no runtime `smithy.aws` module imports `smithy.transport`;
 `smithy-codegen` tests use `smithy.codec`, `smithy.binding`,
 `smithy.client` and `smithy.aws` to compile generated output; and
-`smithy-conformance` tests gain the roots of the restJson1 protocol their
-test-only invoker needs when the core oracle runner task lands.
-
-Today's roots differ from the block in three places, each changed by a
-core design task: `smithy-codec` also roots `smithy.http` and
-`smithy.endpoints` for the `smithy.protocol` modules that
-`smithy-nupp-rewrite-core-protocol-move` removes; `smithy-binding` does not
-yet root `smithy.client`, which that task adds while moving
-`smithy-client` ahead of `smithy-binding` in the build order; and
-`smithy-conformance` has no roots until the core design's stubs land.
+`smithy-conformance` tests use `smithy.endpoints`, `smithy.codec`,
+`smithy.client`, `smithy.binding` and `smithy.aws`, the restJson1 protocol
+their test-only invoker builds on.
 
 Generic runtime packages never depend on `smithy.aws`, `smithy.transport`,
 `services/slice`, or generated types. Transport contracts (`HttpTransport`,

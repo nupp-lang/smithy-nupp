@@ -1,18 +1,25 @@
 --[[
-HttpBindingClientProtocol, as smithy-java's HttpBindingClientProtocol: the
-createRequest, isSuccess, deserializeResponse and createError every
-HTTP-binding protocol shares, over HttpBindingFactory.
+smithy.binding.protocol, as smithy-java's client-http-binding module:
+HttpBindingClientProtocol, the createRequest, isSuccess, deserializeResponse
+and createError every HTTP-binding protocol shares, over HttpBindingFactory,
+and HttpBindingErrorFactory, the KnownErrorFactory over the same bindings.
 ]]
-module smithy.protocol.httpbinding
+module smithy.binding.protocol
 
 const schema = require("smithy.schema")
 const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
 const {type Codec} = require("smithy.codec")
-const {ProtocolFailure} = require("smithy.protocol.protocol")
-const {type ProtocolError, type ProtocolFailure, type HttpBindingFactory} = require("smithy.protocol.protocol")
-const {type HttpClientProtocol} = require("smithy.protocol.http")
-const {type HttpErrorDeserializer} = require("smithy.protocol.httperror")
+const {ProtocolFailure} = require("smithy.client.protocol")
+const {type ProtocolError, type ProtocolFailure} = require("smithy.client.protocol")
+const {type HttpClientProtocol, type HttpErrorDeserializer, type KnownErrorFactory} = require("smithy.client.http")
+
+--- Routes members to HTTP locations; smithy.binding implements it. The
+--- protocol passes its own codec, so body format stays with the protocol.
+export interface HttpBindingFactory
+    serializeRequest: function(self: HttpBindingFactory, operation: schema.ApiOperation, input: schema.SerializableShape, codec: Codec, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
+    deserializeResponse: function(self: HttpBindingFactory, target: schema.Schema, response: http.HttpResponse, codec: Codec, builder: schema.ShapeBuilder<any>?): (any?, ProtocolError?)
+end
 
 --- An HTTP protocol that routes members with the HTTP binding traits.
 export interface HttpBindingClientProtocol is HttpClientProtocol
@@ -87,5 +94,18 @@ export interface HttpBindingClientProtocol is HttpClientProtocol
     --- error deserializer.
     function createError(self, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, _: http.HttpRequest, response: http.HttpResponse): ProtocolFailure
         return self:errorDeserializer():createError(operation, typeRegistry, response)
+    end
+end
+
+--- The KnownErrorFactory over the HTTP binding code: it reads the error's
+--- headers, status and body through bindings with codec, as smithy-java's
+--- HttpBindingErrorFactory reads them through HttpBinding. Immutable.
+export record HttpBindingErrorFactory is KnownErrorFactory
+    @readonly bindings: HttpBindingFactory
+
+    --- Calls bindings:deserializeResponse(builder:schema(), response, codec,
+    --- builder) and returns its value.
+    function createError(self, codec: Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
+        return self.bindings:deserializeResponse(builder:schema(), response, codec, builder)
     end
 end

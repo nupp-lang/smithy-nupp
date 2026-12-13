@@ -10,7 +10,8 @@ const schema = require("smithy.schema")
 const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
 const codec = require("smithy.codec")
-const protocol = require("smithy.protocol")
+const client = require("smithy.client")
+const aws = require("smithy.aws")
 const conformance = require("smithy.conformance")
 const {type ProtocolTestCorpus} = require("smithy.conformance.corpus")
 const {type OperationInvoker, type InvocationRequest, type InvocationOutcome} = require("smithy.conformance.runner")
@@ -18,7 +19,7 @@ const binding = require("oraclehelpers.binding")
 const operations = require("oraclehelpers.operation")
 
 -- The failure category the report keeps: the status class.
-local function category(failure: protocol.ProtocolFailure): string
+local function category(failure: client.ProtocolFailure): string
     if failure.httpStatus >= 500 then
         return "server"
     end
@@ -29,7 +30,7 @@ end
 --- protocol or the transport fails, which the runner reports as ERROR, and it
 --- disposes every response it receives.
 export function invokerFor(corpus: ProtocolTestCorpus): OperationInvoker
-    const rj = protocol.RestJson1Protocol(corpus.service, codec.JsonCodec.new(codec.JsonSettings()), binding.BodyOnlyBinding(loaded = corpus.model), nil)
+    const rj = aws.RestJsonClientProtocol(corpus.service, codec.JsonCodec.new(codec.JsonSettings()), binding.BodyOnlyBinding(loaded = corpus.model), nil)
     return function(request: InvocationRequest): InvocationOutcome
         const operation = operations.loadedOperation(corpus.model, corpus.registry, request.operation)
         if operation == nil then
@@ -53,7 +54,7 @@ export function invokerFor(corpus: ProtocolTestCorpus): OperationInvoker
         const received = response as http.HttpResponse
         received:close()
         if failure ~= nil then
-            const failed = failure as protocol.ProtocolFailure
+            const failed = failure as client.ProtocolFailure
             const matched = failed.schema
             if failed.parseError ~= nil then
                 error("the response does not parse")

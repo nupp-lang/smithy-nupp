@@ -1,0 +1,78 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const codec = require("smithy.codec")
+const client = require("smithy.client")
+local suite = {}
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+-- A protocol stand-in: the registry only builds it and reads its id. The
+-- restJson1 protocol lives in smithy.aws, which smithy.client never imports.
+local record StubProtocol is client.ClientProtocol
+    @readonly id: model.ShapeId
+
+    function payloadCodec(self): codec.Codec
+        return codec.JsonCodec.new(codec.JsonSettings())
+    end
+
+    function createRequest(self, _: schema.ApiOperation, _: schema.SerializableShape, _: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
+        return nil, client.ProtocolError(reason = "unused")
+    end
+
+    function setServiceEndpoint(self, request: http.HttpRequest, _: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
+        return request, nil
+    end
+
+    function deserializeResponse(self, _: schema.ApiOperation, _: schema.TypeRegistry, _: http.HttpRequest, _: http.HttpResponse): (any?, client.ProtocolFailure?)
+        return nil, nil
+    end
+end
+
+-- The factory form ProtocolRegistry takes: it builds for the given service.
+local function restjson1(_: model.ShapeId): client.ClientProtocol
+    return StubProtocol(id = id("aws.protocols#restJson1"))
+end
+
+const SERVICE = model.ShapeId.parse("a#Service") as model.ShapeId
+
+function suite.testSelectFirstSupported(): nil
+    const entries: {[string]: function(service: model.ShapeId): client.ClientProtocol} = {["aws.protocols#restJson1"] = restjson1}
+    const registry = client.ProtocolRegistry(entries)
+    const selected, problem = registry:select(SERVICE, {id("aws.protocols#awsJson1_0"), id("aws.protocols#restJson1")})
+    test.eq(problem, nil)
+    test.eq((selected as client.ClientProtocol).id:tostring(), "aws.protocols#restJson1")
+    -- Changing the caller's table after construction changes nothing.
+    entries["aws.protocols#awsJson1_0"] = restjson1
+    entries["aws.protocols#restJson1"] = nil
+    const again = registry:select(SERVICE, {id("aws.protocols#awsJson1_0"), id("aws.protocols#restJson1")})
+    test.eq((again as client.ClientProtocol).id:tostring(), "aws.protocols#restJson1")
+end
+
+function suite.testFactoryTakesTheService(): nil
+    local seen: model.ShapeId? = nil
+    const entries: {[string]: function(service: model.ShapeId): client.ClientProtocol} = {
+        ["aws.protocols#restJson1"] = function(service: model.ShapeId): client.ClientProtocol
+            seen = service
+            return restjson1(service)
+        end,
+    }
+    client.ProtocolRegistry(entries):select(SERVICE, {id("aws.protocols#restJson1")})
+    test.eq((seen as model.ShapeId):tostring(), "a#Service")
+end
+
+function suite.testUnsupportedProtocol(): nil
+    const empty: {[string]: function(service: model.ShapeId): client.ClientProtocol} = {}
+    const registry = client.ProtocolRegistry(empty)
+    const selected, problem = registry:select(SERVICE, {id("aws.protocols#awsJson1_0"), id("aws.protocols#restJson1")})
+    test.eq(selected, nil)
+    test.contains((problem as client.ProtocolError).reason, "unsupported-protocol")
+    test.contains((problem as client.ProtocolError).reason, "aws.protocols#awsJson1_0")
+    test.contains((problem as client.ProtocolError).reason, "aws.protocols#restJson1")
+end
+
+return suite

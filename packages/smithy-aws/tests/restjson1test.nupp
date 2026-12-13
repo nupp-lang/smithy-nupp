@@ -4,7 +4,9 @@ const schema = require("smithy.schema")
 const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
 const codec = require("smithy.codec")
-const protocol = require("smithy.protocol")
+const client = require("smithy.client")
+const binding = require("smithy.binding")
+const aws = require("smithy.aws")
 local suite = {}
 
 const NULL = serde.json.NULL
@@ -217,8 +219,8 @@ end
 -- A stand-in for smithy.binding: body members go to the codec; members with
 -- an HTTP location do not. A response is read into the builder when one is
 -- given, as a binding fills the output or error builder.
-local record Bindings is protocol.HttpBindingFactory
-    function serializeRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, json: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, protocol.ProtocolError?)
+local record Bindings is binding.HttpBindingFactory
+    function serializeRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, json: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
         const value = input as schema.Document
         const target = operation:inputSchema()
         const body: {[string]: schema.Document} = {}
@@ -240,7 +242,7 @@ local record Bindings is protocol.HttpBindingFactory
         return builder:build(), nil
     end
 
-    function deserializeResponse(self, target: schema.Schema, response: http.HttpResponse, json: codec.Codec, builder: schema.ShapeBuilder<any>?): (any?, protocol.ProtocolError?)
+    function deserializeResponse(self, target: schema.Schema, response: http.HttpResponse, json: codec.Codec, builder: schema.ShapeBuilder<any>?): (any?, client.ProtocolError?)
         const body = text(response.body)
         if builder ~= nil then
             const into = builder as schema.ShapeBuilder<any>
@@ -250,7 +252,7 @@ local record Bindings is protocol.HttpBindingFactory
             const d = json:createDeserializer(body)
             into:deserialize(d)
             if d:failure() ~= nil then
-                return nil, protocol.ProtocolError(reason = "body does not parse", cause = d:failure())
+                return nil, client.ProtocolError(reason = "body does not parse", cause = d:failure())
             end
             return into:errorCorrection():build(), nil
         end
@@ -261,16 +263,16 @@ local record Bindings is protocol.HttpBindingFactory
         const d = json:createDeserializer(body)
         const raw = d:readDocument()
         if d:failure() ~= nil then
-            return nil, protocol.ProtocolError(reason = "body does not parse", cause = d:failure())
+            return nil, client.ProtocolError(reason = "body does not parse", cause = d:failure())
         end
         return schema.Value.construct(target, raw, schema.ValueLimits()), nil
     end
 end
 
-local function restjson1(): (protocol.RestJson1Protocol, TestOperation, schema.TypeRegistry)
+local function restjson1(): (aws.RestJsonClientProtocol, TestOperation, schema.TypeRegistry)
     const loaded, built = loadModel()
     const operation = loadedOperation(loaded, built)
-    return protocol.RestJson1Protocol(id(SERVICE), codec.JsonCodec.new(codec.JsonSettings()), Bindings(), nil), operation, operation:errorRegistry()
+    return aws.RestJsonClientProtocol(id(SERVICE), codec.JsonCodec.new(codec.JsonSettings()), Bindings(), nil), operation, operation:errorRegistry()
 end
 
 local function response(status: integer, headers: {{string}}, body: string): http.HttpResponse
@@ -310,7 +312,7 @@ function suite.testErrorCodeSanitization(): nil
     -- cases, through the readers smithy-java uses: the header extractor's
     -- errorCode and resolveId, and the default payload parser.
     const data = fixture()
-    const extractor = protocol.AmznErrorHeaderExtractor()
+    const extractor = client.AmznErrorHeaderExtractor()
     const ns = "aws.protocoltests.restjson"
     const foo = id("aws.protocoltests.restjson#FooError")
     const registry = schema.TypeRegistry.builder():putType(foo, function(): schema.ShapeBuilder<any>
@@ -327,7 +329,7 @@ function suite.testErrorCodeSanitization(): nil
         else
             bodyCases += 1
             const parsed = serde.json.decodevalue(case.body as string, NULL)
-            const found = protocol.DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType(schema.Document.of(parsed), ns) as model.ShapeId
+            const found = client.DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType(schema.Document.of(parsed), ns) as model.ShapeId
             test.eq(found:tostring(), foo:tostring(), case.id)
             test.eq(found.name, case.expect, case.id)
         end
@@ -338,14 +340,14 @@ function suite.testErrorCodeSanitization(): nil
     const sliceHeaders = http.Headers.of({{"X-Amzn-Errortype", "aws.slice#ItemNotFound:http://internal/"}}) as http.Headers
     test.eq(extractor:errorCode(sliceHeaders), "ItemNotFound")
     test.eq(extractor:errorCode(http.Headers.empty()), nil)
-    const sliceBody = protocol.DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType(schema.Document.of({__type = "aws.slice#ItemNotFound"}), "aws.slice")
+    const sliceBody = client.DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType(schema.Document.of({__type = "aws.slice#ItemNotFound"}), "aws.slice")
     test.eq((sliceBody as model.ShapeId):tostring(), "aws.slice#ItemNotFound")
-    test.eq(protocol.DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType(schema.Document.of({other = "x"}), "aws.slice"), nil)
+    test.eq(client.DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType(schema.Document.of({other = "x"}), "aws.slice"), nil)
 end
 
 function suite.testHeaderCodeResolution(): nil
     local _, built = loadModel()
-    const extractor = protocol.AmznErrorHeaderExtractor()
+    const extractor = client.AmznErrorHeaderExtractor()
     const both = knows(built, {"other.ns#Foo", "a#Foo"})
     const onlyLocal = knows(built, {"a#Foo"})
     -- An absolute code resolves to that ID when the registry has it, else in
@@ -413,7 +415,7 @@ function suite.testLoadedAndGeneratedOperationsAgree(): nil
     end
     test.eq(loadedOp:errorRegistry():contains(id("a#Output")), false)
     -- A service-level error gives the same failure code and schema.
-    const rj = protocol.RestJson1Protocol(id(SERVICE), codec.JsonCodec.new(codec.JsonSettings()), Bindings(), nil)
+    const rj = aws.RestJsonClientProtocol(id(SERVICE), codec.JsonCodec.new(codec.JsonSettings()), Bindings(), nil)
     local _, fromLoaded = rj:deserializeResponse(loadedOp, loadedOp:errorRegistry(), request(),
         response(503, {{"X-Amzn-Errortype", "Throttled"}}, `{"message":"slow"}`))
     local _, fromGenerated = rj:deserializeResponse(generatedOp, generatedOp:errorRegistry(), request(),
@@ -497,16 +499,16 @@ function suite.testErrorBodyParseFailure(): nil
     test.eq(empty?.code, nil)
     test.eq(empty?.parseError, nil)
     -- A body past maxBodyBytes fails with the header code kept.
-    const small = protocol.HttpErrorDeserializer(
+    const small = client.HttpErrorDeserializer(
         codec = codec.JsonCodec.new(codec.JsonSettings()), serviceId = id(SERVICE),
-        headerErrorExtractor = protocol.AmznErrorHeaderExtractor(), maxBodyBytes = 4
+        headerErrorExtractor = client.AmznErrorHeaderExtractor(), maxBodyBytes = 4
     )
     const big = small:createError(operation, errors, response(500, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":"gone"}`))
     test.eq(big.parseError?.reason, "error body exceeds maxBodyBytes")
     test.eq(big.code, "ItemNotFound")
     -- With no knownErrorFactory, the body is read with the codec alone.
-    const plain = protocol.HttpErrorDeserializer(
-        codec = codec.JsonCodec.new(codec.JsonSettings()), serviceId = id(SERVICE), headerErrorExtractor = protocol.AmznErrorHeaderExtractor()
+    const plain = client.HttpErrorDeserializer(
+        codec = codec.JsonCodec.new(codec.JsonSettings()), serviceId = id(SERVICE), headerErrorExtractor = client.AmznErrorHeaderExtractor()
     )
     const byCodec = plain:createError(operation, errors, response(404, {{"X-Amzn-Errortype", "ItemNotFound"}}, `{"message":"gone"}`))
     test.eq(((byCodec.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
@@ -517,21 +519,25 @@ end
 -- A KnownErrorFactory that records each call and reads with the codec. With
 -- raises = "plain" it raises a plain string, as a bug would; with "serde"
 -- it raises the {path, trait, message} serde failure a Document read raises.
-local record RecordingKnownFactory is protocol.KnownErrorFactory
+local record RecordingKnownFactory is client.KnownErrorFactory
     calls: {string}
     @readonly raises: string? = nil
 
-    function createError(self, json: codec.Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, protocol.ProtocolError?)
+    function createError(self, json: codec.Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, client.ProtocolError?)
         self.calls[#self.calls + 1] = `known ${builder:schema().id:tostring()}`
         if self.raises == "plain" then
             error("the factory failed")
         elseif self.raises == "serde" then
             error({path = "ItemNotFound.message", trait = "type", message = "Expected a string document, found integer"})
+        elseif self.raises == "cancel" then
+            -- The caller's scope has already asked to cancel this task, so
+            -- the checkpoint raises the cancellation.
+            coroutine.checkpoint()
         end
         const d = json:createDeserializer(text(response.body))
         builder:deserialize(d)
         if d:failure() ~= nil then
-            return nil, protocol.ProtocolError(reason = "recorded read failed", cause = d:failure())
+            return nil, client.ProtocolError(reason = "recorded read failed", cause = d:failure())
         end
         return builder:build(), nil
     end
@@ -541,7 +547,7 @@ end
 -- parsePayload: a plain string, or the serde failure shape. A test cannot
 -- override parsePayload itself, since the pinned compiler refuses a
 -- cross-module override of an interface default (NUPP2118).
-local record RaisingParser is protocol.ErrorPayloadParser
+local record RaisingParser is client.ErrorPayloadParser
     @readonly mode: string
 
     function extractErrorType(self, _: schema.Document, _: string): model.ShapeId?
@@ -553,12 +559,12 @@ local record RaisingParser is protocol.ErrorPayloadParser
 end
 
 -- An UnknownErrorFactory that records what it is given.
-local record RecordingUnknownFactory is protocol.UnknownErrorFactory
+local record RecordingUnknownFactory is client.UnknownErrorFactory
     calls: {string}
 
-    function createError(self, status: integer, code: string?, requestId: string?, _: http.HttpResponse): protocol.ProtocolFailure
+    function createError(self, status: integer, code: string?, requestId: string?, _: http.HttpResponse): client.ProtocolFailure
         self.calls[#self.calls + 1] = `unknown ${status} ${code ?? "-"} ${requestId ?? "-"}`
-        return protocol.ProtocolFailure(httpStatus = status, code = `recorded:${code ?? "-"}`, schema = nil, document = nil, requestId = requestId, parseError = nil)
+        return client.ProtocolFailure(httpStatus = status, code = `recorded:${code ?? "-"}`, schema = nil, document = nil, requestId = requestId, parseError = nil)
     end
 end
 
@@ -590,10 +596,10 @@ local record WrappingBuilder is schema.ShapeBuilder<any>
     end
 end
 
-local function deserializer(known: protocol.KnownErrorFactory?, unknown: protocol.UnknownErrorFactory?): protocol.HttpErrorDeserializer
-    return protocol.HttpErrorDeserializer(
+local function deserializer(known: client.KnownErrorFactory?, unknown: client.UnknownErrorFactory?): client.HttpErrorDeserializer
+    return client.HttpErrorDeserializer(
         codec = codec.JsonCodec.new(codec.JsonSettings()), serviceId = id(SERVICE), knownErrorFactory = known,
-        unknownErrorFactory = unknown, headerErrorExtractor = protocol.AmznErrorHeaderExtractor()
+        unknownErrorFactory = unknown, headerErrorExtractor = client.AmznErrorHeaderExtractor()
     )
 end
 
@@ -684,7 +690,7 @@ function suite.testFailedReadOnTheBodyPathIsTheUnknownError(): nil
         plain:createError(operation, errors, response(404, {}, `{"__type":"ItemNotFound","message":"gone"}`))
     end, "the factory failed")
     for _, mode in ipairs({"plain", "serde"}) do
-        const parsing = protocol.HttpErrorDeserializer(
+        const parsing = client.HttpErrorDeserializer(
             codec = codec.JsonCodec.new(codec.JsonSettings()), serviceId = id(SERVICE),
             errorPayloadParser = RaisingParser(mode = mode), unknownErrorFactory = RecordingUnknownFactory(calls = {})
         )
@@ -700,6 +706,37 @@ function suite.testFailedReadOnTheBodyPathIsTheUnknownError(): nil
     const nested = deserializer(nil, nil):createError(operation, errors, response(404, {}, `{"code":"ItemNotFound","message":[1]}`))
     test.eq(nested.schema, nil)
     test.eq(nested.code, "ItemNotFound")
+end
+
+function suite.testCancellationInAKnownFactoryReadPropagates(): nil
+    local _, operation, errors = restjson1()
+    -- The header path catches nothing, and the body path only a serde
+    -- failure, so a cancellation raised inside the read leaves createError
+    -- unchanged on both.
+    const paths: {{{string}}} = {{{"X-Amzn-Errortype", "ItemNotFound"}}, {}}
+    for _, headers in ipairs(paths) do
+        const known = RecordingKnownFactory(calls = {}, raises = "cancel")
+        const errorDeserializer = deserializer(known, RecordingUnknownFactory(calls = {}))
+        local cancelled = false
+        local returned = false
+        coroutine.run(function(borrows scope: coroutine.Scope): nil
+            scope:spawn(|| -> do
+                scope:cancel("the caller gave up")
+                const ok, raised = pcall(function(): nil
+                    errorDeserializer:createError(operation, errors, response(404, headers, `{"__type":"ItemNotFound","message":"gone"}`))
+                    returned = true
+                    return nil
+                end)
+                cancelled = not ok and coroutine.iscancelled(raised)
+                if not ok then
+                    error(raised, 0)
+                end
+            end)
+        end)
+        test.eq(table.concat(known.calls, ","), "known a#ItemNotFound")
+        test.eq(returned, false)
+        test.eq(cancelled, true)
+    end
 end
 
 function suite.testDocumentIsSetForAnyBuilderThatBuildsDocuments(): nil

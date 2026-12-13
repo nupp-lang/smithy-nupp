@@ -1,0 +1,10 @@
+--[[
+smithy.aws: the AWS provider. So far it holds smithy-java's
+aws-client-restjson protocol (smithy.aws.restjson).
+]]
+module smithy.aws
+
+const restjson = require("smithy.aws.restjson")
+
+export type RestJsonClientProtocol = restjson.RestJsonClientProtocol
+export const RestJsonClientProtocol = restjson.RestJsonClientProtocol

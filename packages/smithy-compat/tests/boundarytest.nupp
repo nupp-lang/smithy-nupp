@@ -44,6 +44,20 @@ function suite.forbidsTheClientFromImportingTheBindingOrDynamicClient(): nil
     test.eq(table.concat(imported, ","), "smithy.binding.protocol,smithy.dynamic")
 end
 
+function suite.forbidsTheCodecFromNamingHttpEndpointsClientOrBinding(): nil
+    const root = "tests/fixtures/boundaries/codec"
+    const violations = compat.ImportBoundaryCheck.check(root, compat.ImportBoundaryCheck.defaults())
+    -- smithy.schema is an allowed import; the four others are not.
+    const imported: {string} = {}
+    for _, violation in ipairs(violations) do
+        test.eq(violation.package, "smithy.codec")
+        test.eq(violation.file, "packages/smithy-codec/src/smithy/codec/init.nupp")
+        test.contains(violation.reason, "smithy.codec holds only the codec contracts")
+        imported[#imported + 1] = violation.imported
+    end
+    test.eq(table.concat(imported, ","), "smithy.binding,smithy.client.http,smithy.endpoints,smithy.http")
+end
+
 function suite.acceptsTheDefaultRulesOverTheRepository(): nil
     const violations = compat.ImportBoundaryCheck.check("../..", compat.ImportBoundaryCheck.defaults())
     for _, violation in ipairs(violations) do

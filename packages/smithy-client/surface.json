@@ -1,0 +1,23 @@
+{
+  "formatVersion": 1,
+  "package": "smithy.client",
+  "exports": [
+    { "name": "AmznErrorHeaderExtractor", "signature": "const = http.AmznErrorHeaderExtractor" },
+    { "name": "AmznErrorHeaderExtractor", "signature": "type = record { function hasHeader(self, headers: http.Headers): boolean; function errorCode(self, headers: http.Headers): string?; function resolveId(self, headers: http.Headers, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId? }" },
+    { "name": "ClientProtocol", "signature": "type = record { @readonly id: model.ShapeId; payloadCodec: function(self: ClientProtocol): Codec; createRequest: function(self: ClientProtocol, operation: schema.ApiOperation, input: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?); setServiceEndpoint: function(self: ClientProtocol, request: http.HttpRequest, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?); deserializeResponse: function(self: ClientProtocol, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, request: http.HttpRequest, response: http.HttpResponse): (any?, ProtocolFailure?) }" },
+    { "name": "DEFAULT_ERROR_PAYLOAD_PARSER", "signature": "const = http.DEFAULT_ERROR_PAYLOAD_PARSER" },
+    { "name": "ErrorPayloadParser", "signature": "type = record { extractErrorType: function(self: ErrorPayloadParser, document: schema.Document, namespace: string): model.ShapeId?; function parsePayload(self, codec: Codec, knownErrorFactory: KnownErrorFactory, serviceId: model.ShapeId, typeRegistry: schema.TypeRegistry, operation: schema.ApiOperation, response: http.HttpResponse, payload: string): ProtocolFailure? }" },
+    { "name": "HeaderErrorExtractor", "signature": "type = record { hasHeader: function(self: HeaderErrorExtractor, headers: http.Headers): boolean; resolveId: function(self: HeaderErrorExtractor, headers: http.Headers, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?; errorCode: function(self: HeaderErrorExtractor, headers: http.Headers): string? }" },
+    { "name": "HttpClientProtocol", "signature": "type = record { function setServiceEndpoint(self, request: http.HttpRequest, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?) }" },
+    { "name": "HttpErrorDeserializer", "signature": "const = http.HttpErrorDeserializer" },
+    { "name": "HttpErrorDeserializer", "signature": "type = record { @readonly codec: Codec; @readonly serviceId: model.ShapeId; @readonly knownErrorFactory: KnownErrorFactory? = nil; @readonly unknownErrorFactory: UnknownErrorFactory? = nil; @readonly headerErrorExtractor: HeaderErrorExtractor? = nil; @readonly errorPayloadParser: ErrorPayloadParser? = nil; @readonly requestIdHeader: string? = nil; @readonly maxBodyBytes: integer? = nil; function createError(self, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, response: http.HttpResponse): ProtocolFailure }" },
+    { "name": "KnownErrorFactory", "signature": "type = record { createError: function(self: KnownErrorFactory, codec: Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?); function createErrorFromDocument(self, codec: Codec, response: http.HttpResponse, payload: string, document: schema.Document, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?) }" },
+    { "name": "ProtocolError", "signature": "const = protocol.ProtocolError" },
+    { "name": "ProtocolError", "signature": "type = record { @readonly reason: string; @readonly member: string? = nil; @readonly cause: SerdeError? = nil }" },
+    { "name": "ProtocolFailure", "signature": "const = protocol.ProtocolFailure" },
+    { "name": "ProtocolFailure", "signature": "type = record { @readonly httpStatus: integer; @readonly code: string?; @readonly schema: schema.Schema?; @readonly document: schema.Document?; @readonly requestId: string?; @readonly parseError: ProtocolError?; @readonly value: any? = nil }" },
+    { "name": "ProtocolRegistry", "signature": "const = protocol.ProtocolRegistry" },
+    { "name": "ProtocolRegistry", "signature": "type = record { @readonly factories: {[string]: function(service: model.ShapeId): ClientProtocol}; function select(self, service: model.ShapeId, serviceProtocols: {model.ShapeId}): (ClientProtocol?, ProtocolError?) }" },
+    { "name": "UnknownErrorFactory", "signature": "type = record { createError: function(self: UnknownErrorFactory, status: integer, code: string?, requestId: string?, response: http.HttpResponse): ProtocolFailure }" }
+  ]
+}

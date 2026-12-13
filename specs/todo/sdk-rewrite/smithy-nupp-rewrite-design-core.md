@@ -103,7 +103,6 @@ member path and never a value; unknown union members keep `$unknown`; and
 | `packages/smithy-conformance/corpus/restjson1.json` | oracle | `smithy-nupp-rewrite-core-oracle-corpus` |
 | `packages/smithy-schema/src/smithy/schema/apioperation.nupp` | stub | spec |
 | `packages/smithy-schema/src/smithy/schema/documentbuilder.nupp` | stub | spec |
-| `packages/smithy-codec/src/smithy/protocol/errorfactory.nupp` | stub | spec |
 | `packages/smithy-codec/src/smithy/codec/jsonsettings.nupp` | stub | spec |
 
 `scripts/bootstrap.sh` generates every package `nupp.lua`; this PR gives

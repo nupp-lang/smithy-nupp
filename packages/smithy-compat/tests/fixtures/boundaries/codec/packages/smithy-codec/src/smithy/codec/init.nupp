@@ -1,0 +1,7 @@
+module smithy.codec
+
+local http = require("smithy.http")
+local endpoints = require("smithy.endpoints")
+local client = require("smithy.client.http")
+local binding = require("smithy.binding")
+local schema = require("smithy.schema")

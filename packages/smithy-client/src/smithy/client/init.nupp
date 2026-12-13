@@ -1,0 +1,29 @@
+--[[
+smithy.client: the client runtime. So far it holds the protocol contracts
+of smithy-java's client-core (smithy.client.protocol) and client-http
+(smithy.client.http). It imports smithy.model, smithy.schema, smithy.http,
+smithy.endpoints and smithy.codec, never smithy.binding, smithy.dynamic or
+smithy.aws.
+]]
+module smithy.client
+
+const protocol = require("smithy.client.protocol")
+const http = require("smithy.client.http")
+
+export type ClientProtocol = protocol.ClientProtocol
+export type ProtocolError = protocol.ProtocolError
+export const ProtocolError = protocol.ProtocolError
+export type ProtocolFailure = protocol.ProtocolFailure
+export const ProtocolFailure = protocol.ProtocolFailure
+export type ProtocolRegistry = protocol.ProtocolRegistry
+export const ProtocolRegistry = protocol.ProtocolRegistry
+export type HttpClientProtocol = http.HttpClientProtocol
+export type HttpErrorDeserializer = http.HttpErrorDeserializer
+export const HttpErrorDeserializer = http.HttpErrorDeserializer
+export type KnownErrorFactory = http.KnownErrorFactory
+export type UnknownErrorFactory = http.UnknownErrorFactory
+export type HeaderErrorExtractor = http.HeaderErrorExtractor
+export type AmznErrorHeaderExtractor = http.AmznErrorHeaderExtractor
+export const AmznErrorHeaderExtractor = http.AmznErrorHeaderExtractor
+export type ErrorPayloadParser = http.ErrorPayloadParser
+export const DEFAULT_ERROR_PAYLOAD_PARSER = http.DEFAULT_ERROR_PAYLOAD_PARSER
