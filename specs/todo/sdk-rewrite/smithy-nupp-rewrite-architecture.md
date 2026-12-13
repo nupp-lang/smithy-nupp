@@ -162,7 +162,7 @@ scripts compose package include roots without hiding cross-package imports.
 
 | Component | Package and path | Public responsibility | Lifecycle | Forbidden dependencies |
 | --- | --- | --- | --- | --- |
-| Model and schemas | `packages/smithy-model`, `packages/smithy-schema` | Model loading, shape identity, traits, schemas, values, documents, extensions | Registry/client scoped; immutable after construction | Client, provider, generated service |
+| Model and schemas | `packages/smithy-model`, `packages/smithy-schema` | Model loading from Smithy JSON AST (the IDL is not a preview input), shape identity, traits, schemas, values, documents, extensions | Registry/client scoped; immutable after construction | Client, provider, generated service |
 | HTTP and codecs | `packages/smithy-http`, `packages/smithy-codec`, `packages/smithy-binding` | Messages, bodies, JSON, HTTP binding extensions and wrappers, `HttpBindingClientProtocol` | Body/response ownership is explicit | Provider, generated service, client policy; `smithy.binding` imports only the client's protocol contracts; `smithy.codec` imports no HTTP or client package |
 | Client runtime | `packages/smithy-client` | `ClientCall`, `ClientPipeline`, `ClientProtocol`, `ProtocolRegistry`, `HttpClientProtocol`, `HttpErrorDeserializer`, configuration, retry, auth interfaces, errors, telemetry | Client owns configuration and retry state; call owns invocation/attempt state | `smithy.binding`, AWS implementation (the `X-Amzn-Errortype` header extractor `AmznErrorHeaderExtractor` is not one: Smithy-Java keeps it in the generic `client-http` module, and it reads a header without provider configuration), native transport implementation, generated types |
 | Endpoint runtime | `packages/smithy-endpoints`, `packages/smithy-endpointcompiler` | Decision tree, deterministic bytecode, validator, bounded evaluator | Programs immutable; evaluator state per resolve | AWS branches in generic evaluator, generated service |
@@ -226,10 +226,12 @@ bypass the shared pipeline.
 
 ## Runtime schemas
 
-`smithy.schema` owns interned `ShapeId`, compact simple, aggregate, member,
-and operation schemas, typed traits, recursive references, `SchemaRegistry`,
-`TraitKey<T>`, `SchemaExtensionKey<T>`, `Value`, and schema-backed `Document`
-values. Loaded and generated schemas use the same identity, extension keys,
+`smithy.model` owns `ShapeId`, whose IDs are equal when their texts are,
+as Smithy-Java's are; schemas, not IDs, are interned. `smithy.schema` owns
+interned compact simple, aggregate, member, and operation schemas, typed
+traits, recursive references, `SchemaRegistry`, `TraitKey<T>`,
+`SchemaExtensionKey<T>`, `Value`, and schema-backed `Document` values.
+Loaded and generated schemas use the same identity, extension keys,
 value construction, traversal, and validation. Unknown enum and union values
 remain representable. Schema extension computation is single-publication and
 bounded by the schema/client lifetime.
@@ -418,6 +420,11 @@ migration: architecture -> core design -> bounded segment design
 | D6 Bytecode plus decision-tree endpoints | Generated speed without removing runtime loading | Generated conditionals or runtime code generation | Two evaluators must be semantically identical | official vectors, differential and malformed programs |
 | D7 Contained `io.http` adapter | Uses available Nupp networking while SDK owns policy/lifecycle | Immediate custom HTTP engine | HTTP/2/event streams wait for capability or revisit trigger | adapter overhead and lifecycle suites |
 | D8 Split component designs | Keeps contracts reviewable and changes independently steerable | One monolithic implementation plan | Cross-design dependencies must be explicit | coherence reports and integration graph |
+| D9 `HttpBindingFactory` seam before binding code | Missing feature: no binding code exists before the segment | Build Smithy-Java's `HttpBinding` in the core | The segment replaces the seam with the binding area's `HttpBinding` | core oracle runner and protocol tests |
+| D10 `ClientProtocol` without `Context` | Missing feature: the client design owns the invocation context | Invent a context in the core | The client design may add `Context` as a revision of the contract | core protocol tests |
+| D11 `queryParams` allows extra parameters | A bug in Smithy-Java against the Smithy compliance-test spec | Require query-set equality as Smithy-Java does | Stricter cases use `forbidQueryParams` and `requireQueryParams` | conformance comparator tests |
+| D12 Document builder `errorCorrection` fills required members | Missing feature: Smithy-Java's is a `TODO` no-op | Leave missing required members absent | Loaded and generated outputs agree on corrected members | document-builder tests |
+| D13 Document builder keeps an unknown union member under `$unknown` | A bug: Smithy-Java's dynamic builder drops it while its generated unions keep it | Drop the member and fail `build` | Loaded and generated union values agree | document-builder tests |
 
 ## Quality gates
 
@@ -438,7 +445,7 @@ The landed t01–t08b code is not replayed. The core design audits its public
 contracts, assigns them to the current architecture, and creates correction
 tasks only for real gaps. The bounded segment then adds only the binding,
 pipeline, direct endpoint selection, and dynamic invocation needed for loaded
-`GetItem` over `ScriptedTransport`. The checkpoint runs before full-area
+`GetItem` over `InMemoryTransport`. The checkpoint runs before full-area
 transport, provider, endpoint compiler, dynamic breadth, code generation, or
 release work. Later component specs preserve one implementation PR per
 reviewable task and may reuse landed code without claiming it was newly built.
@@ -451,7 +458,7 @@ The segment loads `services/slice/model/slice.json`, selects
 deserializes restJson1, resolves a deterministic endpoint through the direct
 decision tree, selects the modeled SigV4 scheme, resolves a fixed in-memory
 test identity, signs with a fixed clock after endpoint selection, executes one
-shared `ClientPipeline` over `ScriptedTransport`, projects `ItemNotFound`, and
+shared `ClientPipeline` over `InMemoryTransport`, projects `ItemNotFound`, and
 closes every body and call exactly once. The scripted exchange asserts the
 canonical request, signed headers, authorization value, and response bytes;
 the fixed credentials are test fixtures and never a credential source.
@@ -543,7 +550,7 @@ reverted without deleting landed SDK code or GitHub history.
   - Depends on spec: `smithy-nupp-rewrite-design-core`
   - Depends on spec: `smithy-nupp-rewrite-design-segment`
   - `rewrites/smithy-nupp-rewrite/validation/segment.md` records the exact destination commit, its passing `Smithy Nupp` result, the architecture checkpoint, and every named offline behavioral leaf required by `## Segment`.
-  - The report proves loaded `GetItem` traverses `DynamicClient`, `ClientPipeline.execute`, restJson1, direct endpoint resolution, and `ScriptedTransport`, with modeled success/error and deterministic cleanup.
+  - The report proves loaded `GetItem` traverses `DynamicClient`, `ClientPipeline.execute`, restJson1, direct endpoint resolution, and `InMemoryTransport`, with modeled success/error and deterministic cleanup.
 - [ ] `smithy-nupp-rewrite-component-designs` Write the dependency-ordered full-area component designs
   - [ ] `smithy-nupp-rewrite-design-binding` Write the HTTP binding design (AR1, AR3, AR4, AR6, AR8)
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-binding.md`
