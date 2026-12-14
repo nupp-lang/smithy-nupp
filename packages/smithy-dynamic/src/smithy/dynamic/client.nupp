@@ -1,0 +1,45 @@
+--[[
+smithy.dynamic.client: DynamicClient, as smithy-java's dynamic-client
+DynamicClient: a client over a loaded model that calls an operation by name
+with a Document input and returns a Document, through the one
+ClientPipeline. It holds no protocol, endpoint, auth, retry or error logic
+of its own.
+]]
+module smithy.dynamic.client
+
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const {type ProtocolRegistry} = require("smithy.client.protocol")
+const {type ClientConfig, type SdkError} = require("smithy.client.pipeline")
+
+--- A client of one service of a loaded model. Immutable after create; safe
+--- to share across tasks.
+export record DynamicClient
+    @readonly model: model.Model
+    @readonly service: model.ShapeId
+
+    --- Builds the client: selects the protocol through protocols from the
+    --- service's traits, in declared order, unless config names one, and
+    --- builds the direct decision-tree endpoint resolver from the service's
+    --- smithy.rules#endpointRuleSet trait with the standard function table.
+    --- config's protocol and endpointResolver are used as given when set.
+    --- An unknown service, no supported protocol, or a ruleset that does
+    --- not parse is an SdkError of category "endpoint" or "serialization",
+    --- at creation, never at call time.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
+    function create(loaded: model.Model, service: model.ShapeId, protocols: ProtocolRegistry, config: ClientConfig): (DynamicClient?, SdkError?)
+        error("unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
+    end
+
+    --- Calls the operation named name with input, coerced to the
+    --- operation's input schema when it is not already a Document of it,
+    --- over transport, which the caller owns and lends. Returns the output
+    --- Document, or the SdkError ClientPipeline.execute returns; an
+    --- unknown operation or an input that does not coerce is an SdkError of
+    --- category "serialization" before any request is built.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
+    function call(self, name: string, input: schema.Document, borrows transport: http.HttpTransport): (schema.Document?, SdkError?)
+        error("unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
+    end
+end

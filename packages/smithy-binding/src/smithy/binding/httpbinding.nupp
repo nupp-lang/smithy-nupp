@@ -1,0 +1,40 @@
+--[[
+smithy.binding.httpbinding: HttpBinding, as smithy-java's http-binding
+HttpBinding: it routes members with the HTTP binding traits to the URI,
+query, headers and status, and the rest through the payload codec. It
+replaces the HttpBindingFactory seam; HttpBindingClientProtocol and
+HttpBindingErrorFactory hold one. The binding design adds the two schema
+extension families that hold the routes; the segment reads the traits on
+each call and keeps no route outside the schema.
+]]
+module smithy.binding.httpbinding
+
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const {type Codec} = require("smithy.codec")
+const {type ProtocolError} = require("smithy.client.protocol")
+
+--- Serializes requests and deserializes responses by the HTTP binding
+--- traits. Immutable and stateless; one is shared by every call.
+export record HttpBinding
+    --- Builds the request of operation: method and URI from its
+    --- smithy.api#http trait, labels expanded and percent-encoded, httpQuery
+    --- members appended, httpHeader members set, and every unbound member
+    --- written as the body through codec; no unbound member writes no body.
+    --- The URI is relative to endpoint. A missing required label, or a
+    --- label value that is empty, is a ProtocolError naming the member.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
+    function serializeRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, codec: Codec, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
+        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+    end
+
+    --- Reads response into builder by target's traits: httpHeader members
+    --- from headers, httpResponseCode from the status, and unbound members
+    --- from the body through codec. With no builder it returns a Document of
+    --- target. It reads the body once and leaves the response open.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
+    function deserializeResponse(self, target: schema.Schema, response: http.HttpResponse, codec: Codec, builder: schema.ShapeBuilder<any>?): (any?, ProtocolError?)
+        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+    end
+end

@@ -1,0 +1,16 @@
+local test = require("assert")
+const {DynamicClient} = require("smithy.dynamic.client")
+local suite = {}
+
+-- The package's test command needs a case while DynamicClient is a stub;
+-- the dynamic-client task replaces this file with the client's tests.
+function suite.stubRaisesItsTask(): nil
+    const ok, raised = pcall(function(): nil
+        DynamicClient.create(nil as any, nil as any, nil as any, nil as any)
+        return nil
+    end)
+    test.eq(ok, false)
+    test.contains(tostring(raised), "unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
+end
+
+return suite
