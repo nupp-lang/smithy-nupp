@@ -173,11 +173,9 @@ export record ClientPipeline
     end
 
     --- Builds the pipeline of protocol over transport, taking the
-    --- transport, as smithy-java's ClientPipeline(protocol, transport). It is
-    --- a constructor, not smithy-java's static of: only a constructor may
-    --- return an owner whose cleanup is a method (NUPP2131), and a static
-    --- function returning a plain ClientPipeline drops the ownership its
-    --- close needs.
+    --- transport, as smithy-java's ClientPipeline(protocol, transport).
+    --- There is no static of: only a constructor may return an owner whose
+    --- cleanup is a method (NUPP2131), as decision D14 records.
     constructor(self, protocol: ClientProtocol, takes transport: http.HttpTransport): affine(ClientPipeline, ClientPipeline.close)
         self.protocol = protocol
         self.transport = transport

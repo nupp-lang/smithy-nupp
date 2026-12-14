@@ -380,10 +380,14 @@ function suite.noSdkErrorTextHoldsASecretSignatureHeaderOrBody(): nil
         Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(true)),
         Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(nil), resolverFails = true),
         Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(nil), transportFails = true),
+        Case(auth = signed, schemes = sigv4(TestSigner(mode = "fail")), resolvers = credentials(nil)),
+        Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(nil), protocol = TestProtocol(id = id("p#P"), failAt = "serialize")),
         Case(protocol = TestProtocol(id = id("p#P"), outcome = "unreadable", errorSchema = missing)),
     }) do
         const output, problem = run(case, registry)
         test.eq(output, nil)
+        -- Every case here fails, so each has an SdkError to scan.
+        test.eq(problem ~= nil, true)
         const text = `${problem?.category} ${problem?.reason} ${problem?.operation} ${problem?.code}`
         for _, hidden in ipairs({SECRET, SIGNATURE, HEADER_VALUE, BODY}) do
             test.eq(text:find(hidden, 1, true), nil)
