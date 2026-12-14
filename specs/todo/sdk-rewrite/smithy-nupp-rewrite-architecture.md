@@ -539,7 +539,7 @@ reverted without deleting landed SDK code or GitHub history.
 - [ ] `smithy-nupp-rewrite-design-segment` Write the bounded dynamic segment design spec (AR1, AR3, AR4, AR5, AR6, AR8)
   - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-segment.md`
   - Door: one-way: its exported binding, client, endpoint, signing, and dynamic contracts are consumed by later runtime designs and generated clients.
-  - The spec contains only the symbols and files the loaded `GetItem` segment calls, lands their public stubs and `.smithy` model companions, and quotes passing stub-build and model-validation output.
+  - The spec contains only the symbols and files the loaded `GetItem` segment calls, lands their public stubs and Smithy JSON AST model companions, and quotes passing stub-build and model-validation output.
   - Its first implementation leaf has `Depends on spec: smithy-nupp-rewrite-design-core`; it does not wait for the core build through this architecture task.
   - It binds the core oracle runner to `DynamicClient` and `ClientPipeline.execute` before its binding, signer, and endpoint tasks, and runs the `segment.*` scopes through that binding.
   - The segment includes only fixed-identity SigV4 signing for the modeled request; broad generation, native transport, provider-chain breadth, endpoint bytecode, pagination, waiters, and release work remain out of scope.
