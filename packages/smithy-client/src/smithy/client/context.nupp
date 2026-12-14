@@ -1,0 +1,43 @@
+--[[
+smithy.client.context: Context and its typed keys, as smithy-java's context
+module Context and Context.Key: the property bag auth schemes, identity
+resolvers and signers read. Nupp has no nested type, so Context.Key is
+ContextKey, and Context.key makes one.
+]]
+module smithy.client.context
+
+--- A typed key into a Context, as smithy-java's Context.Key. Keys compare by
+--- identity, so each is made once with Context.key and shared; its name is
+--- private and for diagnostics only, as smithy-java's is.
+export record ContextKey<T>
+    @private name: string
+end
+
+--- A map from ContextKey to value, as smithy-java's Context.
+export record Context
+    @private values: {[any]: any}
+
+    --- Returns a new empty Context, as smithy-java's Context.create.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    function create(): Context
+        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+    end
+
+    --- Returns a new key named name, as smithy-java's Context.key.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    function key<T>(name: string): ContextKey<T>
+        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+    end
+
+    --- Sets key to value and returns self.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    function put<T>(self, key: ContextKey<T>, value: T): Context
+        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+    end
+
+    --- Returns the value of key, or nil.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    function get<T>(self, key: ContextKey<T>): T?
+        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+    end
+end

@@ -13,6 +13,30 @@
                 "aws.protocols#restJson1": {},
                 "aws.auth#sigv4": {
                     "name": "slice"
+                },
+                "smithy.rules#endpointRuleSet": {
+                    "version": "1.0",
+                    "parameters": {
+                        "Endpoint": {
+                            "builtIn": "SDK::Endpoint",
+                            "required": true,
+                            "documentation": "The endpoint the client sends requests to.",
+                            "type": "string"
+                        }
+                    },
+                    "rules": [
+                        {
+                            "conditions": [],
+                            "endpoint": {
+                                "url": {
+                                    "ref": "Endpoint"
+                                },
+                                "properties": {},
+                                "headers": {}
+                            },
+                            "type": "endpoint"
+                        }
+                    ]
                 }
             }
         },

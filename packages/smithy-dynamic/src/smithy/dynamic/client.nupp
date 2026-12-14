@@ -1,0 +1,69 @@
+--[[
+smithy.dynamic.client: DynamicClient, as smithy-java's dynamic-client
+DynamicClient: a client over a loaded model that calls an operation by name
+with a Document input and returns a Document, through the one
+ClientPipeline. It holds no protocol, endpoint, auth, retry or error logic
+of its own.
+]]
+module smithy.dynamic.client
+
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const {type ProtocolRegistry} = require("smithy.client.protocol")
+const endpoints = require("smithy.endpoints")
+const {type ClientConfig, type ClientPipeline, type SdkError} = require("smithy.client.pipeline")
+const {type AuthScheme, type IdentityResolver} = require("smithy.client.auth")
+const {type Context} = require("smithy.client.context")
+
+--- A client of one service of a loaded model. It owns its pipeline and,
+--- through it, the transport its config handed over; close closes them.
+--- It keeps the config's other settings for each ClientCall, immutable
+--- after create.
+export record DynamicClient
+    @readonly model: model.Model
+    @readonly service: model.ShapeId
+    @private pipeline: ClientPipeline
+    @private endpointResolver: endpoints.EndpointResolver
+    @private endpointParameters: {[string]: any}
+    @private endpointBuiltIns: {[string]: any}
+    @private supportedAuthSchemes: {AuthScheme}
+    @private identityResolvers: {IdentityResolver}
+    @private context: Context
+    @private typeRegistry: schema.TypeRegistry
+
+    --- Builds the client from config, taking its transport: selects the
+    --- protocol through protocols from the service's traits, in declared
+    --- order, unless config names one, and builds the direct decision-tree
+    --- endpoint resolver from the service's smithy.rules#endpointRuleSet
+    --- trait with the standard function table unless config names a
+    --- resolver. An unknown service or no supported protocol is an SdkError
+    --- of category "serialization", and no ruleset and no resolver, or a
+    --- ruleset that does not parse, one of category "endpoint"; on either
+    --- the transport is closed.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
+    function create(loaded: model.Model, service: model.ShapeId, protocols: ProtocolRegistry, takes config: ClientConfig): (DynamicClient?, SdkError?)
+        -- A consuming stub releases its owner first, as the pinned compiler
+        -- requires of every path (NUPP2603).
+        @unsafe own.release(config)
+        error("unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
+    end
+
+    --- Calls the operation named name with input, coerced to the
+    --- operation's input schema when it is not already a Document of it.
+    --- Returns the output Document, or the SdkError the pipeline returns;
+    --- an unknown operation or an input that does not coerce is an SdkError
+    --- of category "serialization" before any request is built.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
+    function call(self, name: string, input: schema.Document): (schema.Document?, SdkError?)
+        error("unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
+    end
+
+    --- Closes the pipeline and its transport.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
+    function close(takes self): nil
+        -- A consuming stub releases its owner first, as the pinned compiler
+        -- requires of every path (NUPP2603).
+        @unsafe own.release(self)
+        error("unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
+    end
+end
