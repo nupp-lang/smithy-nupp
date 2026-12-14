@@ -11,7 +11,7 @@ module smithy.aws.sigv4
 const model = require("smithy.model")
 const http = require("smithy.http")
 const {type Identity, type IdentityResolver, type Signer, type AuthScheme, type SignResult, type AuthException} = require("smithy.client.auth")
-const {ContextKey} = require("smithy.client.context")
+const {Context} = require("smithy.client.context")
 const {type Context, type ContextKey} = require("smithy.client.context")
 
 --- AWS credentials, as smithy-java's AwsCredentialsIdentity. tostring
@@ -25,17 +25,19 @@ export record AwsCredentialsIdentity is Identity
     end
 end
 
---- The context keys SigV4 reads, as smithy-java's SigV4Settings: REGION
---- and SIGNING_NAME are texts, and CLOCK returns the signing time in epoch
---- seconds.
+--- The context keys SigV4 reads, as smithy-java's SigV4Settings with the
+--- RegionSetting and ClockSetting keys it extends: REGION and SIGNING_NAME
+--- are texts, and CLOCK returns the signing time in epoch seconds.
 export const SigV4Settings: {REGION: ContextKey<string>, SIGNING_NAME: ContextKey<string>, CLOCK: ContextKey<function(): number>} = {
-    REGION = ContextKey<string>(name = "Signing region"),
-    SIGNING_NAME = ContextKey<string>(name = "Signing name"),
-    CLOCK = ContextKey<function(): number>(name = "Clock"),
+    REGION = Context.key<string>("AWS region"),
+    SIGNING_NAME = Context.key<string>("Signing name to use for computing SigV4 signatures."),
+    CLOCK = Context.key<function(): number>("Clock"),
 }
 
 --- Signs a request with SigV4 headers, as smithy-java's SigV4Signer.
---- Stateless; one is shared by every call.
+--- Stateless; one is shared by every call. smithy.aws does not export it
+--- from its root, as smithy-java keeps SigV4Signer package-private; callers
+--- reach it through SigV4AuthScheme:signer().
 export record SigV4Signer is Signer
     --- Returns a signed copy of request with its signature, or an
     --- AuthException when identity is not AwsCredentialsIdentity, a
@@ -50,7 +52,7 @@ end
 --- The aws.auth#sigv4 scheme, as smithy-java's SigV4AuthScheme, for one
 --- signing name, the service's aws.auth#sigv4 trait name.
 export record SigV4AuthScheme is AuthScheme
-    @readonly signingName: string
+    @private signingName: string
 
     constructor(self, signingName: string)
         error("unimplemented: smithy-nupp-rewrite-segment-sigv4")

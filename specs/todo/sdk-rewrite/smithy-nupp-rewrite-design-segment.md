@@ -164,6 +164,16 @@ override resolves. `endpointParameters` and `endpointBuiltIns` keep the
 landed `EndpointResolverParams` names, where Smithy-Java passes them as
 context keys.
 
+`ClientPipeline`'s protocol and transport are private fields, as
+Smithy-Java's are `private final`, so no holder can send around `execute`
+or replace or close the transport. `ClientCall`'s fields are private to
+its module, as Smithy-Java's `ClientCall` fields are package-private; its
+constructor takes them, and only the pipeline reads them. `ClientConfig`'s
+fields are read-only, as Smithy-Java's have public getters and no setters.
+`execute` is the architecture's name for Smithy-Java's `send`, which is
+package-private in Smithy-Java's package-private `ClientPipeline`; the
+architecture makes the pipeline the one public path (D3).
+
 `execute` makes one attempt. The retry loop, retry tokens and interceptors
 belong to the client design, which adds them inside `execute` without
 changing its signature. As in Smithy-Java, the input is serialized once,
@@ -188,7 +198,8 @@ schema is `deserialization`. `operation` is the operation's name.
 `AuthScheme`, with Smithy-Java's auth-api and client-auth-api names and
 methods: `identityType` and `resolveIdentity`; `sign`; `schemeId`,
 `identityResolver`, `signer`, `getSignerProperties` and
-`getIdentityProperties`. `StaticIdentityResolver` is the resolver
+`getIdentityProperties`. `StaticIdentityResolver`, with private fields and
+a constructor of an identity type and an identity, is the resolver
 Smithy-Java's `IdentityResolver.of` returns. Two forms are the Nupp
 spelling of the same contract: `identityType` returns a type name text,
 since Nupp has no class value, and `sign` returns its `AuthException` as a
@@ -237,11 +248,15 @@ silent drop. The binding design completes them.
 
 `smithy.aws.sigv4`: `AwsCredentialsIdentity`, `SigV4Settings`,
 `SigV4Signer` and `SigV4AuthScheme`, Smithy-Java's aws-auth-api and
-aws-sigv4 names. `SigV4Settings` holds the `REGION`, `SIGNING_NAME` and
-`CLOCK` context keys, created once. `SigV4AuthScheme`'s `schemeId` is
-`aws.auth#sigv4`, its signing name the service's `aws.auth#sigv4` trait
-`name`, and its `identityResolver` the first resolver whose
-`identityType` is `aws.credentials`.
+aws-sigv4 names. `smithy.aws` exports all but `SigV4Signer` from its root,
+since Smithy-Java's `SigV4Signer` is package-private and reached through
+`SigV4AuthScheme.signer()`. `SigV4Settings` holds the `SIGNING_NAME` key
+and the `REGION` and `CLOCK` keys of the `RegionSetting` and `ClockSetting`
+it extends in Smithy-Java, each made once with `Context.key`.
+`SigV4AuthScheme`'s `schemeId` is `aws.auth#sigv4`, its private signing
+name the service's `aws.auth#sigv4` trait `name`, and its
+`identityResolver` the first resolver whose `identityType` is
+`aws.credentials`.
 
 `SigV4Signer:sign` signs the request's headers by the SigV4 algorithm with
 the context's region, signing name and clock. As for every service but S3,
@@ -262,15 +277,23 @@ model and `SchemaRegistry.fromModel`. Neither is exported, since a caller
 names an operation by its name; the dynamic design decides later whether to
 export them.
 
-`create` takes the config. It selects the protocol by calling
+`create` and the `ClientConfig` record stand in for Smithy-Java's
+`DynamicClient.builder()`, as the architecture's `## Implementation
+language` rules out builders. `create` takes the config. It selects the
+protocol by calling
 `protocols:select(service, ids)` with the IDs of the service's traits in
 declared order, the form the core's `ProtocolRegistry` takes. With no
 `endpointResolver` in the config it parses the service's
 `smithy.rules#endpointRuleSet` with `FunctionTable.standard()` and builds a
 `DecisionTreeEndpointResolver`. It then moves the config's transport into
 `ClientPipeline.of(protocol, transport)` and keeps the config's other
-settings in private fields for each `ClientCall`. On a refusal it closes
-the transport before it returns the `SdkError`.
+settings in seven private fields for each `ClientCall`. It cannot keep the
+config itself: once its transport has moved, the pinned compiler refuses
+to keep the partly moved record (NUPP2602). The compiler's own fix, an
+optional `transport` field, is not taken, since it would let a
+`ClientConfig` with no transport exist and move that failure from client
+creation to the first call. On a refusal `create` closes the transport
+before it returns the `SdkError`.
 
 `call` finds the operation by name in the service's closure, coerces an
 input Document that is not already of the input schema with
@@ -554,8 +577,8 @@ PRs: split
     - Tests prove the HttpBinding assertions in `## Tests`; `sh scripts/pkg.sh smithy-binding test`, `sh scripts/pkg.sh smithy-aws test` and `sh scripts/pkg.sh smithy-conformance test` pass.
     - It proves decisions D5 and D9 and mapping R3 for the slice. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-segment-sigv4` Sign the slice's request with SigV4 (AR4, AR6, §D5)
-    - Door: one-way: `AwsCredentialsIdentity`, `SigV4Settings`, `SigV4Signer` and `SigV4AuthScheme` become exports of `smithy.aws`, with the private field `AwsCredentialsIdentity` declares.
-    - `sigv4.nupp` replaces its stub bodies with §D5; `smithy.aws` exports the four names, and `packages/smithy-aws/surface.json` is regenerated.
+    - Door: one-way: `AwsCredentialsIdentity`, `SigV4Settings` and `SigV4AuthScheme` become exports of `smithy.aws`, with the private fields their stubs declare; `SigV4Signer` stays a module record that the root does not export.
+    - `sigv4.nupp` replaces its stub bodies with §D5; `smithy.aws` exports the three names, and `packages/smithy-aws/surface.json` is regenerated.
     - The test-only `aws.auth#sigv4` stand-in and the SigV4 entries leave the segment test; tests prove the SigV4 assertions in `## Tests`; `sh scripts/pkg.sh smithy-aws test` and `sh scripts/pkg.sh smithy-conformance test` pass.
     - It proves mapping R6 for the slice: identity and signing run after the endpoint is final, and no secret reaches a text. Rollback reverts this PR alone.
 - [ ] `smithy-nupp-rewrite-segment-scopes` Pass every segment scope with no listed failure (AR5, §D7)

@@ -7,9 +7,10 @@ ContextKey, and Context.key makes one.
 module smithy.client.context
 
 --- A typed key into a Context, as smithy-java's Context.Key. Keys compare by
---- identity, so each is made once and shared; name is for diagnostics only.
+--- identity, so each is made once with Context.key and shared; its name is
+--- private and for diagnostics only, as smithy-java's is.
 export record ContextKey<T>
-    @readonly name: string
+    @private name: string
 end
 
 --- A map from ContextKey to value, as smithy-java's Context.

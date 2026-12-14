@@ -33,10 +33,16 @@ end
 
 --- The resolver smithy-java's IdentityResolver.of returns: one fixed
 --- identity of one type. A test and configuration fixture, never a
---- credential source.
+--- credential source. Its fields are private, as smithy-java's are.
 export record StaticIdentityResolver is IdentityResolver
-    @readonly type: string
-    @readonly identity: Identity
+    @private type: string
+    @private identity: Identity
+
+    --- Holds identity, of the type named identityType.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    constructor(self, identityType: string, identity: Identity)
+        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+    end
 
     --- Returns type.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.

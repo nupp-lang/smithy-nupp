@@ -41,7 +41,7 @@ end
 --- ClientPipeline; the client design adds the configuration sources and
 --- their precedence.
 export record ClientConfig
-    transport: affine(http.HttpTransport, ClientConfig.closeTransport)
+    @readonly transport: affine(http.HttpTransport, ClientConfig.closeTransport)
     --- nil lets a client choose the protocol.
     @readonly protocol: ClientProtocol? = nil
     --- nil lets a client build the resolver from the service's ruleset.
@@ -68,25 +68,33 @@ end
 
 --- One operation call, as smithy-java's ClientCall: the operation, its
 --- input, and the client's settings the pipeline reads. It lives for one
---- execute and is never reused. The client design adds the settings a
---- request override resolves.
+--- execute and is never reused. Its fields are private to this module, as
+--- smithy-java's ClientCall fields are package-private; only the pipeline
+--- reads them. The client design adds the settings a request override
+--- resolves.
 export record ClientCall
-    @readonly operation: schema.ApiOperation
-    @readonly input: schema.SerializableShape
-    @readonly endpointResolver: endpoints.EndpointResolver
-    @readonly endpointParameters: {[string]: any}
-    @readonly endpointBuiltIns: {[string]: any}
-    @readonly supportedAuthSchemes: {AuthScheme}
-    @readonly identityResolvers: {IdentityResolver}
-    @readonly context: Context
-    @readonly typeRegistry: schema.TypeRegistry
+    @private operation: schema.ApiOperation
+    @private input: schema.SerializableShape
+    @private endpointResolver: endpoints.EndpointResolver
+    @private endpointParameters: {[string]: any}
+    @private endpointBuiltIns: {[string]: any}
+    @private supportedAuthSchemes: {AuthScheme}
+    @private identityResolvers: {IdentityResolver}
+    @private context: Context
+    @private typeRegistry: schema.TypeRegistry
+
+    --- Holds one call's operation, input and settings.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    constructor(self, operation: schema.ApiOperation, input: schema.SerializableShape, endpointResolver: endpoints.EndpointResolver, endpointParameters: {[string]: any}, endpointBuiltIns: {[string]: any}, supportedAuthSchemes: {AuthScheme}, identityResolvers: {IdentityResolver}, context: Context, typeRegistry: schema.TypeRegistry)
+        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+    end
 end
 
 --- The one invocation path, as smithy-java's ClientPipeline: one protocol
 --- over one transport, which it owns from the client's construction.
 export record ClientPipeline
-    @readonly protocol: ClientProtocol
-    transport: affine(http.HttpTransport, ClientConfig.closeTransport)
+    @private protocol: ClientProtocol
+    @private transport: affine(http.HttpTransport, ClientConfig.closeTransport)
 
     --- Returns the pipeline of protocol over transport, taking the
     --- transport, as smithy-java's ClientPipeline.of.
