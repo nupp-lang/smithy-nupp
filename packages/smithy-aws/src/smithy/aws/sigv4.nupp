@@ -11,6 +11,8 @@ module smithy.aws.sigv4
 const model = require("smithy.model")
 const http = require("smithy.http")
 const {type Identity, type IdentityResolver, type Signer, type AuthScheme, type SignResult, type AuthException} = require("smithy.client.auth")
+-- Context is a value here and a type in the signatures; one binding
+-- pattern may not name it twice (NUPP2006), so it is imported twice.
 const {Context} = require("smithy.client.context")
 const {type Context, type ContextKey} = require("smithy.client.context")
 
@@ -29,9 +31,9 @@ end
 --- RegionSetting and ClockSetting keys it extends: REGION and SIGNING_NAME
 --- are texts, and CLOCK returns the signing time in epoch seconds.
 export const SigV4Settings: {REGION: ContextKey<string>, SIGNING_NAME: ContextKey<string>, CLOCK: ContextKey<function(): number>} = {
-    REGION = Context.key<string>("AWS region"),
+    REGION = Context.key<string>("Region name. For example `us-east-2`"),
     SIGNING_NAME = Context.key<string>("Signing name to use for computing SigV4 signatures."),
-    CLOCK = Context.key<function(): number>("Clock"),
+    CLOCK = Context.key<function(): number>("Clock override."),
 }
 
 --- Signs a request with SigV4 headers, as smithy-java's SigV4Signer.
