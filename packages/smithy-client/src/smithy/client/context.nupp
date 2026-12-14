@@ -18,26 +18,24 @@ export record Context
     @private values: {[any]: any}
 
     --- Returns a new empty Context, as smithy-java's Context.create.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
     function create(): Context
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+        return Context(values = {})
     end
 
-    --- Returns a new key named name, as smithy-java's Context.key.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    --- Returns a new key named name, as smithy-java's Context.key. Two keys
+    --- with one name are different keys.
     function key<T>(name: string): ContextKey<T>
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+        return ContextKey<T>(name = name)
     end
 
-    --- Sets key to value and returns self.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    --- Sets key to value and returns self. Other contexts are unchanged.
     function put<T>(self, key: ContextKey<T>, value: T): Context
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+        self.values[key] = value
+        return self
     end
 
     --- Returns the value of key, or nil.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
     function get<T>(self, key: ContextKey<T>): T?
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+        return self.values[key] as T?
     end
 end

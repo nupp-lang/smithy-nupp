@@ -1,0 +1,37 @@
+local test = require("assert")
+const client = require("smithy.client")
+local suite = {}
+
+local record FixedIdentity is client.Identity
+    @readonly name: string
+end
+
+function suite.putAndGetKeepOtherContextsUnchanged(): nil
+    const region = client.Context.key<string>("Region")
+    const first = client.Context.create()
+    const second = client.Context.create()
+    test.eq(first:put(region, "us-east-1"), first)
+    test.eq(first:get(region), "us-east-1")
+    test.eq(second:get(region), nil)
+    second:put(region, "us-west-2")
+    test.eq(first:get(region), "us-east-1")
+end
+
+function suite.twoKeysWithOneNameAreDifferentKeys(): nil
+    const first = client.Context.key<string>("Signing name")
+    const second = client.Context.key<string>("Signing name")
+    const context = client.Context.create():put(first, "slice")
+    test.eq(context:get(first), "slice")
+    test.eq(context:get(second), nil)
+end
+
+function suite.staticIdentityResolverReturnsItsIdentityAndType(): nil
+    const identity = FixedIdentity(name = "fixture")
+    const resolver = client.StaticIdentityResolver("aws.credentials", identity)
+    test.eq(resolver:identityType(), "aws.credentials")
+    const result = resolver:resolveIdentity(client.Context.create())
+    test.eq(result.identity, identity)
+    test.eq(result.error, nil)
+end
+
+return suite
