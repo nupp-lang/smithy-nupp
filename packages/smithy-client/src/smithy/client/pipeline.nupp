@@ -37,17 +37,20 @@ end
 
 --- A client's construction snapshot, as smithy-java's ClientConfig, in the
 --- bounded form the segment calls. It owns the transport handed to the
---- client at construction; the client design adds the configuration
---- sources and their precedence.
+--- client at construction, until the client moves it into its
+--- ClientPipeline; the client design adds the configuration sources and
+--- their precedence.
 export record ClientConfig
     transport: affine(http.HttpTransport, ClientConfig.closeTransport)
     --- nil lets a client choose the protocol.
     @readonly protocol: ClientProtocol? = nil
     --- nil lets a client build the resolver from the service's ruleset.
     @readonly endpointResolver: endpoints.EndpointResolver? = nil
-    --- Endpoint parameters set on the client, by ruleset parameter name.
+    --- Endpoint parameters set on the client, by ruleset parameter name,
+    --- under the landed EndpointResolverParams name rather than
+    --- smithy-java's context keys.
     @readonly endpointParameters: {[string]: any} = {}
-    --- Endpoint built-in values, such as "SDK::Endpoint".
+    --- Endpoint built-in values, such as "SDK::Endpoint", likewise.
     @readonly endpointBuiltIns: {[string]: any} = {}
     @readonly supportedAuthSchemes: {AuthScheme} = {}
     @readonly identityResolvers: {IdentityResolver} = {}
@@ -63,27 +66,35 @@ export record ClientConfig
     end
 end
 
---- One operation call, as smithy-java's ClientCall: the operation and its
---- input. It lives for one execute and is never reused. The client design
---- adds the per-call settings a request override resolves.
+--- One operation call, as smithy-java's ClientCall: the operation, its
+--- input, and the client's settings the pipeline reads. It lives for one
+--- execute and is never reused. The client design adds the settings a
+--- request override resolves.
 export record ClientCall
     @readonly operation: schema.ApiOperation
     @readonly input: schema.SerializableShape
+    @readonly endpointResolver: endpoints.EndpointResolver
+    @readonly endpointParameters: {[string]: any}
+    @readonly endpointBuiltIns: {[string]: any}
+    @readonly supportedAuthSchemes: {AuthScheme}
+    @readonly identityResolvers: {IdentityResolver}
+    @readonly context: Context
+    @readonly typeRegistry: schema.TypeRegistry
 end
 
---- The one invocation path, as smithy-java's ClientPipeline: one client's
---- settings over its transport. It takes the client's config, and with it
---- the transport, at the client's construction.
+--- The one invocation path, as smithy-java's ClientPipeline: one protocol
+--- over one transport, which it owns from the client's construction.
 export record ClientPipeline
-    @private config: ClientConfig
+    @readonly protocol: ClientProtocol
+    transport: affine(http.HttpTransport, ClientConfig.closeTransport)
 
-    --- Returns the pipeline of config, whose protocol and endpointResolver
-    --- are set, as smithy-java's ClientPipeline.of.
+    --- Returns the pipeline of protocol over transport, taking the
+    --- transport, as smithy-java's ClientPipeline.of.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
-    function of(takes config: ClientConfig): ClientPipeline
+    function of(protocol: ClientProtocol, takes transport: affine(http.HttpTransport, ClientConfig.closeTransport)): ClientPipeline
         -- A consuming stub releases its owner first, as the pinned compiler
         -- requires of every path (NUPP2603).
-        @unsafe own.release(config)
+        @unsafe own.release(transport)
         error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
     end
 

@@ -77,8 +77,9 @@ owns.
    `us-east-1` and a fixed `SigV4Settings.CLOCK`, and the built-in
    `SDK::Endpoint` `https://slice.example`. `DynamicClient.create` takes the
    config, selects restJson1 through a `ProtocolRegistry`, builds the
-   decision-tree resolver from the service's ruleset, and moves the config
-   into its `ClientPipeline` (§D2, §D6).
+   decision-tree resolver from the service's ruleset, moves the config's
+   transport into `ClientPipeline.of(protocol, transport)`, and keeps the
+   config's other settings (§D2, §D6).
 2. `call("GetItem", input)` with `{id = "a b", version = 3, requestId =
    "r-1"}` coerces the input to `GetItemInput` and builds a `ClientCall`
    (§D6).
@@ -151,15 +152,17 @@ compares by identity, so its owner makes it once, as `SigV4Settings` does.
 value that stands for Smithy-Java's `CallException` and `ModeledException`,
 since a Nupp failure is a returned value, not a thrown type.
 
-`ClientConfig` owns the transport, as Smithy-Java's `ClientConfig` holds
-it: its `transport` field is an owner, so a config is an owner too, and
-`ClientPipeline.of` takes it, as Smithy-Java's `ClientPipeline.of(protocol,
-transport)` does. The pipeline holds the config's protocol, endpoint
-resolver, auth schemes, identity resolvers, context and type registry for
-the client's life, and `ClientPipeline:close` closes the transport.
-`ClientCall` holds the operation and its input; Smithy-Java's `ClientCall`
-also carries the per-call settings a request override resolves, which the
-client design adds with request overrides.
+`ClientConfig` holds the transport, as Smithy-Java's `ClientConfig` does:
+its `transport` field is an owner, so a config is an owner too. The client
+moves that transport into `ClientPipeline.of(protocol, transport)`, the
+Smithy-Java signature, and `ClientPipeline:close` closes it. `ClientCall`
+carries the operation, the input and the client's settings the pipeline
+reads, the endpoint resolver and parameters, the supported auth schemes, the
+identity resolvers, the context and the type registry, as Smithy-Java's
+`ClientCall` carries them; the client design adds the ones a request
+override resolves. `endpointParameters` and `endpointBuiltIns` keep the
+landed `EndpointResolverParams` names, where Smithy-Java passes them as
+context keys.
 
 `execute` makes one attempt. The retry loop, retry tokens and interceptors
 belong to the client design, which adds them inside `execute` without
@@ -206,7 +209,7 @@ The client design adds `AuthSchemeResolver`, its params and
 `ResponseDeserializer`, Smithy-Java's http-binding classes with their
 method names: `requestSerializer()` and `responseDeserializer()`; the
 serializer's `operation`, `payloadCodec`, `payloadMediaType`, `shapeValue`,
-`endpoint`, `omitEmptyPayload` and `serialize`; the deserializer's
+`endpoint`, `omitEmptyPayload` and `serializeRequest`; the deserializer's
 `payloadCodec`, `payloadMediaType`, `outputShapeBuilder`,
 `errorShapeBuilder`, `response` and `deserialize`. Each setter returns a
 new value instead of changing the receiver, so a shared value never
@@ -264,9 +267,10 @@ export them.
 declared order, the form the core's `ProtocolRegistry` takes. With no
 `endpointResolver` in the config it parses the service's
 `smithy.rules#endpointRuleSet` with `FunctionTable.standard()` and builds a
-`DecisionTreeEndpointResolver`. It then moves the config, with both set,
-into `ClientPipeline.of`. On a refusal it closes the transport before it
-returns the `SdkError`.
+`DecisionTreeEndpointResolver`. It then moves the config's transport into
+`ClientPipeline.of(protocol, transport)` and keeps the config's other
+settings in private fields for each `ClientCall`. On a refusal it closes
+the transport before it returns the `SdkError`.
 
 `call` finds the operation by name in the service's closure, coerces an
 input Document that is not already of the input schema with
@@ -283,11 +287,13 @@ The landed `OperationInvoker` and `InvocationRequest` keep their
 signatures. The core's §D4 planned to make the request's transport a
 borrowed field; that would forbid handing it to a client, which owns its
 transport. So the runner keeps lending the transport it owns as it does
-today, and the invoker, like the runner, adopts that unowned value into the
-`ClientConfig` with `@unsafe own.adopt` and releases its `DynamicClient`
-with `@unsafe own.release` after the call, so the runner still reads the
-requests and live responses and closes the transport once. Production
-callers hand an owned transport and close the client.
+today, and the invoker hands the `ClientConfig` an owned test-only
+forwarding transport in the helpers: its `send` forwards to the runner's
+transport and its `close` does nothing. The invoker closes its
+`DynamicClient` normally, with no `@unsafe`, and neither a refused create,
+a raise nor a cancellation closes the runner's transport early, so the
+runner still reads the requests and live responses and closes it once.
+Production callers hand the transport itself and close the client.
 
 For each case the invoker builds a `DynamicClient` over the case's model
 with a `ProtocolRegistry` of `RestJsonClientProtocol` and the built-in
@@ -337,7 +343,8 @@ checkpoint records that, and no task substitutes package tests for it.
 
 ## Algorithms
 
-`ClientPipeline:execute(call)`, over the pipeline's config:
+`ClientPipeline:execute(call)`, over the pipeline's protocol and
+transport and the call's settings:
 
 1. `request, problem = protocol:createRequest(operation, input,
    Endpoint(url = "/"))`; a problem is `serialization` with the
@@ -371,7 +378,7 @@ checkpoint records that, and no task substitutes package tests for it.
 Steps 2 to 8 are the attempt. A cancellation raised in any step closes a
 live response and propagates unchanged.
 
-`RequestSerializer:serialize()`: read the operation's `smithy.api#http`;
+`RequestSerializer:serializeRequest()`: read the operation's `smithy.api#http`;
 route each member of the shape value by its trait as §D4 says; expand the
 labels into the URI pattern; join the result to the endpoint; write the
 unbound members with the codec, or no body; set Content-Type to the media
@@ -384,8 +391,8 @@ headers, then the body with the codec into the output or error builder.
 ## Lifecycle and failure
 
 The client owns its transport from construction: the `ClientConfig` takes
-it, `ClientPipeline.of` takes the config, and `DynamicClient:close` closes
-the pipeline and with it the transport, once. The pipeline owns each
+it, the client moves it into `ClientPipeline.of`, and `DynamicClient:close`
+closes the pipeline and with it the transport, once. The pipeline owns each
 response from `send` until it closes it in step 8, on every path; the
 core's `HttpErrorDeserializer` reads an error body in full before that
 close. A `DynamicClient` and its pipeline settings are immutable and may
@@ -459,7 +466,8 @@ model companions, and the model input is Smithy JSON AST (§Files).
   and its transport is closed.
 - Oracle binding (§D7): each `segment.*` corpus scope and `core.restjson1`
   run through the `DynamicClient` invoker, and the runner still reports a
-  leaked response; after the last leaf every segment case is `PASS`, with
+  leaked response, also after a refused create or a raise inside the
+  call; after the last leaf every segment case is `PASS`, with
   no `FAIL`, `ERROR` or `XPASS`.
 
 ## Oracles
@@ -524,29 +532,29 @@ PRs: split
 - [ ] `smithy-nupp-rewrite-segment-runtime` Build the segment runtime and bind the oracle
   - [ ] `smithy-nupp-rewrite-segment-pipeline` Run one call through ClientPipeline (AR3, AR4, AR6, §D2, §D3)
     - Depends on spec: `smithy-nupp-rewrite-design-core`
-    - Door: one-way: `Context`, `ContextKey`, `SdkError`, `SdkErrorCategory`, `ClientConfig`, `ClientCall`, `ClientPipeline`, `Identity`, `IdentityResult`, `IdentityResolver`, `StaticIdentityResolver`, `Signer`, `SignResult`, `AuthException` and `AuthScheme` become exports of `smithy.client` that clients, `smithy.aws` and generated code call or implement.
+    - Door: one-way: `Context`, `ContextKey`, `SdkError`, `SdkErrorCategory`, `ClientConfig`, `ClientCall`, `ClientPipeline`, `Identity`, `IdentityResult`, `IdentityResolver`, `StaticIdentityResolver`, `Signer`, `SignResult`, `AuthException` and `AuthScheme` become exports of `smithy.client` that clients, `smithy.aws` and generated code call or implement, with the private fields their stubs declare.
     - `context.nupp`, `pipeline.nupp` and `auth.nupp` replace their stub bodies with §D2, §D3 and the `## Algorithms` steps; `smithy.client` exports them, and `packages/smithy-client/surface.json` is regenerated with the compat `surface --update` command.
     - Tests prove the pipeline, context and auth assertions in `## Tests`, `segment.pipeline-phase-order` and `segment.cleanup-close-cancel` included; `sh scripts/pkg.sh smithy-client test` passes.
     - It proves decision D3 and mapping R4 for one attempt; `smithy.client` still imports no `smithy.binding`, `smithy.dynamic` or `smithy.aws`, and the compat `verify` command passes. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-segment-dynamic-client` Call a loaded operation through DynamicClient (AR1, AR3, AR5, §D6)
-    - Door: one-way: `DynamicClient` becomes the export of a new `smithy.dynamic` package root, with `packages/smithy-dynamic/surface.json`.
+    - Door: one-way: `DynamicClient` becomes the export of a new `smithy.dynamic` package root, with the private fields its stub declares, in `packages/smithy-dynamic/surface.json`.
     - `client.nupp` replaces its stub bodies with §D6, with module-private `DynamicOperation` and `DynamicApiService` that meet the core's §D5 loaded-view contract; `packages/smithy-dynamic/src/smithy/dynamic/init.nupp` exports `DynamicClient` only, and `surface.json` is made with the compat `surface --update` command; `stubtest.nupp` is replaced.
     - Tests prove the DynamicClient assertions in `## Tests`, `segment.model-load`, `segment.schema-operation-lookup` and `segment.dynamic-input-coercion` included, with test doubles for the protocol, auth and transport; `sh scripts/pkg.sh smithy-dynamic test` passes.
     - It proves mapping R9 for the slice: `smithy.dynamic` imports no `smithy.aws` or `smithy.binding`, and the compat `verify` command passes. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-segment-oracle-binding` Run the segment scopes through the DynamicClient invoker (AR3, AR5, AR6, §D7)
     - `packages/smithy-conformance/corpus/segment.json` holds the five §D7 cases with the fixture identity, clock and the independent signer named in its metadata; `OperationInvoker`, `InvocationRequest` and `packages/smithy-conformance/surface.json` do not change.
-    - The test-only invoker in `packages/smithy-conformance/tests/helpers/` runs through `DynamicClient` for `core.restjson1` and each corpus scope of §D7, and `scripts/bootstrap.sh` and `scripts/test-bootstrap.sh` add `smithy-dynamic`'s sources to `smithy-conformance`'s test roots; `sh scripts/bootstrap.sh --verify` passes.
+    - The test-only invoker in `packages/smithy-conformance/tests/helpers/` runs through `DynamicClient` for `core.restjson1` and each corpus scope of §D7, over the §D7 forwarding transport whose `close` does nothing, with no `@unsafe`, and `scripts/bootstrap.sh` and `scripts/test-bootstrap.sh` add `smithy-dynamic`'s sources to `smithy-conformance`'s test roots; `sh scripts/bootstrap.sh --verify` passes.
     - `core.restjson1` reports the same status for every case as before, and a leaked response is still `FAIL`; `segment.restjson1-success` reports `SliceGetItemResponse` `PASS` and `SliceGetItemRequest` `XFAIL`, `segment.restjson1-modeled-error` reports `PASS`, and `segment.direct-endpoint` and `segment.sigv4-fixed-identity` report their case `XFAIL` with the §D7 reasons; `sh scripts/pkg.sh smithy-conformance test` passes.
     - It proves decision D3 for the oracle: no runner source names a client type. Rollback reverts this PR alone.
 - [ ] `smithy-nupp-rewrite-segment-slices` Build the binding and SigV4 slices (**PARALLEL**)
   - [ ] `smithy-nupp-rewrite-segment-http-binding` Route the slice's members with HttpBinding (AR4, §D4)
-    - Door: one-way: `HttpBinding`, `RequestSerializer` and `ResponseDeserializer` become exports of `smithy.binding` and `HttpBindingFactory` is removed; `HttpBindingClientProtocol` and `HttpBindingErrorFactory` hold an `HttpBinding`, and `RestJsonClientProtocol`'s constructor drops its `bindings` argument.
+    - Door: one-way: `HttpBinding`, `RequestSerializer` and `ResponseDeserializer` become exports of `smithy.binding`, with the private fields their stubs declare, and `HttpBindingFactory` is removed; `HttpBindingClientProtocol` and `HttpBindingErrorFactory` hold an `HttpBinding`, and `RestJsonClientProtocol`'s constructor drops its `bindings` argument.
     - `httpbinding.nupp` replaces its stub bodies with §D4 and `## Algorithms`; the protocol code and every landed caller take the new types; `packages/smithy-binding/surface.json` and `packages/smithy-aws/surface.json` are regenerated.
     - The conformance helpers drop the body-only binding and the expected-failures helper; `core.restjson1` reports `PASS` for its two `RestJsonSimpleScalarProperties` cases and the same status for every other case; the binding's entries leave the segment test's `expectedFailures`.
     - Tests prove the HttpBinding assertions in `## Tests`; `sh scripts/pkg.sh smithy-binding test`, `sh scripts/pkg.sh smithy-aws test` and `sh scripts/pkg.sh smithy-conformance test` pass.
     - It proves decisions D5 and D9 and mapping R3 for the slice. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-segment-sigv4` Sign the slice's request with SigV4 (AR4, AR6, §D5)
-    - Door: one-way: `AwsCredentialsIdentity`, `SigV4Settings`, `SigV4Signer` and `SigV4AuthScheme` become exports of `smithy.aws`.
+    - Door: one-way: `AwsCredentialsIdentity`, `SigV4Settings`, `SigV4Signer` and `SigV4AuthScheme` become exports of `smithy.aws`, with the private field `AwsCredentialsIdentity` declares.
     - `sigv4.nupp` replaces its stub bodies with §D5; `smithy.aws` exports the four names, and `packages/smithy-aws/surface.json` is regenerated.
     - The test-only `aws.auth#sigv4` stand-in and the SigV4 entries leave the segment test; tests prove the SigV4 assertions in `## Tests`; `sh scripts/pkg.sh smithy-aws test` and `sh scripts/pkg.sh smithy-conformance test` pass.
     - It proves mapping R6 for the slice: identity and signing run after the endpoint is final, and no secret reaches a text. Rollback reverts this PR alone.

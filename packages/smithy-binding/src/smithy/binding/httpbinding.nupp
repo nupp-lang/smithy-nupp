@@ -63,7 +63,7 @@ export record RequestSerializer
     --- member with a binding trait outside the segment, is a ProtocolError
     --- naming the member.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
-    function serialize(self): (http.HttpRequest?, ProtocolError?)
+    function serializeRequest(self): (http.HttpRequest?, ProtocolError?)
         error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
     end
 end

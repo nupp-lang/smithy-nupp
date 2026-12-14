@@ -10,15 +10,26 @@ module smithy.dynamic.client
 const model = require("smithy.model")
 const schema = require("smithy.schema")
 const {type ProtocolRegistry} = require("smithy.client.protocol")
+const endpoints = require("smithy.endpoints")
 const {type ClientConfig, type ClientPipeline, type SdkError} = require("smithy.client.pipeline")
+const {type AuthScheme, type IdentityResolver} = require("smithy.client.auth")
+const {type Context} = require("smithy.client.context")
 
 --- A client of one service of a loaded model. It owns its pipeline and,
 --- through it, the transport its config handed over; close closes them.
---- Its settings are immutable after create.
+--- It keeps the config's other settings for each ClientCall, immutable
+--- after create.
 export record DynamicClient
     @readonly model: model.Model
     @readonly service: model.ShapeId
     @private pipeline: ClientPipeline
+    @private endpointResolver: endpoints.EndpointResolver
+    @private endpointParameters: {[string]: any}
+    @private endpointBuiltIns: {[string]: any}
+    @private supportedAuthSchemes: {AuthScheme}
+    @private identityResolvers: {IdentityResolver}
+    @private context: Context
+    @private typeRegistry: schema.TypeRegistry
 
     --- Builds the client from config, taking its transport: selects the
     --- protocol through protocols from the service's traits, in declared
