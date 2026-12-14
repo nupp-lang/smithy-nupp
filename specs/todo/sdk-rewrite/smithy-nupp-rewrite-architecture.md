@@ -425,6 +425,7 @@ migration: architecture -> core design -> bounded segment design
 | D11 `queryParams` allows extra parameters | A bug in Smithy-Java against the Smithy compliance-test spec | Require query-set equality as Smithy-Java does | Stricter cases use `forbidQueryParams` and `requireQueryParams` | conformance comparator tests |
 | D12 Document builder `errorCorrection` fills required members | Missing feature: Smithy-Java's is a `TODO` no-op | Leave missing required members absent | Loaded and generated outputs agree on corrected members | document-builder tests |
 | D13 Document builder keeps an unknown union member under `$unknown` | A bug: Smithy-Java's dynamic builder drops it while its generated unions keep it | Drop the member and fail `build` | Loaded and generated union values agree | document-builder tests |
+| D14 `ClientPipeline` is built by its constructor, with no static `of` | A form the language needs: at the pinned compiler a static function cannot return an owner whose cleanup is a method (NUPP2131), and a plain return is not an owner | Smithy-Java's static `ClientPipeline.of(protocol, transport)` | The constructor takes the same `(protocol, transport)`, and callers write `ClientPipeline(protocol = ..., transport = ...)`; Smithy-Java's compatibility check between them moves to the client design | pipeline tests |
 
 ## Quality gates
 

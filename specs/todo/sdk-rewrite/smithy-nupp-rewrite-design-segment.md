@@ -78,7 +78,7 @@ owns.
    `SDK::Endpoint` `https://slice.example`. `DynamicClient.create` takes the
    config, selects restJson1 through a `ProtocolRegistry`, builds the
    decision-tree resolver from the service's ruleset, moves the config's
-   transport into `ClientPipeline.of(protocol, transport)`, and keeps the
+   transport into the `ClientPipeline` constructor, and keeps the
    config's other settings (§D2, §D6).
 2. `call("GetItem", input)` with `{id = "a b", version = 3, requestId =
    "r-1"}` coerces the input to `GetItemInput` and builds a `ClientCall`
@@ -154,8 +154,12 @@ since a Nupp failure is a returned value, not a thrown type.
 
 `ClientConfig` holds the transport, as Smithy-Java's `ClientConfig` does:
 its `transport` field is an owner, so a config is an owner too. The client
-moves that transport into `ClientPipeline.of(protocol, transport)`, the
-Smithy-Java signature, and `ClientPipeline:close` closes it. `ClientCall`
+moves that transport into the `ClientPipeline` constructor, which takes
+Smithy-Java's `(protocol, transport)` arguments, and `ClientPipeline:close`
+closes it. Smithy-Java also has a static `ClientPipeline.of` that checks the
+two are compatible; the pinned compiler lets only a constructor return an
+owner whose cleanup is a method (NUPP2131), so Nupp has the constructor
+only, as decision D14 records. `ClientCall`
 carries the operation, the input and the client's settings the pipeline
 reads, the endpoint resolver and parameters, the supported auth schemes, the
 identity resolvers, the context and the type registry, as Smithy-Java's
@@ -286,7 +290,7 @@ declared order, the form the core's `ProtocolRegistry` takes. With no
 `endpointResolver` in the config it parses the service's
 `smithy.rules#endpointRuleSet` with `FunctionTable.standard()` and builds a
 `DecisionTreeEndpointResolver`. It then moves the config's transport into
-`ClientPipeline.of(protocol, transport)` and keeps the config's other
+the `ClientPipeline` constructor and keeps the config's other
 settings in seven private fields for each `ClientCall`. It cannot keep the
 config itself: once its transport has moved, the pinned compiler refuses
 to keep the partly moved record (NUPP2602). The compiler's own fix, an
@@ -414,7 +418,8 @@ headers, then the body with the codec into the output or error builder.
 ## Lifecycle and failure
 
 The client owns its transport from construction: the `ClientConfig` takes
-it, the client moves it into `ClientPipeline.of`, and `DynamicClient:close`
+it, the client moves it into the `ClientPipeline` constructor, and
+`DynamicClient:close`
 closes the pipeline and with it the transport, once. The pipeline owns each
 response from `send` until it closes it in step 8, on every path; the
 core's `HttpErrorDeserializer` reads an error body in full before that

@@ -96,10 +96,12 @@ export record ClientPipeline
     @private protocol: ClientProtocol
     @private transport: affine(http.HttpTransport, ClientConfig.closeTransport)
 
-    --- Returns the pipeline of protocol over transport, taking the
-    --- transport, as smithy-java's ClientPipeline.of.
+    --- Builds the pipeline of protocol over transport, taking the
+    --- transport, as smithy-java's ClientPipeline(protocol, transport).
+    --- There is no static of: only a constructor may return an owner whose
+    --- cleanup is a method (NUPP2131), as decision D14 records.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
-    function of(protocol: ClientProtocol, takes transport: affine(http.HttpTransport, ClientConfig.closeTransport)): ClientPipeline
+    constructor(self, protocol: ClientProtocol, takes transport: http.HttpTransport): affine(ClientPipeline, ClientPipeline.close)
         -- A consuming stub releases its owner first, as the pinned compiler
         -- requires of every path (NUPP2603).
         @unsafe own.release(transport)
