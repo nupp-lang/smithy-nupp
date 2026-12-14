@@ -2,7 +2,7 @@
 smithy.client.pipeline: the one invocation path, as smithy-java's
 client-core ClientConfig, ClientCall and ClientPipeline, and SdkError, the
 one failure value every client returns. Generated and dynamic clients build
-a ClientCall and run it through ClientPipeline.execute; no other path
+a ClientCall and run it through ClientPipeline:execute; no other path
 serializes, resolves an endpoint, signs, sends or deserializes.
 ]]
 module smithy.client.pipeline
@@ -11,17 +11,18 @@ const schema = require("smithy.schema")
 const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
 const {type ClientProtocol} = require("smithy.client.protocol")
-const {type AuthScheme, type AuthSchemeResolver, type IdentityResolver, type AuthProperties} = require("smithy.client.auth")
+const {type AuthScheme, type IdentityResolver} = require("smithy.client.auth")
+const {type Context} = require("smithy.client.context")
 
 --- What failed, as one of the pipeline's phases. "modeled" is a modeled
 --- error the operation declares; "service" is any other non-success
 --- response.
 export type SdkErrorCategory = "serialization" | "endpoint" | "auth" | "identity" | "signing" | "transport" | "deserialization" | "modeled" | "service"
 
---- The failure of one call, as smithy-java's CallException and
---- ModeledException in one value. It holds no body, header, credential,
---- signature or full URL: reason is a fixed text, and value and document
---- are the modeled error the response held.
+--- The failure of one call, the Nupp value that stands for smithy-java's
+--- CallException and ModeledException. It holds no body, header,
+--- credential, signature or full URL: reason is a fixed text, and value
+--- and document are the modeled error the response held.
 export record SdkError
     @readonly category: SdkErrorCategory
     @readonly reason: string
@@ -34,49 +35,75 @@ export record SdkError
     @readonly document: schema.Document? = nil
 end
 
---- A client's immutable construction snapshot, as smithy-java's
---- ClientConfig, in the bounded form the segment calls. The client design
---- adds the configuration sources and their precedence.
+--- A client's construction snapshot, as smithy-java's ClientConfig, in the
+--- bounded form the segment calls. It owns the transport handed to the
+--- client at construction; the client design adds the configuration
+--- sources and their precedence.
 export record ClientConfig
-    --- nil lets a client choose the protocol; execute refuses a call
-    --- whose config still has none.
+    transport: affine(http.HttpTransport, ClientConfig.closeTransport)
+    --- nil lets a client choose the protocol.
     @readonly protocol: ClientProtocol? = nil
-    --- nil lets a client build the resolver from the service's ruleset;
-    --- execute refuses a call whose config still has none.
+    --- nil lets a client build the resolver from the service's ruleset.
     @readonly endpointResolver: endpoints.EndpointResolver? = nil
     --- Endpoint parameters set on the client, by ruleset parameter name.
     @readonly endpointParameters: {[string]: any} = {}
     --- Endpoint built-in values, such as "SDK::Endpoint".
     @readonly endpointBuiltIns: {[string]: any} = {}
-    --- nil gives one option per effectiveAuthSchemes() entry, in order,
-    --- or the one option smithy.api#noAuth when that list is empty.
-    @readonly authSchemeResolver: AuthSchemeResolver? = nil
-    @readonly authSchemes: {AuthScheme} = {}
+    @readonly supportedAuthSchemes: {AuthScheme} = {}
     @readonly identityResolvers: {IdentityResolver} = {}
-    --- Client-level auth properties, such as a region or a clock.
-    @readonly authProperties: AuthProperties
+    --- Client-level properties, such as a region or a clock.
+    @readonly context: Context
     --- Types the client knows beyond each operation's errors.
     @readonly typeRegistry: schema.TypeRegistry
+
+    --- The cleanup of the owned transport: closes it.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    function closeTransport(takes transport: http.HttpTransport): nil
+        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+    end
 end
 
---- One operation call, as smithy-java's ClientCall: what the pipeline
---- runs. It lives for one execute and is never reused.
+--- One operation call, as smithy-java's ClientCall: the operation and its
+--- input. It lives for one execute and is never reused. The client design
+--- adds the per-call settings a request override resolves.
 export record ClientCall
     @readonly operation: schema.ApiOperation
     @readonly input: schema.SerializableShape
-    @readonly config: ClientConfig
 end
 
---- The one invocation path, as smithy-java's ClientPipeline.
+--- The one invocation path, as smithy-java's ClientPipeline: one client's
+--- settings over its transport. It takes the client's config, and with it
+--- the transport, at the client's construction.
 export record ClientPipeline
-    --- Runs call over transport, which the caller owns and lends: serializes
-    --- the input, then makes one attempt that resolves the endpoint, selects
-    --- the auth scheme, resolves the identity, sets the endpoint, signs,
-    --- sends and deserializes, and closes the response it received. Returns
-    --- the output value, or an SdkError of the failing phase.
+    @private config: ClientConfig
+
+    --- Returns the pipeline of config, whose protocol and endpointResolver
+    --- are set, as smithy-java's ClientPipeline.of.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    function of(takes config: ClientConfig): ClientPipeline
+        -- A consuming stub releases its owner first, as the pinned compiler
+        -- requires of every path (NUPP2603).
+        @unsafe own.release(config)
+        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+    end
+
+    --- Runs call: serializes the input, then makes one attempt that
+    --- resolves the endpoint, selects the auth scheme, resolves the
+    --- identity, sets the endpoint, signs, sends and deserializes, and
+    --- closes the response it received. Returns the output value, or an
+    --- SdkError of the failing phase.
     --- @raises any a cancellation, unchanged, after closing a live response.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
-    function execute(call: ClientCall, borrows transport: http.HttpTransport): (any?, SdkError?)
+    function execute(self, call: ClientCall): (any?, SdkError?)
+        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+    end
+
+    --- Closes the transport.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    function close(takes self): nil
+        -- A consuming stub releases its owner first, as the pinned compiler
+        -- requires of every path (NUPP2603).
+        @unsafe own.release(self)
         error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
     end
 end

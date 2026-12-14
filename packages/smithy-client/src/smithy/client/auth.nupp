@@ -1,124 +1,84 @@
 --[[
 smithy.client.auth: the auth and identity contracts the client pipeline
-calls, as smithy-java's client-auth-api and auth-api: AuthScheme,
-AuthSchemeOption, AuthSchemeResolver and its params, typed auth properties,
-Identity, IdentityResolver, StaticIdentityResolver and Signer. It names no
-provider: smithy.aws implements SigV4 over these contracts.
+calls, as smithy-java's auth-api and client-auth-api: Identity,
+IdentityResult, IdentityResolver, Signer, SignResult, AuthException and
+AuthScheme, plus StaticIdentityResolver, the resolver smithy-java's
+IdentityResolver.of returns. It names no provider: smithy.aws implements
+SigV4 over these contracts.
 ]]
 module smithy.client.auth
 
 const model = require("smithy.model")
-const schema = require("smithy.schema")
 const http = require("smithy.http")
-
---- A typed key into AuthProperties, as smithy-java's AuthProperty<T>.
---- Keys are compared by identity, so each is created once and shared.
-export record AuthProperty<T>
-    @readonly name: string
-end
-
---- An immutable map from AuthProperty keys to values, as smithy-java's
---- AuthProperties. Each with or merge returns a new map.
-export record AuthProperties
-    --- Returns an empty map.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
-    function empty(): AuthProperties
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
-    end
-
-    --- Returns the value of key, or nil.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
-    function get<T>(self, key: AuthProperty<T>): T?
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
-    end
-
-    --- Returns a copy with key set to value.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
-    function with<T>(self, key: AuthProperty<T>, value: T): AuthProperties
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
-    end
-
-    --- Returns a copy holding this map's entries overlaid by other's.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
-    function merge(self, other: AuthProperties): AuthProperties
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
-    end
-end
+const {type Context} = require("smithy.client.context")
 
 --- A resolved identity, such as AWS credentials, as smithy-java's Identity.
---- expiration is epoch seconds, or nil for an identity that does not expire.
 export interface Identity
-    @readonly expiration: number?
 end
 
---- Why an identity could not be resolved; reason is a fixed text that
---- holds no secret.
-export record IdentityError
-    @readonly reason: string
+--- The outcome of one identity resolution, as smithy-java's
+--- IdentityResult: an identity, or an error text that holds no secret.
+export record IdentityResult
+    @readonly identity: Identity? = nil
+    @readonly error: string? = nil
 end
 
---- Resolves an identity of one kind, as smithy-java's IdentityResolver.
---- kind names what the resolver returns, such as "aws.credentials".
+--- Resolves an identity of one type, as smithy-java's IdentityResolver.
+--- identityType names the type it returns, such as "aws.credentials";
+--- Nupp has no class identity, so it is a text.
 export interface IdentityResolver
-    @readonly kind: string
-    resolveIdentity: function(self: IdentityResolver, properties: AuthProperties): (Identity?, IdentityError?)
+    identityType: function(self: IdentityResolver): string
+    resolveIdentity: function(self: IdentityResolver, requestProperties: Context): IdentityResult
 end
 
---- An IdentityResolver that returns one fixed identity, as smithy-java's
---- IdentityResolver.of. It is a test and configuration fixture, never a
+--- The resolver smithy-java's IdentityResolver.of returns: one fixed
+--- identity of one type. A test and configuration fixture, never a
 --- credential source.
 export record StaticIdentityResolver is IdentityResolver
-    @readonly kind: string
+    @readonly type: string
     @readonly identity: Identity
 
-    --- Returns identity.
+    --- Returns type.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
-    function resolveIdentity(self, properties: AuthProperties): (Identity?, IdentityError?)
+    function identityType(self): string
+        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+    end
+
+    --- Returns an IdentityResult of identity.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    function resolveIdentity(self, requestProperties: Context): IdentityResult
         error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
     end
 end
 
---- Why a request could not be signed; reason is a fixed text that holds no
---- secret.
-export record SigningError
-    @readonly reason: string
+--- A signed request and its signature, as smithy-java's SignResult.
+export record SignResult
+    @readonly signedRequest: http.HttpRequest
+    @readonly signature: string
+end
+
+--- Why a request could not be authenticated, as smithy-java's
+--- AuthException; message is a fixed text that holds no secret. Nupp
+--- returns it as a value.
+export record AuthException
+    @readonly message: string
 end
 
 --- Signs one request with one identity, as smithy-java's Signer. It returns
 --- a signed copy and never changes request.
 export interface Signer
-    sign: function(self: Signer, request: http.HttpRequest, identity: Identity, properties: AuthProperties): (http.HttpRequest?, SigningError?)
+    sign: function(self: Signer, request: http.HttpRequest, identity: Identity, properties: Context): (SignResult?, AuthException?)
 end
 
 --- One auth scheme a client supports, as smithy-java's AuthScheme.
---- identityKind names the IdentityResolver kind it signs with.
 export interface AuthScheme
-    @readonly schemeId: model.ShapeId
-    @readonly identityKind: string
-    --- The scheme's default signer properties, read from the client's.
-    signerProperties: function(self: AuthScheme, clientProperties: AuthProperties): AuthProperties
-    --- The scheme's default identity properties, read from the client's.
-    identityProperties: function(self: AuthScheme, clientProperties: AuthProperties): AuthProperties
+    schemeId: function(self: AuthScheme): model.ShapeId
+    --- Returns the resolver of the identity type this scheme signs with
+    --- from resolvers, or nil.
+    identityResolver: function(self: AuthScheme, resolvers: {IdentityResolver}): IdentityResolver?
     signer: function(self: AuthScheme): Signer
-end
-
---- One candidate scheme and its overrides, as smithy-java's
---- AuthSchemeOption.
-export record AuthSchemeOption
-    @readonly schemeId: model.ShapeId
-    @readonly identityProperties: AuthProperties
-    @readonly signerProperties: AuthProperties
-end
-
---- What an AuthSchemeResolver reads, as smithy-java's
---- AuthSchemeResolverParams.
-export record AuthSchemeResolverParams
-    @readonly protocolId: model.ShapeId
-    @readonly operation: schema.ApiOperation
-end
-
---- Returns the auth options of one call in preference order, as
---- smithy-java's AuthSchemeResolver.
-export interface AuthSchemeResolver
-    resolveAuthScheme: function(self: AuthSchemeResolver, params: AuthSchemeResolverParams): {AuthSchemeOption}
+    --- The scheme's signer properties, read from the client's context.
+    getSignerProperties: function(self: AuthScheme, context: Context): Context
+    --- The scheme's identity properties, read from the client's context.
+    getIdentityProperties: function(self: AuthScheme, context: Context): Context
 end

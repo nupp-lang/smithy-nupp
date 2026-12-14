@@ -9,37 +9,50 @@ module smithy.dynamic.client
 
 const model = require("smithy.model")
 const schema = require("smithy.schema")
-const http = require("smithy.http")
 const {type ProtocolRegistry} = require("smithy.client.protocol")
-const {type ClientConfig, type SdkError} = require("smithy.client.pipeline")
+const {type ClientConfig, type ClientPipeline, type SdkError} = require("smithy.client.pipeline")
 
---- A client of one service of a loaded model. Immutable after create; safe
---- to share across tasks.
+--- A client of one service of a loaded model. It owns its pipeline and,
+--- through it, the transport its config handed over; close closes them.
+--- Its settings are immutable after create.
 export record DynamicClient
     @readonly model: model.Model
     @readonly service: model.ShapeId
+    @private pipeline: ClientPipeline
 
-    --- Builds the client: selects the protocol through protocols from the
-    --- service's traits, in declared order, unless config names one, and
-    --- builds the direct decision-tree endpoint resolver from the service's
-    --- smithy.rules#endpointRuleSet trait with the standard function table.
-    --- config's protocol and endpointResolver are used as given when set.
-    --- An unknown service, no supported protocol, or a ruleset that does
-    --- not parse is an SdkError of category "endpoint" or "serialization",
-    --- at creation, never at call time.
+    --- Builds the client from config, taking its transport: selects the
+    --- protocol through protocols from the service's traits, in declared
+    --- order, unless config names one, and builds the direct decision-tree
+    --- endpoint resolver from the service's smithy.rules#endpointRuleSet
+    --- trait with the standard function table unless config names a
+    --- resolver. An unknown service or no supported protocol is an SdkError
+    --- of category "serialization", and no ruleset and no resolver, or a
+    --- ruleset that does not parse, one of category "endpoint"; on either
+    --- the transport is closed.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
-    function create(loaded: model.Model, service: model.ShapeId, protocols: ProtocolRegistry, config: ClientConfig): (DynamicClient?, SdkError?)
+    function create(loaded: model.Model, service: model.ShapeId, protocols: ProtocolRegistry, takes config: ClientConfig): (DynamicClient?, SdkError?)
+        -- A consuming stub releases its owner first, as the pinned compiler
+        -- requires of every path (NUPP2603).
+        @unsafe own.release(config)
         error("unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
     end
 
     --- Calls the operation named name with input, coerced to the
-    --- operation's input schema when it is not already a Document of it,
-    --- over transport, which the caller owns and lends. Returns the output
-    --- Document, or the SdkError ClientPipeline.execute returns; an
-    --- unknown operation or an input that does not coerce is an SdkError of
-    --- category "serialization" before any request is built.
+    --- operation's input schema when it is not already a Document of it.
+    --- Returns the output Document, or the SdkError the pipeline returns;
+    --- an unknown operation or an input that does not coerce is an SdkError
+    --- of category "serialization" before any request is built.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
-    function call(self, name: string, input: schema.Document, borrows transport: http.HttpTransport): (schema.Document?, SdkError?)
+    function call(self, name: string, input: schema.Document): (schema.Document?, SdkError?)
+        error("unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
+    end
+
+    --- Closes the pipeline and its transport.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
+    function close(takes self): nil
+        -- A consuming stub releases its owner first, as the pinned compiler
+        -- requires of every path (NUPP2603).
+        @unsafe own.release(self)
         error("unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
     end
 end

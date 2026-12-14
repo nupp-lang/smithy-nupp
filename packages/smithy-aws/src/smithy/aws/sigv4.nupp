@@ -2,61 +2,47 @@
 smithy.aws.sigv4: the SigV4 slice the segment's request needs, as
 smithy-java's aws-auth-api AwsCredentialsIdentity and aws-sigv4
 SigV4AuthScheme, SigV4Signer and SigV4Settings: header signing of one
-request with fixed credentials and a given clock. Credential sources,
-presigning, chunked payloads and SigV4a belong to the provider design.
+request with fixed credentials and a clock from the client's context.
+Credential sources, session tokens, presigning, chunked payloads and SigV4a
+belong to the provider design.
 ]]
 module smithy.aws.sigv4
 
 const model = require("smithy.model")
 const http = require("smithy.http")
-const {type Identity, type Signer, type AuthScheme, type AuthProperty, type AuthProperties, type SigningError} = require("smithy.client.auth")
+const {type Identity, type IdentityResolver, type Signer, type AuthScheme, type SignResult, type AuthException} = require("smithy.client.auth")
+const {ContextKey} = require("smithy.client.context")
+const {type Context, type ContextKey} = require("smithy.client.context")
 
 --- AWS credentials, as smithy-java's AwsCredentialsIdentity. tostring
 --- shows the access key ID only.
 export record AwsCredentialsIdentity is Identity
     @readonly accessKeyId: string
     @private secretAccessKey: string
-    @readonly sessionToken: string? = nil
-    @readonly expiration: number? = nil
 
-    constructor(self, accessKeyId: string, secretAccessKey: string, sessionToken: string?, expiration: number?)
+    constructor(self, accessKeyId: string, secretAccessKey: string)
         error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
     end
 end
 
---- The signer and identity property keys SigV4 reads, as smithy-java's
---- SigV4Settings: REGION and SIGNING_NAME are texts, and CLOCK returns the
---- signing time in epoch seconds.
-export record SigV4Settings
-    --- Returns the region key.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
-    function region(): AuthProperty<string>
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
-    end
+--- The context keys SigV4 reads, as smithy-java's SigV4Settings: REGION
+--- and SIGNING_NAME are texts, and CLOCK returns the signing time in epoch
+--- seconds.
+export const SigV4Settings: {REGION: ContextKey<string>, SIGNING_NAME: ContextKey<string>, CLOCK: ContextKey<function(): number>} = {
+    REGION = ContextKey<string>(name = "Signing region"),
+    SIGNING_NAME = ContextKey<string>(name = "Signing name"),
+    CLOCK = ContextKey<function(): number>(name = "Clock"),
+}
 
-    --- Returns the signing-name key.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
-    function signingName(): AuthProperty<string>
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
-    end
-
-    --- Returns the clock key.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
-    function clock(): AuthProperty<function(): number>
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
-    end
-end
-
---- Signs a request with SigV4 headers, as smithy-java's SigV4Signer:
---- x-amz-date, x-amz-content-sha256 of the whole body, x-amz-security-token
---- when the identity has one, and Authorization over the canonical request
---- of every header it sends. Stateless; one is shared by every call.
+--- Signs a request with SigV4 headers, as smithy-java's SigV4Signer.
+--- Stateless; one is shared by every call.
 export record SigV4Signer is Signer
-    --- Returns a signed copy of request, or a SigningError when identity is
-    --- not AwsCredentialsIdentity, a property is missing, or the body is a
-    --- stream that cannot be read twice.
+    --- Returns a signed copy of request with its signature, or an
+    --- AuthException when identity is not AwsCredentialsIdentity, a
+    --- SigV4Settings key is missing, or the body is a stream that cannot be
+    --- read twice.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
-    function sign(self, request: http.HttpRequest, identity: Identity, properties: AuthProperties): (http.HttpRequest?, SigningError?)
+    function sign(self, request: http.HttpRequest, identity: Identity, properties: Context): (SignResult?, AuthException?)
         error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
     end
 end
@@ -64,30 +50,40 @@ end
 --- The aws.auth#sigv4 scheme, as smithy-java's SigV4AuthScheme, for one
 --- signing name, the service's aws.auth#sigv4 trait name.
 export record SigV4AuthScheme is AuthScheme
-    @readonly schemeId: model.ShapeId
-    @readonly identityKind: string
     @readonly signingName: string
 
     constructor(self, signingName: string)
         error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
     end
 
-    --- Returns the client's region and clock with this scheme's signing
-    --- name.
+    --- Returns aws.auth#sigv4.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
-    function signerProperties(self, clientProperties: AuthProperties): AuthProperties
+    function schemeId(self): model.ShapeId
         error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
     end
 
-    --- Returns an empty map: fixed credentials read no property.
+    --- Returns the first resolver whose identityType is "aws.credentials".
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
-    function identityProperties(self, clientProperties: AuthProperties): AuthProperties
+    function identityResolver(self, resolvers: {IdentityResolver}): IdentityResolver?
         error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
     end
 
     --- Returns the shared SigV4Signer.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
     function signer(self): Signer
+        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+    end
+
+    --- Returns a Context of context's REGION and CLOCK with SIGNING_NAME set
+    --- to signingName.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
+    function getSignerProperties(self, context: Context): Context
+        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+    end
+
+    --- Returns an empty Context: fixed credentials read no property.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
+    function getIdentityProperties(self, context: Context): Context
         error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
     end
 end
