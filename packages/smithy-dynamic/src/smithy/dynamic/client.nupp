@@ -17,11 +17,12 @@ const {type Context} = require("smithy.client.context")
 
 --- A client of one service of a loaded model. It owns its pipeline and,
 --- through it, the transport its config handed over; close closes them.
---- It keeps the config's other settings for each ClientCall, immutable
---- after create.
+--- It keeps the config's other settings for each ClientCall, and the
+--- model's schemas and the service's operations by name, built once;
+--- immutable after create. Every field is private, as smithy-java's are.
 export record DynamicClient
-    @readonly model: model.Model
-    @readonly service: model.ShapeId
+    @private model: model.Model
+    @private service: model.ShapeId
     @private pipeline: ClientPipeline
     @private endpointResolver: endpoints.EndpointResolver
     @private endpointParameters: {[string]: any}
@@ -30,16 +31,21 @@ export record DynamicClient
     @private identityResolvers: {IdentityResolver}
     @private context: Context
     @private typeRegistry: schema.TypeRegistry
+    --- smithy-java's schemaConverter: the model's schemas, built once.
+    @private schemaRegistry: schema.SchemaRegistry
+    --- smithy-java's operationNames: the ID of each operation the service
+    --- contains, by its name.
+    @private operationNames: {[string]: model.ShapeId}
 
     --- Builds the client from config, taking its transport: selects the
     --- protocol through protocols from the service's traits, in declared
     --- order, unless config names one, and builds the direct decision-tree
     --- endpoint resolver from the service's smithy.rules#endpointRuleSet
     --- trait with the standard function table unless config names a
-    --- resolver. An unknown service or no supported protocol is an SdkError
-    --- of category "serialization", and no ruleset and no resolver, or a
-    --- ruleset that does not parse, one of category "endpoint"; on either
-    --- the transport is closed.
+    --- resolver. An unknown service, no supported protocol or a model with
+    --- no schemas is an SdkError of category "serialization", and no ruleset
+    --- and no resolver, or a ruleset that does not parse, one of category
+    --- "endpoint"; on either the transport is closed.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
     function create(loaded: model.Model, service: model.ShapeId, protocols: ProtocolRegistry, takes config: ClientConfig): (DynamicClient?, SdkError?)
         -- A consuming stub releases its owner first, as the pinned compiler
