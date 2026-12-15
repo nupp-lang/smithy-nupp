@@ -1,8 +1,8 @@
 --[[
 smithy.dynamic: the dynamic client. It holds DynamicClient, as smithy-java's
-dynamic-client does. It imports smithy.model, smithy.schema, smithy.http,
-smithy.endpoints, smithy.codec and smithy.client, never smithy.binding or
-smithy.aws: a protocol reaches it through a ProtocolRegistry it is given.
+dynamic-client does. It imports smithy.model, smithy.schema,
+smithy.endpoints and smithy.client, never smithy.binding or smithy.aws: a
+protocol reaches it through a ProtocolRegistry it is given.
 ]]
 module smithy.dynamic
 

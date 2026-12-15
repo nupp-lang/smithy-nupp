@@ -122,12 +122,66 @@ local function viewOf(loaded: model.Model, built: schema.SchemaRegistry, service
     )
 end
 
--- The ID of the operation of the service closure named name, or nil.
-local function operationNamed(loaded: model.Model, name: string): model.ShapeId?
-    for _, id in ipairs(loaded.closure) do
-        const shape = loaded:shape(id)
-        if shape ~= nil and (shape as model.Shape).kind == "operation" and id.name == name then
-            return id
+-- The lifecycle properties of a resource, each one {target} object.
+const LIFECYCLE: {string} = {"create", "put", "read", "update", "delete", "list"}
+
+-- The ID of the operation named name among the operations service contains,
+-- as smithy-java's TopDownIndex.getContainedOperations finds them: the
+-- service's operations, and each bound resource's lifecycle operations,
+-- operations and collection operations, through nested resources. It reads
+-- the shapes service names, not the model's closure, so a model assembled
+-- with no selected service, or for another service, finds the same.
+local function operationNamed(loaded: model.Model, service: model.ShapeId, name: string): model.ShapeId?
+    const queue: {model.ShapeId} = {service}
+    const seen: {[string]: boolean} = {[service:tostring()] = true}
+    local head: integer = 1
+    while head <= #queue do
+        const shape = loaded:shape(queue[head])
+        head += 1
+        if shape ~= nil then
+            const found = shape as model.Shape
+            const operations: {model.ShapeId} = {}
+            const resources: {model.ShapeId} = {}
+            if found.kind == "service" then
+                for _, id in ipairs(targets(found.properties.operations)) do
+                    operations[#operations + 1] = id
+                end
+                for _, id in ipairs(targets(found.properties.resources)) do
+                    resources[#resources + 1] = id
+                end
+            elseif found.kind == "resource" then
+                for _, field in ipairs(LIFECYCLE) do
+                    const bound = found.properties[field]
+                    if type(bound) == "table" then
+                        for _, id in ipairs(targets({bound})) do
+                            operations[#operations + 1] = id
+                        end
+                    end
+                end
+                for _, id in ipairs(targets(found.properties.operations)) do
+                    operations[#operations + 1] = id
+                end
+                for _, id in ipairs(targets(found.properties.collectionOperations)) do
+                    operations[#operations + 1] = id
+                end
+                for _, id in ipairs(targets(found.properties.resources)) do
+                    resources[#resources + 1] = id
+                end
+            end
+            for _, id in ipairs(operations) do
+                if id.name == name then
+                    const target = loaded:shape(id)
+                    if target ~= nil and (target as model.Shape).kind == "operation" then
+                        return id
+                    end
+                end
+            end
+            for _, id in ipairs(resources) do
+                if not seen[id:tostring()] then
+                    seen[id:tostring()] = true
+                    queue[#queue + 1] = id
+                end
+            end
         end
     end
     return nil
@@ -231,7 +285,7 @@ export record DynamicClient
     --- an unknown operation or an input that does not coerce is an SdkError
     --- of category "serialization" before any request is built.
     function call(self, name: string, input: schema.Document): (schema.Document?, SdkError?)
-        const operationId = operationNamed(self.model, name)
+        const operationId = operationNamed(self.model, self.service, name)
         if operationId == nil then
             return nil, refused("serialization", "unknown operation", name)
         end

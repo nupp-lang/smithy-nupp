@@ -38,8 +38,8 @@ local function modelText(serviceTraits: string): string
         .. `"a#Throttled":{"type":"structure","members":{"message":{"target":"smithy.api#String"}},"traits":{"smithy.api#error":"server"}}}}`
 end
 
-local function assemble(text: string, service: string): model.Model
-    const options = model.LoadOptions(service = id(service), declaredRoots = {}, limits = model.LoadLimits.defaults())
+local function assemble(text: string, service: string?): model.Model
+    const options = model.LoadOptions(service = service ~= nil and id(service as string) or nil, declaredRoots = {}, limits = model.LoadLimits.defaults())
     return model.ModelAssembler.create(options):addUnparsedModel("stubtest.json", text):assemble():unwrap()
 end
 
@@ -89,7 +89,8 @@ local record TestProtocol is client.ClientProtocol
             trace[#trace + 1] = `registry ${name} ${errors:createBuilder(id(name)) ~= nil}`
         end
         trace[#trace + 1] = `service ${operation:service():schema().id:tostring()}`
-        trace[#trace + 1] = `auth ${operation:effectiveAuthSchemes()[1]:tostring()}`
+        const auth = operation:effectiveAuthSchemes()
+        trace[#trace + 1] = `auth ${#auth > 0 and auth[1]:tostring() or "none"}`
         return schema.Document.ofStruct(operation:outputSchema(), {}), nil
     end
 end
@@ -262,6 +263,39 @@ function suite.testTheLoadedViewMeetsTheCoreContract(): nil
     test.eq(count("service a#Service"), 1)
     test.eq(count(`auth ${SIGV4}`), 1)
     made:close()
+end
+
+-- Two services and no selected one: a#Service binds a#Op directly, and
+-- b#Other binds b#Get as a resource's read and b#Put as a resource
+-- operation.
+local function twoServices(): model.Model
+    const traits = `"traits":{"aws.protocols#restJson1":{},"smithy.rules#endpointRuleSet":${RULESET}}`
+    const text = modelText(`,"smithy.rules#endpointRuleSet":${RULESET}`):sub(1, -3)
+        .. `,"b#Other":{"type":"service","version":"1","resources":[{"target":"b#Items"}],${traits}},`
+        .. `"b#Items":{"type":"resource","read":{"target":"b#Get"},"operations":[{"target":"b#Put"}]},`
+        .. `"b#Get":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Output"},"traits":{"smithy.api#readonly":{}}},`
+        .. `"b#Put":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Output"}}}}`
+    return assemble(text, nil)
+end
+
+function suite.testOperationsComeFromTheClientsServiceNotTheModelsClosure(): nil
+    const loaded = twoServices()
+    test.eq(#loaded.closure, 0)
+    const first = created(loaded, "a#Service", nil)
+    const _first, direct = first:call("Op", schema.Document.of({name = "n"}))
+    test.eq(direct, nil)
+    test.eq(count("send"), 1)
+    test.eq(count(`auth ${SIGV4}`), 1)
+    first:close()
+    const other = created(loaded, "b#Other", nil)
+    const _read, read = other:call("Get", schema.Document.of({name = "n"}))
+    test.eq(read, nil)
+    const _bound, bound = other:call("Put", schema.Document.of({name = "n"}))
+    test.eq(bound, nil)
+    const _foreign, foreign = other:call("Op", schema.Document.of({name = "n"}))
+    test.eq(foreign?.reason, "unknown operation")
+    test.eq(count("send"), 2)
+    other:close()
 end
 
 function suite.testARefusedCreateClosesTheTransportAndNamesItsCategory(): nil
