@@ -41,21 +41,19 @@ export record StaticIdentityResolver is IdentityResolver
     @private result: IdentityResult
 
     --- Holds identity, of the type named identityType.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
     constructor(self, identityType: string, identity: Identity)
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+        self.type = identityType
+        self.result = IdentityResult(identity = identity)
     end
 
-    --- Returns type.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    --- Returns the identity type it was built with.
     function identityType(self): string
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+        return self.type
     end
 
-    --- Returns an IdentityResult of identity.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    --- Returns an IdentityResult of its identity; it reads no property.
     function resolveIdentity(self, requestProperties: Context): IdentityResult
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+        return self.result
     end
 end
 

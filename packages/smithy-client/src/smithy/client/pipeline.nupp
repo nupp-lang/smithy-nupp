@@ -7,11 +7,12 @@ serializes, resolves an endpoint, signs, sends or deserializes.
 ]]
 module smithy.client.pipeline
 
+const model = require("smithy.model")
 const schema = require("smithy.schema")
 const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
-const {type ClientProtocol} = require("smithy.client.protocol")
-const {type AuthScheme, type IdentityResolver} = require("smithy.client.auth")
+const {type ClientProtocol, type ProtocolFailure} = require("smithy.client.protocol")
+const {type AuthScheme, type IdentityResolver, type Identity} = require("smithy.client.auth")
 const {type Context} = require("smithy.client.context")
 
 --- What failed, as one of the pipeline's phases. "modeled" is a modeled
@@ -60,9 +61,9 @@ export record ClientConfig
     @readonly typeRegistry: schema.TypeRegistry
 
     --- The cleanup of the owned transport: closes it.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
     function closeTransport(takes transport: http.HttpTransport): nil
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+        transport:close()
+        return nil
     end
 end
 
@@ -84,10 +85,79 @@ export record ClientCall
     @private typeRegistry: schema.TypeRegistry
 
     --- Holds one call's operation, input and settings.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
     constructor(self, operation: schema.ApiOperation, input: schema.SerializableShape, endpointResolver: endpoints.EndpointResolver, endpointParameters: {[string]: any}, endpointBuiltIns: {[string]: any}, supportedAuthSchemes: {AuthScheme}, identityResolvers: {IdentityResolver}, context: Context, typeRegistry: schema.TypeRegistry)
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+        self.operation = operation
+        self.input = input
+        self.endpointResolver = endpointResolver
+        self.endpointParameters = endpointParameters
+        self.endpointBuiltIns = endpointBuiltIns
+        self.supportedAuthSchemes = supportedAuthSchemes
+        self.identityResolvers = identityResolvers
+        self.context = context
+        self.typeRegistry = typeRegistry
     end
+end
+
+const NO_AUTH = model.ShapeId.parse("smithy.api#noAuth") as model.ShapeId
+-- Smithy-Java's UNRESOLVED endpoint: the request is serialized against it
+-- once, and each attempt applies the resolved endpoint.
+const UNRESOLVED = endpoints.Endpoint(url = "/", headers = {}, properties = {})
+
+-- The failure of one phase, with a fixed reason.
+local function failed(call: ClientCall, category: SdkErrorCategory, reason: string): SdkError
+    return SdkError(category = category, reason = reason, operation = call.operation:name())
+end
+
+-- The SdkError of a non-success response, as SdkError's categories say.
+local function fromFailure(call: ClientCall, failure: ProtocolFailure): SdkError
+    const operation = call.operation:name()
+    if failure.schema ~= nil then
+        local reason = "modeled error"
+        if failure.parseError ~= nil then
+            reason = "error body does not read into the error"
+        end
+        return SdkError(
+            category = "modeled", reason = reason, operation = operation, httpStatus = failure.httpStatus,
+            code = failure.code, requestId = failure.requestId, schema = failure.schema, value = failure.value,
+            document = failure.document
+        )
+    end
+    const parseError = failure.parseError
+    if parseError ~= nil then
+        return SdkError(
+            category = "deserialization", reason = parseError.reason, operation = operation,
+            httpStatus = failure.httpStatus, requestId = failure.requestId
+        )
+    end
+    return SdkError(
+        category = "service", reason = "service error", operation = operation, httpStatus = failure.httpStatus,
+        code = failure.code, requestId = failure.requestId
+    )
+end
+
+-- The auth option the call uses, as smithy-java's default resolver orders
+-- them: the operation's effectiveAuthSchemes(), or smithy.api#noAuth when it
+-- has none. A scheme is usable when the client supports it and it finds a
+-- resolver. Returns nil scheme and nil resolver for smithy.api#noAuth.
+local function selectAuth(call: ClientCall): (boolean, AuthScheme?, IdentityResolver?)
+    local options = call.operation:effectiveAuthSchemes()
+    if #options == 0 then
+        options = {NO_AUTH}
+    end
+    for _, id in ipairs(options) do
+        if id:tostring() == NO_AUTH:tostring() then
+            return true, nil, nil
+        end
+        for _, scheme in ipairs(call.supportedAuthSchemes) do
+            if scheme:schemeId():tostring() == id:tostring() then
+                const resolver = scheme:identityResolver(call.identityResolvers)
+                if resolver ~= nil then
+                    return true, scheme, resolver
+                end
+            end
+        end
+    end
+    return false, nil, nil
 end
 
 --- The one invocation path, as smithy-java's ClientPipeline: one protocol
@@ -96,16 +166,19 @@ export record ClientPipeline
     @private protocol: ClientProtocol
     @private transport: affine(http.HttpTransport, ClientConfig.closeTransport)
 
+    --- Closes the transport, once.
+    function close(takes self): nil
+        ClientConfig.closeTransport(self.transport)
+        return nil
+    end
+
     --- Builds the pipeline of protocol over transport, taking the
     --- transport, as smithy-java's ClientPipeline(protocol, transport).
     --- There is no static of: only a constructor may return an owner whose
     --- cleanup is a method (NUPP2131), as decision D14 records.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
     constructor(self, protocol: ClientProtocol, takes transport: http.HttpTransport): affine(ClientPipeline, ClientPipeline.close)
-        -- A consuming stub releases its owner first, as the pinned compiler
-        -- requires of every path (NUPP2603).
-        @unsafe own.release(transport)
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+        self.protocol = protocol
+        self.transport = transport
     end
 
     --- Runs call: serializes the input, then makes one attempt that
@@ -113,18 +186,69 @@ export record ClientPipeline
     --- identity, sets the endpoint, signs, sends and deserializes, and
     --- closes the response it received. Returns the output value, or an
     --- SdkError of the failing phase.
-    --- @raises any a cancellation, unchanged, after closing a live response.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
+    --- @raises any a cancellation, or any raise of the protocol, unchanged,
+    --- after closing a live response.
     function execute(self, call: ClientCall): (any?, SdkError?)
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
-    end
-
-    --- Closes the transport.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-pipeline" until that task lands.
-    function close(takes self): nil
-        -- A consuming stub releases its owner first, as the pinned compiler
-        -- requires of every path (NUPP2603).
-        @unsafe own.release(self)
-        error("unimplemented: smithy-nupp-rewrite-segment-pipeline")
+        const protocol = self.protocol
+        const operation = call.operation
+        -- Serialize once, against the unresolved endpoint.
+        local request, serialized = protocol:createRequest(operation, call.input, UNRESOLVED)
+        if request == nil then
+            return nil, failed(call, "serialization", serialized?.reason ?? "request does not serialize")
+        end
+        -- The attempt.
+        const endpoint, unresolved = call.endpointResolver:resolveEndpoint(endpoints.EndpointResolverParams(
+            operation = nil, input = call.input, clientParameters = call.endpointParameters,
+            builtIns = call.endpointBuiltIns
+        ))
+        if endpoint == nil then
+            return nil, failed(call, "endpoint", unresolved?.kind ?? "NoMatch")
+        end
+        const supported, scheme, resolver = selectAuth(call)
+        if not supported then
+            return nil, failed(call, "auth", "no supported auth scheme")
+        end
+        local identity: Identity? = nil
+        if scheme ~= nil and resolver ~= nil then
+            const result = resolver:resolveIdentity(scheme:getIdentityProperties(call.context))
+            if result.error ~= nil or result.identity == nil then
+                return nil, failed(call, "identity", "identity not resolved")
+            end
+            identity = result.identity
+        end
+        const located, misplaced = protocol:setServiceEndpoint(request as http.HttpRequest, endpoint as endpoints.Endpoint)
+        if located == nil then
+            return nil, failed(call, "endpoint", misplaced?.reason ?? "endpoint not applied")
+        end
+        request = located
+        if scheme ~= nil then
+            const signed, refused = scheme:signer():sign(request as http.HttpRequest, identity as Identity, scheme:getSignerProperties(call.context))
+            if signed == nil then
+                return nil, failed(call, "signing", refused?.message ?? "request not signed")
+            end
+            request = signed.signedRequest
+        end
+        const sent = request as http.HttpRequest
+        const response, unsent = self.transport:send(sent, http.TransportOptions())
+        if response == nil then
+            return nil, failed(call, "transport", unsent?.kind ?? "Closed")
+        end
+        const received = response as http.HttpResponse
+        local value: any? = nil
+        local failure: ProtocolFailure? = nil
+        const ok, raised = pcall(function(): nil
+            value, failure = protocol:deserializeResponse(
+                operation, schema.TypeRegistry.compose(operation:errorRegistry(), call.typeRegistry), sent, received
+            )
+            return nil
+        end)
+        received:close()
+        if not ok then
+            error(raised, 0)
+        end
+        if failure ~= nil then
+            return nil, fromFailure(call, failure as ProtocolFailure)
+        end
+        return value, nil
     end
 end

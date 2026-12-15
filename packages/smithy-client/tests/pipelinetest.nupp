@@ -1,0 +1,451 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const codec = require("smithy.codec")
+const client = require("smithy.client")
+local suite = {}
+
+-- Every double appends what it was asked to do, in order.
+local trace: {string} = {}
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+const MODEL = `{"smithy":"2.0","shapes":{`
+    .. `"a#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Input"}},`
+    .. `"a#Input":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}},`
+    .. `"a#Missing":{"type":"structure","members":{"message":{"target":"smithy.api#String"}},"traits":{"smithy.api#error":"client"}}}}`
+
+local function schemas(): schema.SchemaRegistry
+    const loaded = model.ModelAssembler.create(model.LoadOptions(declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("pipelinetest.json", MODEL):assemble():unwrap()
+    return schema.SchemaRegistry.fromModel(loaded) as schema.SchemaRegistry
+end
+
+const SECRET = "SECRET-7f3a"
+const SIGNATURE = "SIG-9b21"
+const HEADER_VALUE = "header-c4d2"
+const BODY = "body-e5f6"
+
+local record TestOperation is schema.ApiOperation
+    @readonly own: schema.Schema
+    @readonly auth: {model.ShapeId}
+
+    function schema(self): schema.Schema
+        return self.own
+    end
+
+    function inputSchema(self): schema.Schema
+        return self.own
+    end
+
+    function outputSchema(self): schema.Schema
+        return self.own
+    end
+
+    function errorSchemas(self): {schema.Schema}
+        return {}
+    end
+
+    function errorRegistry(self): schema.TypeRegistry
+        return schema.TypeRegistry.builder():build()
+    end
+
+    function effectiveAuthSchemes(self): {model.ShapeId}
+        return self.auth
+    end
+
+    function service(self): schema.ApiService
+        return nil as any
+    end
+
+    function inputBuilder(self): schema.ShapeBuilder<any>
+        return nil as any
+    end
+
+    function outputBuilder(self): schema.ShapeBuilder<any>
+        return nil as any
+    end
+end
+
+local record TestProtocol is client.ClientProtocol
+    @readonly id: model.ShapeId
+    @readonly failAt: string? = nil
+    @readonly outcome: string = "ok"
+    @readonly errorSchema: schema.Schema? = nil
+
+    function payloadCodec(self): codec.Codec
+        return codec.JsonCodec.new(codec.JsonSettings())
+    end
+
+    function createRequest(self, _: schema.ApiOperation, _: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
+        trace[#trace + 1] = `serialize ${endpoint.url}`
+        if self.failAt == "serialize" then
+            return nil, client.ProtocolError(reason = "input does not serialize")
+        end
+        return http.HttpRequestBuilder("GET", io.URI.of("https://relative.invalid/items") as io.URI):build(), nil
+    end
+
+    function setServiceEndpoint(self, request: http.HttpRequest, endpoint: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
+        trace[#trace + 1] = `set endpoint ${endpoint.url}`
+        if self.failAt == "setEndpoint" then
+            return nil, client.ProtocolError(reason = "endpoint URL does not parse")
+        end
+        return request, nil
+    end
+
+    function deserializeResponse(self, _: schema.ApiOperation, _: schema.TypeRegistry, _: http.HttpRequest, response: http.HttpResponse): (any?, client.ProtocolFailure?)
+        trace[#trace + 1] = `deserialize ${response.status}`
+        if self.outcome == "modeled" then
+            return nil, client.ProtocolFailure(
+                httpStatus = 404, code = "Missing", schema = self.errorSchema, document = nil, requestId = "req-1",
+                parseError = nil, value = "the error"
+            )
+        elseif self.outcome == "unreadable" then
+            return nil, client.ProtocolFailure(
+                httpStatus = 404, code = "Missing", schema = self.errorSchema, document = nil, requestId = "req-1",
+                parseError = client.ProtocolError(reason = BODY)
+            )
+        elseif self.outcome == "service" then
+            return nil, client.ProtocolFailure(
+                httpStatus = 503, code = "Busy", schema = nil, document = nil, requestId = "req-2", parseError = nil
+            )
+        elseif self.outcome == "parse" then
+            return nil, client.ProtocolFailure(
+                httpStatus = 200, code = nil, schema = nil, document = nil, requestId = "req-3",
+                parseError = client.ProtocolError(reason = "body does not parse")
+            )
+        elseif self.outcome == "cancel" then
+            -- The caller's scope has asked to cancel, so this raises.
+            coroutine.checkpoint()
+        elseif self.outcome == "raise" then
+            error("the protocol failed")
+        end
+        return "the output", nil
+    end
+end
+
+local record TestResolver is endpoints.EndpointResolver
+    @readonly fails: boolean = false
+
+    function resolveEndpoint(self, _: endpoints.EndpointResolverParams): (endpoints.Endpoint?, endpoints.EndpointError?)
+        trace[#trace + 1] = "endpoint"
+        if self.fails then
+            return nil, endpoints.EndpointError(kind = "NoMatch", message = HEADER_VALUE)
+        end
+        return endpoints.Endpoint(url = "https://slice.example", headers = {}, properties = {}), nil
+    end
+end
+
+local record TestIdentity is client.Identity
+end
+
+local record TestIdentityResolver is client.IdentityResolver
+    @readonly type: string
+    @readonly fails: boolean = false
+
+    function identityType(self): string
+        return self.type
+    end
+
+    function resolveIdentity(self, _: client.Context): client.IdentityResult
+        trace[#trace + 1] = `identity ${self.type}`
+        if self.fails then
+            return client.IdentityResult(error = `no credentials for ${SECRET}`)
+        end
+        return client.IdentityResult(identity = TestIdentity())
+    end
+end
+
+local record TestSigner is client.Signer
+    @readonly mode: string = "ok"
+
+    function sign(self, request: http.HttpRequest, _: client.Identity, _: client.Context): (client.SignResult?, client.AuthException?)
+        trace[#trace + 1] = "sign"
+        if self.mode == "fail" then
+            return nil, client.AuthException(message = "signing failed")
+        elseif self.mode == "cancel" then
+            coroutine.checkpoint()
+        end
+        return client.SignResult(signedRequest = request, signature = SIGNATURE), nil
+    end
+end
+
+local record TestScheme is client.AuthScheme
+    @readonly id: model.ShapeId
+    @readonly type: string
+    @readonly signs: TestSigner
+
+    function schemeId(self): model.ShapeId
+        return self.id
+    end
+
+    function identityResolver(self, resolvers: {client.IdentityResolver}): client.IdentityResolver?
+        trace[#trace + 1] = `auth selection ${self.id:tostring()}`
+        for _, resolver in ipairs(resolvers) do
+            if resolver:identityType() == self.type then
+                return resolver
+            end
+        end
+        return nil
+    end
+
+    function signer(self): client.Signer
+        return self.signs
+    end
+
+    function getSignerProperties(self, context: client.Context): client.Context
+        return context
+    end
+
+    function getIdentityProperties(self, context: client.Context): client.Context
+        return context
+    end
+end
+
+-- A transport that records each send, each response it hands out being
+-- closed, and its own close.
+local record TraceTransport is http.HttpTransport
+    @readonly status: integer
+    @readonly fails: boolean
+
+    constructor(self, status: integer, fails: boolean): affine(TraceTransport, TraceTransport.close)
+        self.status = status
+        self.fails = fails
+    end
+
+    function send(self, borrows _: http.HttpRequest, _: http.TransportOptions): (http.HttpResponse?, http.TransportError?)
+        trace[#trace + 1] = "send"
+        if self.fails then
+            return nil, http.TransportError(kind = "Connect", transfer = http.TransferState.notSent(), host = "slice.example", cause = SECRET)
+        end
+        return http.HttpResponse(
+            status = self.status, headers = http.Headers.empty(), body = http.EmptyBody.instance(),
+            transfer = http.TransferState.notSent(),
+            onDispose = function(): nil
+                trace[#trace + 1] = "response closed"
+                return nil
+            end
+        ), nil
+    end
+
+    function close(takes self): nil
+        trace[#trace + 1] = "transport closed"
+        return nil
+    end
+end
+
+local record Case
+    @readonly auth: {model.ShapeId} = {}
+    @readonly schemes: {client.AuthScheme} = {}
+    @readonly resolvers: {client.IdentityResolver} = {}
+    @readonly protocol: TestProtocol? = nil
+    @readonly resolverFails: boolean = false
+    @readonly transportFails: boolean = false
+    @readonly status: integer = 200
+end
+
+const SIGV4 = "aws.auth#sigv4"
+
+local function sigv4(signs: TestSigner?): {client.AuthScheme}
+    return {TestScheme(id = id(SIGV4), type = "aws.credentials", signs = signs ?? TestSigner())}
+end
+
+local function credentials(fails: boolean?): {client.IdentityResolver}
+    return {TestIdentityResolver(type = "aws.credentials", fails = fails ?? false)}
+end
+
+-- Runs one call through a fresh pipeline, closes the pipeline, and returns
+-- the outcome and what the doubles recorded.
+local function run(case: Case, registry: schema.SchemaRegistry): (any?, client.SdkError?, {string})
+    trace = {}
+    const operation = TestOperation(own = registry:get(id("a#Op")) as schema.Schema, auth = case.auth)
+    const protocol = case.protocol ?? TestProtocol(id = id("aws.protocols#restJson1"))
+    -- The transport is handed over at construction, through the config.
+    const config = client.ClientConfig(
+        transport = TraceTransport(case.status, case.transportFails), context = client.Context.create(),
+        typeRegistry = schema.TypeRegistry.builder():build()
+    )
+    const pipeline = client.ClientPipeline(protocol = protocol, transport = config.transport)
+    const call = client.ClientCall(
+        operation, nil as any, TestResolver(fails = case.resolverFails), {}, {["SDK::Endpoint"] = "https://slice.example"},
+        case.schemes, case.resolvers, client.Context.create(), schema.TypeRegistry.builder():build()
+    )
+    const value, problem = pipeline:execute(call)
+    pipeline:close()
+    return value, problem, trace
+end
+
+function suite.phaseOrderIsSerializeEndpointAuthIdentitySetEndpointSignSendDeserialize(): nil
+    const registry = schemas()
+    const value, problem, seen = run(Case(auth = {id(SIGV4)}, schemes = sigv4(nil), resolvers = credentials(nil)), registry)
+    test.eq(problem, nil)
+    test.eq(value, "the output")
+    test.eq(table.concat(seen, " | "), table.concat({
+        "serialize /", "endpoint", "auth selection aws.auth#sigv4", "identity aws.credentials",
+        "set endpoint https://slice.example", "sign", "send", "deserialize 200", "response closed", "transport closed",
+    }, " | "))
+end
+
+function suite.eachPhaseFailureHasItsCategoryAndStopsLaterPhases(): nil
+    const registry = schemas()
+    const signed = {id(SIGV4)}
+    const cases: {{string}} = {
+        {"serialization", "serialize /"},
+        {"endpoint", "endpoint"},
+        {"auth", "auth selection aws.auth#sigv4"},
+        {"identity", "identity aws.credentials"},
+        {"endpoint", "set endpoint https://slice.example"},
+        {"signing", "sign"},
+        {"transport", "send"},
+    }
+    const runs: {Case} = {
+        Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(nil), protocol = TestProtocol(id = id("p#P"), failAt = "serialize")),
+        Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(nil), resolverFails = true),
+        Case(auth = signed, schemes = sigv4(nil), resolvers = {}),
+        Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(true)),
+        Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(nil), protocol = TestProtocol(id = id("p#P"), failAt = "setEndpoint")),
+        Case(auth = signed, schemes = sigv4(TestSigner(mode = "fail")), resolvers = credentials(nil)),
+        Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(nil), transportFails = true),
+    }
+    for index, case in ipairs(runs) do
+        const value, problem, seen = run(case, registry)
+        test.eq(value, nil)
+        test.eq((problem as client.SdkError).category, cases[index][1])
+        test.eq((problem as client.SdkError).operation, "Op")
+        -- The failing phase is the last one that ran before the close.
+        test.eq(seen[#seen - 1], cases[index][2])
+        test.eq(seen[#seen], "transport closed")
+    end
+end
+
+function suite.noAuthResolvesNoIdentityAndSignsNothing(): nil
+    const registry = schemas()
+    for _, auth in ipairs({{}, {id("smithy.api#noAuth")}}) do
+        const output, problem, seen = run(Case(auth = auth, schemes = sigv4(nil), resolvers = credentials(nil)), registry)
+        test.eq(output, "the output")
+        test.eq(problem, nil)
+        test.eq(table.concat(seen, " | "), "serialize / | endpoint | set endpoint https://slice.example | send | deserialize 200 | response closed | transport closed")
+    end
+end
+
+function suite.aSchemeWithNoResolverIsSkippedForTheNext(): nil
+    const registry = schemas()
+    const schemes: {client.AuthScheme} = {
+        TestScheme(id = id("a#first"), type = "none.registered", signs = TestSigner()),
+        TestScheme(id = id(SIGV4), type = "aws.credentials", signs = TestSigner()),
+    }
+    const output, problem, seen = run(Case(auth = {id("a#first"), id(SIGV4)}, schemes = schemes, resolvers = credentials(nil)), registry)
+    test.eq(output, "the output")
+    test.eq(problem, nil)
+    test.eq(seen[3], "auth selection a#first")
+    test.eq(seen[4], "auth selection aws.auth#sigv4")
+    test.eq(seen[5], "identity aws.credentials")
+end
+
+function suite.failuresMapToTheirCategories(): nil
+    const registry = schemas()
+    const missing = registry:get(id("a#Missing")) as schema.Schema
+    local modeledOut, modeled = run(Case(protocol = TestProtocol(id = id("p#P"), outcome = "modeled", errorSchema = missing), status = 404), registry)
+    test.eq(modeledOut, nil)
+    test.eq(modeled?.category, "modeled")
+    test.eq((modeled?.schema as schema.Schema).id:tostring(), "a#Missing")
+    test.eq(modeled?.value, "the error")
+    test.eq(modeled?.requestId, "req-1")
+    test.eq(modeled?.code, "Missing")
+    test.eq(modeled?.httpStatus, 404)
+    local unreadableOut, unreadable = run(Case(protocol = TestProtocol(id = id("p#P"), outcome = "unreadable", errorSchema = missing), status = 404), registry)
+    test.eq(unreadableOut, nil)
+    test.eq(unreadable?.category, "modeled")
+    test.eq(unreadable?.reason, "error body does not read into the error")
+    local serviceOut, service = run(Case(protocol = TestProtocol(id = id("p#P"), outcome = "service"), status = 503), registry)
+    test.eq(serviceOut, nil)
+    test.eq(service?.category, "service")
+    test.eq(service?.schema, nil)
+    test.eq(service?.code, "Busy")
+    local parseOut, parse, seen = run(Case(protocol = TestProtocol(id = id("p#P"), outcome = "parse")), registry)
+    test.eq(parseOut, nil)
+    test.eq(parse?.category, "deserialization")
+    test.eq(seen[#seen - 1], "response closed")
+end
+
+function suite.noSdkErrorTextHoldsASecretSignatureHeaderOrBody(): nil
+    const registry = schemas()
+    const signed = {id(SIGV4)}
+    const missing = registry:get(id("a#Missing")) as schema.Schema
+    for _, case in ipairs({
+        Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(true)),
+        Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(nil), resolverFails = true),
+        Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(nil), transportFails = true),
+        Case(auth = signed, schemes = sigv4(TestSigner(mode = "fail")), resolvers = credentials(nil)),
+        Case(auth = signed, schemes = sigv4(nil), resolvers = credentials(nil), protocol = TestProtocol(id = id("p#P"), failAt = "serialize")),
+        Case(protocol = TestProtocol(id = id("p#P"), outcome = "unreadable", errorSchema = missing)),
+    }) do
+        const output, problem = run(case, registry)
+        test.eq(output, nil)
+        -- Every case here fails, so each has an SdkError to scan.
+        test.eq(problem ~= nil, true)
+        const text = `${problem?.category} ${problem?.reason} ${problem?.operation} ${problem?.code}`
+        for _, hidden in ipairs({SECRET, SIGNATURE, HEADER_VALUE, BODY}) do
+            test.eq(text:find(hidden, 1, true), nil)
+        end
+    end
+end
+
+function suite.aRaiseClosesTheLiveResponseOnceAndPropagates(): nil
+    const registry = schemas()
+    const ok, raised = pcall(function(): nil
+        run(Case(protocol = TestProtocol(id = id("p#P"), outcome = "raise")), registry)
+        return nil
+    end)
+    test.eq(ok, false)
+    test.contains(tostring(raised), "the protocol failed")
+    local closes = 0
+    for _, entry in ipairs(trace) do
+        if entry == "response closed" then
+            closes += 1
+        end
+    end
+    test.eq(closes, 1)
+end
+
+function suite.aCancellationClosesTheLiveResponseAndPropagatesUnchanged(): nil
+    const registry = schemas()
+    for _, case in ipairs({
+        Case(protocol = TestProtocol(id = id("p#P"), outcome = "cancel")),
+        Case(auth = {id(SIGV4)}, schemes = sigv4(TestSigner(mode = "cancel")), resolvers = credentials(nil)),
+    }) do
+        local cancelled = false
+        coroutine.run(function(borrows scope: coroutine.Scope): nil
+            scope:spawn(|| -> do
+                scope:cancel("the caller gave up")
+                const ok, raised = pcall(function(): nil
+                    run(case, registry)
+                    return nil
+                end)
+                cancelled = not ok and coroutine.iscancelled(raised)
+                if not ok then
+                    error(raised, 0)
+                end
+            end)
+        end)
+        test.eq(cancelled, true)
+        local closes = 0
+        local sends = 0
+        for _, entry in ipairs(trace) do
+            if entry == "response closed" then
+                closes += 1
+            elseif entry == "send" then
+                sends += 1
+            end
+        end
+        -- A response that was received is closed once; a cancelled signer
+        -- sends nothing.
+        test.eq(closes, sends)
+    end
+end
+
+return suite
