@@ -153,20 +153,32 @@ value that stands for Smithy-Java's `CallException` and `ModeledException`,
 since a Nupp failure is a returned value, not a thrown type.
 
 `ClientConfig` holds the transport, as Smithy-Java's `ClientConfig` does:
-its `transport` field is an owner, so a config is an owner too. The client
-moves that transport into the `ClientPipeline` constructor, which takes
-Smithy-Java's `(protocol, transport)` arguments, and `ClientPipeline:close`
-closes it. Smithy-Java also has a static `ClientPipeline.of` that checks the
-two are compatible; the pinned compiler lets only a constructor return an
-owner whose cleanup is a method (NUPP2131), so Nupp has the constructor
-only, as decision D14 records. `ClientCall`
-carries the operation, the input and the client's settings the pipeline
-reads, the endpoint resolver and parameters, the supported auth schemes, the
-identity resolvers, the context and the type registry, as Smithy-Java's
-`ClientCall` carries them; the client design adds the ones a request
-override resolves. `endpointParameters` and `endpointBuiltIns` keep the
-landed `EndpointResolverParams` names, where Smithy-Java passes them as
-context keys.
+its `transport` field is an owner, so a config is an owner too. Its
+constructor takes the transport and the other settings, an omitted one
+keeping its default, and returns `affine(ClientConfig, ClientConfig.close)`;
+`ClientConfig:close` closes a transport no client took. Smithy-Java builds
+the config with a `Builder` and gives it no `close`. The pinned compiler
+types a record built from its fields by the concrete transport's cleanup, so
+no parameter typed `ClientConfig` accepts one that holds a concrete
+transport, such as a test transport; only a constructor that states the
+owner makes every config one type, as decision D15 records. The transport's
+cleanup function is private to `smithy.client.pipeline`, so only
+`ClientConfig:close` and `ClientPipeline:close` end a transport. A caller
+that names the owner type imports `ClientConfig` from
+`smithy.client.pipeline`, since the root's type alias does not carry
+`ClientConfig.close` at the pin. The client moves that transport into the
+`ClientPipeline` constructor, which takes Smithy-Java's `(protocol,
+transport)` arguments, and `ClientPipeline:close` closes it. Smithy-Java
+also has a static `ClientPipeline.of` that checks the two are compatible;
+the pinned compiler lets only a constructor return an owner whose cleanup is
+a method (NUPP2131), so Nupp has the constructor only, as decision D14
+records. `ClientCall` carries the operation, the input and the client's
+settings the pipeline reads, the endpoint resolver and parameters, the
+supported auth schemes, the identity resolvers, the context and the type
+registry, as Smithy-Java's `ClientCall` carries them; the client design adds
+the ones a request override resolves. `endpointParameters` and
+`endpointBuiltIns` keep the landed `EndpointResolverParams` names, where
+Smithy-Java passes them as context keys.
 
 `ClientPipeline`'s protocol and transport are private fields, as
 Smithy-Java's are `private final`, so no holder can send around `execute`
@@ -281,23 +293,25 @@ model and `SchemaRegistry.fromModel`. Neither is exported, since a caller
 names an operation by its name; the dynamic design decides later whether to
 export them.
 
-`create` and the `ClientConfig` record stand in for Smithy-Java's
+`create` and the `ClientConfig` constructor stand in for Smithy-Java's
 `DynamicClient.builder()`, as the architecture's `## Implementation
-language` rules out builders. `create` takes the config. It selects the
-protocol by calling
-`protocols:select(service, ids)` with the IDs of the service's traits in
-declared order, the form the core's `ProtocolRegistry` takes. With no
-`endpointResolver` in the config it parses the service's
-`smithy.rules#endpointRuleSet` with `FunctionTable.standard()` and builds a
-`DecisionTreeEndpointResolver`. It then moves the config's transport into
-the `ClientPipeline` constructor and keeps the config's other
-settings in seven private fields for each `ClientCall`. It cannot keep the
-config itself: once its transport has moved, the pinned compiler refuses
-to keep the partly moved record (NUPP2602). The compiler's own fix, an
-optional `transport` field, is not taken, since it would let a
-`ClientConfig` with no transport exist and move that failure from client
-creation to the first call. On a refusal `create` closes the transport
-before it returns the `SdkError`.
+language` rules out builders. `create` takes the config as
+`affine(ClientConfig, ClientConfig.close)` (D15), so it owns the transport
+from the call. It selects the protocol by calling `protocols:select(service,
+ids)` with the IDs of the service's traits in declared order, the form the
+core's `ProtocolRegistry` takes. With no `endpointResolver` in the config it
+parses the service's `smithy.rules#endpointRuleSet` with
+`FunctionTable.standard()` and builds a `DecisionTreeEndpointResolver`. It
+then moves the config's transport into the `ClientPipeline` constructor and
+keeps the config's other settings in seven private fields for each
+`ClientCall`. It cannot keep the config itself: once its transport has
+moved, the pinned compiler refuses to keep the partly moved record
+(NUPP2602). The compiler's own fix, an optional `transport` field, is not
+taken, since it would let a `ClientConfig` with no transport exist and move
+that failure from client creation to the first call. Only a parameter that
+takes the config may move its transport out; a config held in a local
+refuses the move (NUPP2602). On a refusal `create` closes the config, and
+with it the transport, before it returns the `SdkError`.
 
 `call` finds the operation by name in the service's closure, coerces an
 input Document that is not already of the input schema with
@@ -417,17 +431,17 @@ headers, then the body with the codec into the output or error builder.
 
 ## Lifecycle and failure
 
-The client owns its transport from construction: the `ClientConfig` takes
-it, the client moves it into the `ClientPipeline` constructor, and
-`DynamicClient:close`
-closes the pipeline and with it the transport, once. The pipeline owns each
-response from `send` until it closes it in step 8, on every path; the
-core's `HttpErrorDeserializer` reads an error body in full before that
-close. A `DynamicClient` and its pipeline settings are immutable and may
-be shared by concurrent calls through a borrow; a `ClientCall` and the
-attempt's request, endpoint, identity and signed request live for one
-`execute`. `StaticIdentityResolver`, `SigV4Signer`, `SigV4AuthScheme`,
-`HttpBinding` and its serializers hold no mutable state.
+The client owns its transport from construction: the `ClientConfig`
+constructor takes it, the client moves it into the `ClientPipeline`
+constructor, and `DynamicClient:close` closes the pipeline and with it the
+transport, once. The pipeline owns each response from `send` until it closes
+it in step 8, on every path; the core's `HttpErrorDeserializer` reads an
+error body in full before that close. A `DynamicClient` and its pipeline
+settings are immutable and may be shared by concurrent calls through a
+borrow; a `ClientCall` and the attempt's request, endpoint, identity and
+signed request live for one `execute`. `StaticIdentityResolver`,
+`SigV4Signer`, `SigV4AuthScheme`, `HttpBinding` and its serializers hold no
+mutable state.
 
 Failures are `SdkError` values with fixed reasons; only a cancellation or a
 defect raises. No `SdkError`, `IdentityResult` error or `AuthException`
@@ -565,7 +579,8 @@ PRs: split
     - Tests prove the pipeline, context and auth assertions in `## Tests`, `segment.pipeline-phase-order` and `segment.cleanup-close-cancel` included; `sh scripts/pkg.sh smithy-client test` passes.
     - It proves decision D3 and mapping R4 for one attempt; `smithy.client` still imports no `smithy.binding`, `smithy.dynamic` or `smithy.aws`, and the compat `verify` command passes. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-segment-dynamic-client` Call a loaded operation through DynamicClient (AR1, AR3, AR5, §D6)
-    - Door: one-way: `DynamicClient` becomes the export of a new `smithy.dynamic` package root, with the private fields its stub declares, in `packages/smithy-dynamic/surface.json`.
+    - Door: one-way: `DynamicClient` becomes the export of a new `smithy.dynamic` package root, with the private fields its stub declares, in `packages/smithy-dynamic/surface.json`; `smithy.client`'s landed `ClientConfig` gains its §D2 constructor and `close` and loses the public `closeTransport` (D15), in `packages/smithy-client/surface.json`.
+    - `pipeline.nupp` gives `ClientConfig` its §D2 constructor and `close` and makes the transport's cleanup a module-private function that `ClientPipeline` also uses; `create` takes `affine(ClientConfig, ClientConfig.close)`; `packages/smithy-client/surface.json` is regenerated with the compat `surface --update` command, and `sh scripts/pkg.sh smithy-client test` passes with a test that a config closes its transport once, whether it is closed or moved into a pipeline. This task is the config's first caller, so the change lands here.
     - `client.nupp` replaces its stub bodies with §D6, with module-private `DynamicOperation` and `DynamicApiService` that meet the core's §D5 loaded-view contract; `packages/smithy-dynamic/src/smithy/dynamic/init.nupp` exports `DynamicClient` only, and `surface.json` is made with the compat `surface --update` command; `stubtest.nupp` is replaced.
     - Tests prove the DynamicClient assertions in `## Tests`, `segment.model-load`, `segment.schema-operation-lookup` and `segment.dynamic-input-coercion` included, with test doubles for the protocol, auth and transport; `sh scripts/pkg.sh smithy-dynamic test` passes.
     - It proves mapping R9 for the slice: `smithy.dynamic` imports no `smithy.aws` or `smithy.binding`, and the compat `verify` command passes. Rollback reverts this PR alone.
