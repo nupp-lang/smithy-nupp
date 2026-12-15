@@ -17,11 +17,12 @@ const {type Context} = require("smithy.client.context")
 
 --- A client of one service of a loaded model. It owns its pipeline and,
 --- through it, the transport its config handed over; close closes them.
---- It keeps the config's other settings for each ClientCall, immutable
---- after create.
+--- It keeps the config's other settings for each ClientCall, and the
+--- model's schemas and the service's operations by name, built once;
+--- immutable after create. Every field is private, as smithy-java's are.
 export record DynamicClient
-    @readonly model: model.Model
-    @readonly service: model.ShapeId
+    @private model: model.Model
+    @private service: model.ShapeId
     @private pipeline: ClientPipeline
     @private endpointResolver: endpoints.EndpointResolver
     @private endpointParameters: {[string]: any}
@@ -30,6 +31,11 @@ export record DynamicClient
     @private identityResolvers: {IdentityResolver}
     @private context: Context
     @private typeRegistry: schema.TypeRegistry
+    --- smithy-java's schemaConverter: the model's schemas, built once.
+    @private schemaRegistry: schema.SchemaRegistry
+    --- smithy-java's operationNames: the ID of each operation the service
+    --- contains, by its name.
+    @private operationNames: {[string]: model.ShapeId}
 
     --- Builds the client from config, taking its transport: selects the
     --- protocol through protocols from the service's traits, in declared
