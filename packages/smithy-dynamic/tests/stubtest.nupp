@@ -40,7 +40,7 @@ end
 
 local function assemble(text: string, service: string): model.Model
     const options = model.LoadOptions(service = id(service), declaredRoots = {}, limits = model.LoadLimits.defaults())
-    return model.ModelAssembler.create(options):addUnparsedModel("dynamictest.json", text):assemble():unwrap()
+    return model.ModelAssembler.create(options):addUnparsedModel("stubtest.json", text):assemble():unwrap()
 end
 
 -- Declared roots refuse "..", so the slice, which lives outside the package,
