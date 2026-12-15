@@ -42,10 +42,10 @@ export record DynamicClient
     --- order, unless config names one, and builds the direct decision-tree
     --- endpoint resolver from the service's smithy.rules#endpointRuleSet
     --- trait with the standard function table unless config names a
-    --- resolver. An unknown service or no supported protocol is an SdkError
-    --- of category "serialization", and no ruleset and no resolver, or a
-    --- ruleset that does not parse, one of category "endpoint"; on either
-    --- the transport is closed.
+    --- resolver. An unknown service, no supported protocol or a model with
+    --- no schemas is an SdkError of category "serialization", and no ruleset
+    --- and no resolver, or a ruleset that does not parse, one of category
+    --- "endpoint"; on either the transport is closed.
     --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
     function create(loaded: model.Model, service: model.ShapeId, protocols: ProtocolRegistry, takes config: ClientConfig): (DynamicClient?, SdkError?)
         -- A consuming stub releases its owner first, as the pinned compiler

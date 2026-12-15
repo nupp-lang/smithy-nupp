@@ -16,22 +16,22 @@ const {type Identity, type IdentityResolver, type Signer, type AuthScheme, type 
 const {Context} = require("smithy.client.context")
 const {type Context, type ContextKey} = require("smithy.client.context")
 
---- AWS credentials, as smithy-java's AwsCredentialsIdentity. tostring
---- shows the access key ID only.
+--- AWS credentials, as smithy-java's AwsCredentialsIdentity. The secret
+--- key lives in a private closure, so a field dump, such as an assertion's
+--- failure text, shows a function and never the key.
 export record AwsCredentialsIdentity is Identity
     @readonly accessKeyId: string
-    @private secretAccessKey: string
-    --- Shows the access key ID only.
-    metamethod __tostring: function(self): string
+    @private secret: function(): string
 
     constructor(self, accessKeyId: string, secretAccessKey: string)
         error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
     end
-end
 
---- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
-AwsCredentialsIdentity.__tostring = function(self: AwsCredentialsIdentity): string
-    error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+    --- Returns the secret key, as smithy-java's secretAccessKey().
+    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
+    function secretAccessKey(self): string
+        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+    end
 end
 
 --- The context keys SigV4 reads, as smithy-java's SigV4Settings with the
