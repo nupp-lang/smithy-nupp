@@ -296,11 +296,14 @@ Every other byte is pinned by `SliceGetItemSigned` (§D7). The identity holds
 no session token in the slice. `AwsCredentialsIdentity` keeps the secret key
 in a private closure and returns it from `secretAccessKey()`, as
 Smithy-Java's `AwsCredentialsIdentity.secretAccessKey()` does; the signer
-reads it only there. A field dump shows the closure, never the key, so
-`tostring`, an error, an `SdkError` and an assertion's failure text, which
-dumps a record's fields, never hold it; the signer never logs. No assertion
-compares an identity or a value holding one; a test compares `accessKeyId`
-and the signed request.
+reads it only there. No dump of the record holds the key: a field dump, such
+as an assertion's failure text, shows the closure. So `tostring`,
+`string.format`, string interpolation, an error, an `SdkError` text and a
+Document built over the identity never hold it. Code that calls
+`secretAccessKey()`, or reads the closure with the `debug` library, can; the
+signer never logs. No assertion takes an identity or a value holding one,
+except `test.eq(identity, other)` run inside `pcall` and followed by a check
+that the captured failure text lacks the secret.
 
 ### D6 DynamicClient and the loaded views
 
@@ -493,7 +496,7 @@ mutable state.
 Failures are `SdkError` values with fixed reasons; only a cancellation or a
 defect raises. No `SdkError`, `IdentityResult` error or `AuthException`
 holds a body, a header value, a secret, a signature or the full URL, and
-`AwsCredentialsIdentity`'s secret is private.
+`AwsCredentialsIdentity` holds its secret in a private closure (§D5).
 
 ## Integration
 
@@ -544,8 +547,10 @@ model companions, and the model input is Smithy JSON AST (§Files).
   other statuses.
 - SigV4 (§D5): `SliceGetItemSigned` passes; a missing `SigV4Settings` key
   and a non-AWS identity are `AuthException`s; `secretAccessKey()` returns
-  the secret, and neither `tostring`, an error nor a failed assertion on the
-  identity or a table holding it shows it.
+  the secret, and `tostring`, `string.format` and an error of the identity
+  lack it. No assertion takes an identity or a value holding one, except
+  `test.eq(identity, other)` run inside `pcall` and followed by a check that
+  the captured failure text lacks the secret.
 - DynamicClient (§D6): the slice loads and selects restJson1
   (`segment.model-load`); `GetItem` is found by name and an unknown name is
   `serialization` (`segment.schema-operation-lookup`); in a model assembled
@@ -651,7 +656,7 @@ PRs: split
     - Door: one-way: `AwsCredentialsIdentity`, `SigV4Settings` and `SigV4AuthScheme` become exports of `smithy.aws`, with the private fields and the `AwsCredentialsIdentity:secretAccessKey()` accessor their stubs declare; `SigV4Signer` stays a module record that the root does not export.
     - `sigv4.nupp` replaces its stub bodies with §D5; `smithy.aws` exports the three names, and `packages/smithy-aws/surface.json` is regenerated.
     - The test-only `aws.auth#sigv4` stand-in and the SigV4 entries leave the segment test; tests prove the SigV4 assertions in `## Tests`; `sh scripts/pkg.sh smithy-aws test` and `sh scripts/pkg.sh smithy-conformance test` pass.
-    - It proves mapping R6 for the slice: identity and signing run after the endpoint is final, no text holds the secret, and no assertion compares an identity or a value holding one. Rollback reverts this PR alone.
+    - It proves mapping R6 for the slice: identity and signing run after the endpoint is final, and no dump of the identity holds the secret. No assertion takes an identity or a value holding one, except `test.eq(identity, other)` run inside `pcall` and followed by a check that the captured failure text lacks the secret. Rollback reverts this PR alone.
 - [ ] `smithy-nupp-rewrite-segment-scopes` Pass every segment scope with no listed failure (AR5, §D7)
   - The segment test lists no `expectedFailures` and registers no stand-in; every `segment.*` corpus scope reports only `PASS`, and `core.restjson1` reports no `FAIL`, `ERROR` or `XPASS`; `sh scripts/pkg.sh smithy-conformance test` and `sh scripts/check-all.sh` pass.
   - It proves decision D2: loaded `GetItem` runs through `DynamicClient`, `ClientPipeline`, restJson1, the decision-tree endpoint and SigV4 over `InMemoryTransport`. Rollback reverts this PR alone.
