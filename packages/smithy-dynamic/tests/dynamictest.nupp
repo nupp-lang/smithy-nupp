@@ -159,22 +159,26 @@ local function protocols(): client.ProtocolRegistry
     return client.ProtocolRegistry(entries)
 end
 
-local type ConfigTransport = affine(http.HttpTransport, client.ClientConfig.closeTransport)
-
 -- Builds a config over a fresh transport and asks for a client, so each
--- case's refusal or client is the DynamicClient.create result. A
--- ClientConfig's transport field is owned through ClientConfig.closeTransport,
--- so a concrete transport enters it through own.release and own.adopt, which
--- the pinned compiler requires of every caller.
+-- case's refusal or client is the DynamicClient.create result.
 local function attempt(loaded: model.Model, service: string, registry: client.ProtocolRegistry, builtIns: {[string]: any}?): (dynamic.DynamicClient?, client.SdkError?)
     trace = {}
-    const owned = @unsafe own.adopt<ConfigTransport>(@unsafe own.release(TraceTransport()))
     return dynamic.DynamicClient.create(loaded, id(service), registry, client.ClientConfig(
-        transport = owned,
+        transport = TraceTransport(),
         endpointBuiltIns = builtIns ?? {["SDK::Endpoint"] = "https://slice.example"},
         supportedAuthSchemes = {TestScheme()}, identityResolvers = {client.StaticIdentityResolver("aws.credentials", TestIdentity())},
         context = client.Context.create(), typeRegistry = schema.TypeRegistry.builder():build()
     ))
+end
+
+-- Whether create refused: a client it made anyway is closed, so the
+-- assertion fails without leaking the transport.
+local function refused(takes made: dynamic.DynamicClient?): boolean
+    if made ~= nil then
+        made:close()
+        return false
+    end
+    return true
 end
 
 local function created(loaded: model.Model, service: string, builtIns: {[string]: any}?): dynamic.DynamicClient
@@ -265,25 +269,25 @@ function suite.testARefusedCreateClosesTheTransportAndNamesItsCategory(): nil
     -- No supported protocol.
     const empty: {[string]: function(service: model.ShapeId): client.ClientProtocol} = {}
     const first, noProtocol = attempt(loaded, "a#Service", client.ProtocolRegistry(empty), nil)
-    test.eq(first, nil)
+    test.eq(refused(first), true)
     test.eq(noProtocol?.category, "serialization")
     test.eq(count("transport closed"), 1)
     -- An unknown service.
     const second, unknown = attempt(loaded, "a#Absent", protocols(), nil)
-    test.eq(second, nil)
+    test.eq(refused(second), true)
     test.eq(unknown?.category, "serialization")
     test.eq(unknown?.reason, "unknown service")
     test.eq(count("transport closed"), 1)
     -- No ruleset and no resolver.
     const third, norules = attempt(assemble(modelText(""), "a#Service"), "a#Service", protocols(), nil)
-    test.eq(third, nil)
+    test.eq(refused(third), true)
     test.eq(norules?.category, "endpoint")
     test.eq(norules?.reason, "no endpoint ruleset")
     test.eq(count("transport closed"), 1)
     -- A ruleset that does not parse.
     const broken = assemble(modelText(`,"smithy.rules#endpointRuleSet":{"version":"1.0","parameters":{},"rules":"bad"}`), "a#Service")
     const fourth, notrules = attempt(broken, "a#Service", protocols(), nil)
-    test.eq(fourth, nil)
+    test.eq(refused(fourth), true)
     test.eq(notrules?.category, "endpoint")
     test.eq(count("transport closed"), 1)
 end

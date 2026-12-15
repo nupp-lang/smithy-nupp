@@ -175,11 +175,11 @@ export record DynamicClient
     --- of category "serialization", and no ruleset and no resolver, or a
     --- ruleset that does not parse, one of category "endpoint"; on either
     --- the transport is closed.
-    function create(loaded: model.Model, service: model.ShapeId, protocols: ProtocolRegistry, takes config: ClientConfig): (DynamicClient?, SdkError?)
+    function create(loaded: model.Model, service: model.ShapeId, protocols: ProtocolRegistry, takes config: affine(ClientConfig, ClientConfig.close)): (DynamicClient?, SdkError?)
         const name = service:tostring()
         const shape = loaded:shape(service)
         if shape == nil or (shape as model.Shape).kind ~= "service" then
-            ClientConfig.closeTransport(config.transport)
+            config:close()
             return nil, refused("serialization", "unknown service", name)
         end
         const declared = shape as model.Shape
@@ -187,7 +187,7 @@ export record DynamicClient
         if protocol == nil then
             const selected, unsupported = protocols:select(service, traitIds(declared))
             if selected == nil then
-                ClientConfig.closeTransport(config.transport)
+                config:close()
                 return nil, refused("serialization", unsupported?.reason ?? "unsupported protocol", name)
             end
             protocol = selected
@@ -196,13 +196,13 @@ export record DynamicClient
         if resolver == nil then
             const raw = declared.traits:get("smithy.rules#endpointRuleSet")
             if raw == nil then
-                ClientConfig.closeTransport(config.transport)
+                config:close()
                 return nil, refused("endpoint", "no endpoint ruleset", name)
             end
             const functions = endpoints.FunctionTable.standard()
             const ruleset, unparsed = endpoints.RuleSetParser.parse(raw, functions)
             if ruleset == nil then
-                ClientConfig.closeTransport(config.transport)
+                config:close()
                 return nil, refused("endpoint", unparsed?.kind ?? "endpoint ruleset does not parse", name)
             end
             resolver = endpoints.DecisionTreeEndpointResolver(ruleset as endpoints.EndpointRuleSet, functions)
