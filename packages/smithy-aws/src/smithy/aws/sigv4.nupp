@@ -21,10 +21,17 @@ const {type Context, type ContextKey} = require("smithy.client.context")
 export record AwsCredentialsIdentity is Identity
     @readonly accessKeyId: string
     @private secretAccessKey: string
+    --- Shows the access key ID only.
+    metamethod __tostring: function(self): string
 
     constructor(self, accessKeyId: string, secretAccessKey: string)
         error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
     end
+end
+
+--- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
+AwsCredentialsIdentity.__tostring = function(self: AwsCredentialsIdentity): string
+    error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
 end
 
 --- The context keys SigV4 reads, as smithy-java's SigV4Settings with the

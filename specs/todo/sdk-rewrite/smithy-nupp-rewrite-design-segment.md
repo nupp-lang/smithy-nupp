@@ -249,12 +249,18 @@ new value instead of changing the receiver, so a shared value never
 changes.
 
 It replaces the core's `HttpBindingFactory` seam, as decision D9 records:
-`HttpBindingFactory` is removed; `HttpBindingClientProtocol` holds one
-`HttpBinding`, as Smithy-Java's holds `new HttpBinding()`, and its
-`createRequest` and `deserializeResponse` use the serializer and
-deserializer as Smithy-Java's do, Content-Type included;
-`HttpBindingErrorFactory` reads errors through a `ResponseDeserializer`;
-and `RestJsonClientProtocol`'s constructor drops its `bindings` argument.
+`HttpBindingFactory` is removed; `HttpBindingClientProtocol` reaches one
+`HttpBinding` through `httpBinding()`, Smithy-Java's protected accessor of
+its `private final HttpBinding httpBinding = new HttpBinding()`: Nupp has no
+protected member, so it is an interface method, which
+`RestJsonClientProtocol` answers with a module-private shared `HttpBinding`,
+and the interface's `bindings` field goes; its `createRequest` and
+`deserializeResponse` use the serializer and deserializer as Smithy-Java's
+do, Content-Type included; `HttpBindingErrorFactory` reads errors through a
+`ResponseDeserializer` from its private `httpBinding`, set by a constructor
+of an optional `HttpBinding` that defaults to a new one, as Smithy-Java's
+two constructors do, and its public `bindings` field goes; and
+`RestJsonClientProtocol`'s constructor drops its `bindings` argument.
 
 The slice routes what `GetItem` and `ItemNotFound` use: the
 `smithy.api#http` method and URI pattern, `smithy.api#httpLabel`,
@@ -284,10 +290,11 @@ name the service's `aws.auth#sigv4` trait `name`, and its
 the context's region, signing name and clock. As for every service but S3,
 the path is encoded again for the canonical request, Smithy-Java's
 `DOUBLE_URL_ENCODE` default, so `/items/a%20b` signs as `/items/a%2520b`.
-Every other byte is pinned by `SliceGetItemSigned` (§D7). The identity
-holds no session token in the slice. The secret key is a private field,
-never in `tostring`, an error, an `SdkError` or a test failure text; the
-signer never logs.
+Every other byte is pinned by `SliceGetItemSigned` (§D7). The identity holds
+no session token in the slice. The secret key is a private field;
+`AwsCredentialsIdentity` declares a `__tostring` metamethod that shows the
+access key ID only, so the secret is never in `tostring`, an error, an
+`SdkError` or a test failure text; the signer never logs.
 
 ### D6 DynamicClient and the loaded views
 
@@ -330,6 +337,19 @@ that takes the config may move its transport out; a config held in a local
 refuses the move (NUPP2602). On a refusal `create` closes the config, and
 with it the transport, before it returns the `SdkError`.
 
+Each loaded operation's `effectiveAuthSchemes` comes from the client's
+service, as Smithy-Java's `DynamicOperation.create` takes
+`ServiceIndex.getEffectiveAuthSchemes(service, operation, NO_AUTH_AWARE)`:
+the operation's `smithy.api#auth` value, else the service's, keeping the
+schemes the service carries, in that order; else every auth trait the
+service carries, by shape ID; then `smithy.api#noAuth` when the list is
+empty or the operation has `smithy.api#optionalAuth`. The view does not take
+`OperationSchema.auth` from the registry, which finds an operation's service
+only when the service lists it directly or the model selected it, so a
+resource-bound operation in a model with no selected service would get no
+schemes and go unsigned. Schemes come only from the service; none is dropped
+silently.
+
 `call` finds the operation by name in `operationNames`, coerces an input
 Document that is not already of the input schema with `Value.construct` and
 the default `ValueLimits`, builds the `ClientCall`, and runs the pipeline.
@@ -340,18 +360,22 @@ built.
 
 The binding is a test-only invoker in
 `packages/smithy-conformance/tests/helpers/`, since `smithy.conformance` may
-import no client package and no package may import `smithy.conformance`.
-The landed `OperationInvoker` and `InvocationRequest` keep their
-signatures. The core's §D4 planned to make the request's transport a
-borrowed field; that would forbid handing it to a client, which owns its
-transport. So the runner keeps lending the transport it owns as it does
-today, and the invoker hands the `ClientConfig` an owned test-only
-forwarding transport in the helpers: its `send` forwards to the runner's
-transport and its `close` does nothing. The invoker closes its
-`DynamicClient` normally, with no `@unsafe`, and neither a refused create,
-a raise nor a cancellation closes the runner's transport early, so the
-runner still reads the requests and live responses and closes it once.
-Production callers hand the transport itself and close the client.
+import no client package and no package may import `smithy.conformance`. The
+landed `OperationInvoker` and `InvocationRequest` keep their signatures. The
+core's §D4 planned to make the request's transport a borrowed field; that
+would forbid handing it to a client, which owns its transport. So the runner
+keeps lending the transport it owns as it does today, and the invoker hands
+the `ClientConfig` an owned test-only forwarding transport in the helpers:
+its `send` forwards to the runner's transport and its `close` does nothing.
+The invoker closes its `DynamicClient` normally, with no `@unsafe`, and
+neither a refused create, a raise nor a cancellation closes the runner's
+transport early, so the runner still reads the requests and live responses
+and closes it once. Production callers hand the transport itself and close
+the client. The invoker's function literal hands each request to a
+module-level function that creates the client, and passes it to a function
+that takes it, calls the operation and closes it: at the pinned compiler a
+client that `create` returns inside a function literal is not an owner, so
+its `close` is refused (NUPP2602).
 
 For each case the invoker builds a `DynamicClient` over the case's model
 with a `ProtocolRegistry` of `RestJsonClientProtocol` and the built-in
@@ -519,7 +543,8 @@ model companions, and the model input is Smithy JSON AST (§Files).
   (`segment.model-load`); `GetItem` is found by name and an unknown name is
   `serialization` (`segment.schema-operation-lookup`); in a model assembled
   with no selected service, a client finds its own service's operations,
-  resource-bound ones included, and not another service's; a raw table input is
+  resource-bound ones included, and not another service's, and a
+  resource-bound operation takes the service's SigV4 scheme and is signed; a raw table input is
   coerced and a wrong-typed member is `serialization` before any send
   (`segment.dynamic-input-coercion`); the slice's ruleset resolves
   `SDK::Endpoint` and a call without it is `endpoint`; a model with no
@@ -610,13 +635,13 @@ PRs: split
     - It proves decision D3 for the oracle: no runner source names a client type. Rollback reverts this PR alone.
 - [ ] `smithy-nupp-rewrite-segment-slices` Build the binding and SigV4 slices (**PARALLEL**)
   - [ ] `smithy-nupp-rewrite-segment-http-binding` Route the slice's members with HttpBinding (AR4, §D4)
-    - Door: one-way: `HttpBinding`, `RequestSerializer` and `ResponseDeserializer` become exports of `smithy.binding`, with the private fields their stubs declare, and `HttpBindingFactory` is removed; `HttpBindingClientProtocol` and `HttpBindingErrorFactory` hold an `HttpBinding`, and `RestJsonClientProtocol`'s constructor drops its `bindings` argument.
+    - Door: one-way: `HttpBinding`, `RequestSerializer` and `ResponseDeserializer` become exports of `smithy.binding`, with the private fields their stubs declare, and `HttpBindingFactory` is removed; `HttpBindingClientProtocol` loses its `bindings` field and gains `httpBinding()`, `HttpBindingErrorFactory` loses its public `bindings` field for a private `httpBinding` and a constructor of an optional `HttpBinding`, and `RestJsonClientProtocol`'s constructor drops its `bindings` argument.
     - `httpbinding.nupp` replaces its stub bodies with §D4 and `## Algorithms`; the protocol code and every landed caller take the new types; `packages/smithy-binding/surface.json` and `packages/smithy-aws/surface.json` are regenerated.
     - The conformance helpers drop the body-only binding and the expected-failures helper; `core.restjson1` reports `PASS` for its two `RestJsonSimpleScalarProperties` cases and the same status for every other case; the binding's entries leave the segment test's `expectedFailures`.
     - Tests prove the HttpBinding assertions in `## Tests`; `sh scripts/pkg.sh smithy-binding test`, `sh scripts/pkg.sh smithy-aws test` and `sh scripts/pkg.sh smithy-conformance test` pass.
     - It proves decisions D5 and D9 and mapping R3 for the slice. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-segment-sigv4` Sign the slice's request with SigV4 (AR4, AR6, §D5)
-    - Door: one-way: `AwsCredentialsIdentity`, `SigV4Settings` and `SigV4AuthScheme` become exports of `smithy.aws`, with the private fields their stubs declare; `SigV4Signer` stays a module record that the root does not export.
+    - Door: one-way: `AwsCredentialsIdentity`, `SigV4Settings` and `SigV4AuthScheme` become exports of `smithy.aws`, with the private fields and the `AwsCredentialsIdentity` `__tostring` metamethod their stubs declare; `SigV4Signer` stays a module record that the root does not export.
     - `sigv4.nupp` replaces its stub bodies with §D5; `smithy.aws` exports the three names, and `packages/smithy-aws/surface.json` is regenerated.
     - The test-only `aws.auth#sigv4` stand-in and the SigV4 entries leave the segment test; tests prove the SigV4 assertions in `## Tests`; `sh scripts/pkg.sh smithy-aws test` and `sh scripts/pkg.sh smithy-conformance test` pass.
     - It proves mapping R6 for the slice: identity and signing run after the endpoint is final, and no secret reaches a text. Rollback reverts this PR alone.
