@@ -200,13 +200,15 @@ end
 -- The lifecycle properties of a resource, each one {target} object.
 const LIFECYCLE: {string} = {"create", "put", "read", "update", "delete", "list"}
 
--- The ID of the operation named name among the operations service contains,
--- as smithy-java's TopDownIndex.getContainedOperations finds them: the
--- service's operations, and each bound resource's lifecycle operations,
--- operations and collection operations, through nested resources. It reads
--- the shapes service names, not the model's closure, so a model assembled
--- with no selected service, or for another service, finds the same.
-local function operationNamed(loaded: model.Model, service: model.ShapeId, name: string): model.ShapeId?
+-- The ID of each operation service contains, by its name, as smithy-java
+-- fills operationNames from TopDownIndex.getContainedOperations(service):
+-- the service's operations, and each bound resource's lifecycle
+-- operations, operations and collection operations, through nested
+-- resources. It reads the shapes service names, not the model's closure,
+-- so a model assembled with no selected service, or for another service,
+-- gives the same table. The first operation of a name is kept.
+local function containedOperations(loaded: model.Model, service: model.ShapeId): {[string]: model.ShapeId}
+    const out: {[string]: model.ShapeId} = {}
     const queue: {model.ShapeId} = {service}
     const seen: {[string]: boolean} = {[service:tostring()] = true}
     local head: integer = 1
@@ -244,11 +246,9 @@ local function operationNamed(loaded: model.Model, service: model.ShapeId, name:
                 end
             end
             for _, id in ipairs(operations) do
-                if id.name == name then
-                    const target = loaded:shape(id)
-                    if target ~= nil and (target as model.Shape).kind == "operation" then
-                        return id
-                    end
+                const target = loaded:shape(id)
+                if out[id.name] == nil and target ~= nil and (target as model.Shape).kind == "operation" then
+                    out[id.name] = id
                 end
             end
             for _, id in ipairs(resources) do
@@ -259,7 +259,7 @@ local function operationNamed(loaded: model.Model, service: model.ShapeId, name:
             end
         end
     end
-    return nil
+    return out
 end
 
 -- A value-free failure before the pipeline runs.
@@ -281,11 +281,12 @@ end
 
 --- A client of one service of a loaded model. It owns its pipeline and,
 --- through it, the transport its config handed over; close closes them.
---- It keeps the config's other settings for each ClientCall, immutable
---- after create.
+--- It keeps the config's other settings for each ClientCall, and the
+--- model's schemas and the service's operations by name, built once;
+--- immutable after create. Every field is private, as smithy-java's are.
 export record DynamicClient
-    @readonly model: model.Model
-    @readonly service: model.ShapeId
+    @private model: model.Model
+    @private service: model.ShapeId
     @private pipeline: ClientPipeline
     @private endpointResolver: endpoints.EndpointResolver
     @private endpointParameters: {[string]: any}
@@ -294,16 +295,21 @@ export record DynamicClient
     @private identityResolvers: {IdentityResolver}
     @private context: Context
     @private typeRegistry: schema.TypeRegistry
+    --- smithy-java's schemaConverter: the model's schemas, built once.
+    @private schemaRegistry: schema.SchemaRegistry
+    --- smithy-java's operationNames: the ID of each operation the service
+    --- contains, by its name.
+    @private operationNames: {[string]: model.ShapeId}
 
     --- Builds the client from config, taking its transport: selects the
     --- protocol through protocols from the service's traits, in declared
     --- order, unless config names one, and builds the direct decision-tree
     --- endpoint resolver from the service's smithy.rules#endpointRuleSet
     --- trait with the standard function table unless config names a
-    --- resolver. An unknown service or no supported protocol is an SdkError
-    --- of category "serialization", and no ruleset and no resolver, or a
-    --- ruleset that does not parse, one of category "endpoint"; on either
-    --- the transport is closed.
+    --- resolver. An unknown service, no supported protocol or a model with
+    --- no schemas is an SdkError of category "serialization", and no ruleset
+    --- and no resolver, or a ruleset that does not parse, one of category
+    --- "endpoint"; on either the transport is closed.
     function create(loaded: model.Model, service: model.ShapeId, protocols: ProtocolRegistry, takes config: affine(ClientConfig, ClientConfig.close)): (DynamicClient?, SdkError?)
         const name = service:tostring()
         const shape = loaded:shape(service)
@@ -336,6 +342,14 @@ export record DynamicClient
             end
             resolver = endpoints.DecisionTreeEndpointResolver(ruleset as endpoints.EndpointRuleSet, functions)
         end
+        -- The model's schemas and the service's operations by name are
+        -- built once, as smithy-java's SchemaConverter and operationNames.
+        const built, _unbuilt = schema.SchemaRegistry.fromModel(loaded)
+        if built == nil then
+            config:close()
+            return nil, refused("serialization", "model has no schemas", name)
+        end
+        const operationNames = containedOperations(loaded, service)
         -- The config's settings are read before its transport moves out,
         -- since the pinned compiler refuses to keep a partly moved record
         -- (NUPP2602).
@@ -350,7 +364,7 @@ export record DynamicClient
             model = loaded, service = service, pipeline = pipeline, endpointResolver = resolver as endpoints.EndpointResolver,
             endpointParameters = endpointParameters, endpointBuiltIns = endpointBuiltIns,
             supportedAuthSchemes = supportedAuthSchemes, identityResolvers = identityResolvers, context = context,
-            typeRegistry = typeRegistry
+            typeRegistry = typeRegistry, schemaRegistry = built as schema.SchemaRegistry, operationNames = operationNames
         ), nil
     end
 
@@ -360,15 +374,11 @@ export record DynamicClient
     --- an unknown operation or an input that does not coerce is an SdkError
     --- of category "serialization" before any request is built.
     function call(self, name: string, input: schema.Document): (schema.Document?, SdkError?)
-        const operationId = operationNamed(self.model, self.service, name)
+        const operationId = self.operationNames[name]
         if operationId == nil then
             return nil, refused("serialization", "unknown operation", name)
         end
-        const built, _unbuilt = schema.SchemaRegistry.fromModel(self.model)
-        if built == nil then
-            return nil, refused("serialization", "model has no schemas", name)
-        end
-        const view = viewOf(self.model, built as schema.SchemaRegistry, self.service, operationId as model.ShapeId)
+        const view = viewOf(self.model, self.schemaRegistry, self.service, operationId as model.ShapeId)
         if view == nil then
             return nil, refused("serialization", "operation has no schema", name)
         end

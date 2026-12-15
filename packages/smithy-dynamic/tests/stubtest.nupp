@@ -203,7 +203,6 @@ function suite.testTheSliceLoadsAndSelectsRestJson1(): nil
     const loaded = loadSlice()
     const made = created(loaded, SLICE_SERVICE, nil)
     test.eq(trace[1], `select ${SLICE_SERVICE}`)
-    test.eq(made.service:tostring(), SLICE_SERVICE)
     const output, problem = made:call("GetItem", schema.Document.of({id = "a b", version = 3}))
     test.eq(problem, nil)
     test.eq((output as schema.Document):type(), "structure")
