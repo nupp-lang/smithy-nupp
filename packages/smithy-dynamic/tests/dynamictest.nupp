@@ -1,0 +1,302 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const codec = require("smithy.codec")
+const client = require("smithy.client")
+const dynamic = require("smithy.dynamic")
+local suite = {}
+
+-- Every double appends what it was asked to do, in order.
+local trace: {string} = {}
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+const SLICE = "../../services/slice/model/slice.json"
+const SLICE_SERVICE = "example.slice#Slice"
+const RESTJSON1 = "aws.protocols#restJson1"
+const SIGV4 = "aws.auth#sigv4"
+const VALUE = "VALUE-5d1e"
+
+-- One operation a#Op of service a#Service: a restJson1, SigV4 service with
+-- the slice's one-rule ruleset, an operation error a#ItemNotFound and a
+-- service error a#Throttled.
+const RULESET = `{"version":"1.0","parameters":{"Endpoint":{"builtIn":"SDK::Endpoint","required":true,"type":"string"}},`
+    .. `"rules":[{"conditions":[],"endpoint":{"url":{"ref":"Endpoint"},"properties":{},"headers":{}},"type":"endpoint"}]}`
+
+local function modelText(serviceTraits: string): string
+    return `{"smithy":"2.0","shapes":{`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}],"errors":[{"target":"a#Throttled"}],`
+        .. `"traits":{"aws.protocols#restJson1":{},"aws.auth#sigv4":{"name":"svc"}${serviceTraits}}},`
+        .. `"a#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Output"},"errors":[{"target":"a#ItemNotFound"}]},`
+        .. `"a#Input":{"type":"structure","members":{"name":{"target":"smithy.api#String"},"count":{"target":"smithy.api#Integer"}}},`
+        .. `"a#Output":{"type":"structure","members":{"result":{"target":"smithy.api#String"}}},`
+        .. `"a#ItemNotFound":{"type":"structure","members":{"message":{"target":"smithy.api#String"}},"traits":{"smithy.api#error":"client"}},`
+        .. `"a#Throttled":{"type":"structure","members":{"message":{"target":"smithy.api#String"}},"traits":{"smithy.api#error":"server"}}}}`
+end
+
+local function assemble(text: string, service: string): model.Model
+    const options = model.LoadOptions(service = id(service), declaredRoots = {}, limits = model.LoadLimits.defaults())
+    return model.ModelAssembler.create(options):addUnparsedModel("dynamictest.json", text):assemble():unwrap()
+end
+
+-- Declared roots refuse "..", so the slice, which lives outside the package,
+-- loads as text.
+local function loadSlice(): model.Model
+    const file = io.open(SLICE, "rb")
+    if file == nil then
+        error(`missing model: ${SLICE}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return assemble(text, SLICE_SERVICE)
+end
+
+local function withRuleset(): model.Model
+    return assemble(modelText(`,"smithy.rules#endpointRuleSet":${RULESET}`), "a#Service")
+end
+
+-- The protocol double: it records its requests, the endpoint it is given,
+-- the input's schema and the operation views it reads.
+local record TestProtocol is client.ClientProtocol
+    @readonly id: model.ShapeId
+
+    function payloadCodec(self): codec.Codec
+        return codec.JsonCodec.new(codec.JsonSettings())
+    end
+
+    function createRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
+        const struct = input as schema.Document
+        trace[#trace + 1] = `serialize ${operation:name()} ${(struct:schema() as schema.Schema).id:tostring()}`
+        return http.HttpRequestBuilder("GET", io.URI.of("https://relative.invalid/ops") as io.URI):build(), nil
+    end
+
+    function setServiceEndpoint(self, request: http.HttpRequest, endpoint: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
+        trace[#trace + 1] = `endpoint ${endpoint.url}`
+        return request, nil
+    end
+
+    function deserializeResponse(self, operation: schema.ApiOperation, errors: schema.TypeRegistry, _: http.HttpRequest, response: http.HttpResponse): (any?, client.ProtocolFailure?)
+        const own: {string} = {}
+        for _, error in ipairs(operation:errorSchemas()) do
+            own[#own + 1] = error.id:tostring()
+        end
+        trace[#trace + 1] = `errorSchemas ${table.concat(own, ",")}`
+        for _, name in ipairs({"a#ItemNotFound", "a#Throttled", "a#Missing"}) do
+            trace[#trace + 1] = `registry ${name} ${errors:createBuilder(id(name)) ~= nil}`
+        end
+        trace[#trace + 1] = `service ${operation:service():schema().id:tostring()}`
+        trace[#trace + 1] = `auth ${operation:effectiveAuthSchemes()[1]:tostring()}`
+        return schema.Document.ofStruct(operation:outputSchema(), {}), nil
+    end
+end
+
+local record TestIdentity is client.Identity
+end
+
+local record TestSigner is client.Signer
+    function sign(self, request: http.HttpRequest, _: client.Identity, _: client.Context): (client.SignResult?, client.AuthException?)
+        trace[#trace + 1] = "sign"
+        return client.SignResult(signedRequest = request, signature = "SIG"), nil
+    end
+end
+
+local record TestScheme is client.AuthScheme
+    function schemeId(self): model.ShapeId
+        return id(SIGV4)
+    end
+
+    function identityResolver(self, resolvers: {client.IdentityResolver}): client.IdentityResolver?
+        return resolvers[1]
+    end
+
+    function signer(self): client.Signer
+        return TestSigner()
+    end
+
+    function getSignerProperties(self, context: client.Context): client.Context
+        return context
+    end
+
+    function getIdentityProperties(self, context: client.Context): client.Context
+        return context
+    end
+end
+
+-- A transport that records each send and its own close.
+local record TraceTransport is http.HttpTransport
+    constructor(self): affine(TraceTransport, TraceTransport.close)
+    end
+
+    function send(self, borrows _: http.HttpRequest, _: http.TransportOptions): (http.HttpResponse?, http.TransportError?)
+        trace[#trace + 1] = "send"
+        return http.HttpResponse(
+            status = 200, headers = http.Headers.empty(), body = http.EmptyBody.instance(),
+            transfer = http.TransferState.notSent(),
+            onDispose = function(): nil
+                trace[#trace + 1] = "response closed"
+                return nil
+            end
+        ), nil
+    end
+
+    function close(takes self): nil
+        trace[#trace + 1] = "transport closed"
+        return nil
+    end
+end
+
+local function protocols(): client.ProtocolRegistry
+    const entries: {[string]: function(service: model.ShapeId): client.ClientProtocol} = {
+        [RESTJSON1] = function(service: model.ShapeId): client.ClientProtocol
+            trace[#trace + 1] = `select ${service:tostring()}`
+            return TestProtocol(id = id(RESTJSON1))
+        end,
+    }
+    return client.ProtocolRegistry(entries)
+end
+
+local type ConfigTransport = affine(http.HttpTransport, client.ClientConfig.closeTransport)
+
+-- Builds a config over a fresh transport and asks for a client, so each
+-- case's refusal or client is the DynamicClient.create result. A
+-- ClientConfig's transport field is owned through ClientConfig.closeTransport,
+-- so a concrete transport enters it through own.release and own.adopt, which
+-- the pinned compiler requires of every caller.
+local function attempt(loaded: model.Model, service: string, registry: client.ProtocolRegistry, builtIns: {[string]: any}?): (dynamic.DynamicClient?, client.SdkError?)
+    trace = {}
+    const owned = @unsafe own.adopt<ConfigTransport>(@unsafe own.release(TraceTransport()))
+    return dynamic.DynamicClient.create(loaded, id(service), registry, client.ClientConfig(
+        transport = owned,
+        endpointBuiltIns = builtIns ?? {["SDK::Endpoint"] = "https://slice.example"},
+        supportedAuthSchemes = {TestScheme()}, identityResolvers = {client.StaticIdentityResolver("aws.credentials", TestIdentity())},
+        context = client.Context.create(), typeRegistry = schema.TypeRegistry.builder():build()
+    ))
+end
+
+local function created(loaded: model.Model, service: string, builtIns: {[string]: any}?): dynamic.DynamicClient
+    const made, problem = attempt(loaded, service, protocols(), builtIns)
+    test.eq(problem, nil)
+    return made as dynamic.DynamicClient
+end
+
+local function count(entry: string): integer
+    local found: integer = 0
+    for _, seen in ipairs(trace) do
+        if seen == entry then
+            found += 1
+        end
+    end
+    return found
+end
+
+function suite.testTheSliceLoadsAndSelectsRestJson1(): nil
+    -- segment.model-load
+    const loaded = loadSlice()
+    const made = created(loaded, SLICE_SERVICE, nil)
+    test.eq(trace[1], `select ${SLICE_SERVICE}`)
+    test.eq(made.service:tostring(), SLICE_SERVICE)
+    const output, problem = made:call("GetItem", schema.Document.of({id = "a b", version = 3}))
+    test.eq(problem, nil)
+    test.eq((output as schema.Document):type(), "structure")
+    test.eq(((output as schema.Document):schema() as schema.Schema).id:tostring(), "example.slice#GetItemOutput")
+    test.eq(count("serialize GetItem example.slice#GetItemInput"), 1)
+    made:close()
+end
+
+function suite.testAnOperationIsFoundByNameAndAnUnknownOneIsRefused(): nil
+    -- segment.schema-operation-lookup
+    const made = created(loadSlice(), SLICE_SERVICE, nil)
+    local _, problem = made:call("Missing", schema.Document.of({}))
+    test.eq(problem?.category, "serialization")
+    test.eq(problem?.reason, "unknown operation")
+    test.eq(problem?.operation, "Missing")
+    test.eq(count("send"), 0)
+    local found, none = made:call("GetItem", schema.Document.of({id = "x"}))
+    test.eq(none, nil)
+    test.eq(found ~= nil, true)
+    made:close()
+end
+
+function suite.testARawInputIsCoercedAndAWrongTypeIsRefusedBeforeAnySend(): nil
+    -- segment.dynamic-input-coercion
+    const made = created(loadSlice(), SLICE_SERVICE, nil)
+    local _, wrong = made:call("GetItem", schema.Document.of({id = "x", version = VALUE}))
+    test.eq(wrong?.category, "serialization")
+    test.eq(wrong?.reason, "input does not match the operation's input")
+    test.eq((`${wrong?.reason} ${wrong?.operation}`):find(VALUE, 1, true), nil)
+    test.eq(count("send"), 0)
+    test.eq(count("serialize GetItem example.slice#GetItemInput"), 0)
+    made:close()
+end
+
+function suite.testTheSlicesRulesetResolvesTheEndpointAndACallWithoutItIsAnEndpointFailure(): nil
+    const made = created(loadSlice(), SLICE_SERVICE, nil)
+    made:call("GetItem", schema.Document.of({id = "x"}))
+    test.eq(count("endpoint https://slice.example"), 1)
+    made:close()
+    const bare = created(loadSlice(), SLICE_SERVICE, {})
+    local _, problem = bare:call("GetItem", schema.Document.of({id = "x"}))
+    test.eq(problem?.category, "endpoint")
+    test.eq(count("send"), 0)
+    bare:close()
+end
+
+function suite.testTheLoadedViewMeetsTheCoreContract(): nil
+    const made = created(withRuleset(), "a#Service", nil)
+    const _, problem = made:call("Op", schema.Document.of({name = "n"}))
+    test.eq(problem, nil)
+    -- errorSchemas lists the operation's own errors only; the error registry
+    -- holds them and the service's, and not a type the model lacks.
+    test.eq(count("errorSchemas a#ItemNotFound"), 1)
+    test.eq(count("registry a#ItemNotFound true"), 1)
+    test.eq(count("registry a#Throttled true"), 1)
+    test.eq(count("registry a#Missing false"), 1)
+    test.eq(count("service a#Service"), 1)
+    test.eq(count(`auth ${SIGV4}`), 1)
+    made:close()
+end
+
+function suite.testARefusedCreateClosesTheTransportAndNamesItsCategory(): nil
+    const loaded = withRuleset()
+    -- No supported protocol.
+    const empty: {[string]: function(service: model.ShapeId): client.ClientProtocol} = {}
+    const first, noProtocol = attempt(loaded, "a#Service", client.ProtocolRegistry(empty), nil)
+    test.eq(first, nil)
+    test.eq(noProtocol?.category, "serialization")
+    test.eq(count("transport closed"), 1)
+    -- An unknown service.
+    const second, unknown = attempt(loaded, "a#Absent", protocols(), nil)
+    test.eq(second, nil)
+    test.eq(unknown?.category, "serialization")
+    test.eq(unknown?.reason, "unknown service")
+    test.eq(count("transport closed"), 1)
+    -- No ruleset and no resolver.
+    const third, norules = attempt(assemble(modelText(""), "a#Service"), "a#Service", protocols(), nil)
+    test.eq(third, nil)
+    test.eq(norules?.category, "endpoint")
+    test.eq(norules?.reason, "no endpoint ruleset")
+    test.eq(count("transport closed"), 1)
+    -- A ruleset that does not parse.
+    const broken = assemble(modelText(`,"smithy.rules#endpointRuleSet":{"version":"1.0","parameters":{},"rules":"bad"}`), "a#Service")
+    const fourth, notrules = attempt(broken, "a#Service", protocols(), nil)
+    test.eq(fourth, nil)
+    test.eq(notrules?.category, "endpoint")
+    test.eq(count("transport closed"), 1)
+end
+
+function suite.testCloseClosesTheTransportOnceAndTheResponseOnEveryCall(): nil
+    const made = created(loadSlice(), SLICE_SERVICE, nil)
+    made:call("GetItem", schema.Document.of({id = "x"}))
+    made:call("GetItem", schema.Document.of({id = "y"}))
+    test.eq(count("send"), 2)
+    test.eq(count("response closed"), 2)
+    test.eq(count("transport closed"), 0)
+    made:close()
+    test.eq(count("transport closed"), 1)
+end
+
+return suite

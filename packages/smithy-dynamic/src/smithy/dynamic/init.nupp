@@ -1,0 +1,12 @@
+--[[
+smithy.dynamic: the dynamic client. It holds DynamicClient, as smithy-java's
+dynamic-client does. It imports smithy.model, smithy.schema, smithy.http,
+smithy.endpoints, smithy.codec and smithy.client, never smithy.binding or
+smithy.aws: a protocol reaches it through a ProtocolRegistry it is given.
+]]
+module smithy.dynamic
+
+const client = require("smithy.dynamic.client")
+
+export type DynamicClient = client.DynamicClient
+export const DynamicClient = client.DynamicClient

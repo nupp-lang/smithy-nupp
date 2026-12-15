@@ -9,11 +9,146 @@ module smithy.dynamic.client
 
 const model = require("smithy.model")
 const schema = require("smithy.schema")
-const {type ProtocolRegistry} = require("smithy.client.protocol")
+const {type ClientProtocol, type ProtocolRegistry} = require("smithy.client.protocol")
 const endpoints = require("smithy.endpoints")
+const {ClientCall, ClientConfig, ClientPipeline, SdkError} = require("smithy.client.pipeline")
 const {type ClientConfig, type ClientPipeline, type SdkError} = require("smithy.client.pipeline")
 const {type AuthScheme, type IdentityResolver} = require("smithy.client.auth")
 const {type Context} = require("smithy.client.context")
+
+-- The service view of a loaded operation, as smithy-java's module-private
+-- DynamicApiService: it holds the registry's schema for the service shape.
+local record DynamicApiService is schema.ApiService
+    @private shape: schema.Schema
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+end
+
+-- The loaded view of one operation, as smithy-java's DynamicOperation: the
+-- registry's interned schemas, the operation's own errors composed first
+-- with the errors the service shape declares, and Document builders for the
+-- input, output and every error. It meets the core's §D5 contract.
+local record DynamicOperation is schema.ApiOperation
+    @private operation: schema.OperationSchema
+    @private own: schema.Schema
+    @private owner: schema.Schema
+    @private errors: schema.TypeRegistry
+    @private serviceId: model.ShapeId
+
+    function schema(self): schema.Schema
+        return self.own
+    end
+
+    function inputSchema(self): schema.Schema
+        return self.operation.input
+    end
+
+    function outputSchema(self): schema.Schema
+        return self.operation.output
+    end
+
+    function errorSchemas(self): {schema.Schema}
+        return self.operation.errors
+    end
+
+    function errorRegistry(self): schema.TypeRegistry
+        return self.errors
+    end
+
+    function effectiveAuthSchemes(self): {model.ShapeId}
+        return self.operation.auth
+    end
+
+    function service(self): schema.ApiService
+        return DynamicApiService(shape = self.owner)
+    end
+
+    function inputBuilder(self): schema.ShapeBuilder<any>
+        return schema.SchemaGuidedDocumentBuilder(self.operation.input, self.serviceId)
+    end
+
+    function outputBuilder(self): schema.ShapeBuilder<any>
+        return schema.SchemaGuidedDocumentBuilder(self.operation.output, self.serviceId)
+    end
+end
+
+-- A factory of Document builders for target, as smithy-java registers
+-- SchemaGuidedExceptionBuilder for each error.
+local function documentFactory(target: schema.Schema, serviceId: model.ShapeId): function(): schema.ShapeBuilder<any>
+    return function(): schema.ShapeBuilder<any>
+        return schema.SchemaGuidedDocumentBuilder(target, serviceId)
+    end
+end
+
+-- The target of each entry of a shape property that lists targets, in order.
+local function targets(list: any): {model.ShapeId}
+    const out: {model.ShapeId} = {}
+    if type(list) == "table" then
+        for _, item in ipairs(list as {any}) do
+            const parsed = model.ShapeId.parse((item as {[string]: any}).target as string)
+            if parsed ~= nil then
+                out[#out + 1] = parsed as model.ShapeId
+            end
+        end
+    end
+    return out
+end
+
+-- The loaded view of the operation operationId of service serviceId.
+local function viewOf(loaded: model.Model, built: schema.SchemaRegistry, serviceId: model.ShapeId, operationId: model.ShapeId): DynamicOperation?
+    const landed = built:operation(operationId)
+    const own = built:get(operationId)
+    const owner = built:get(serviceId)
+    const declared = loaded:shape(serviceId)
+    if landed == nil or own == nil or owner == nil or declared == nil then
+        return nil
+    end
+    const operationErrors = schema.TypeRegistry.builder()
+    for _, error in ipairs((landed as schema.OperationSchema).errors) do
+        operationErrors:putType(error.id, documentFactory(error, serviceId))
+    end
+    const serviceErrors = schema.TypeRegistry.builder()
+    for _, errorId in ipairs(targets((declared as model.Shape).properties.errors)) do
+        const target = built:get(errorId)
+        if target ~= nil then
+            serviceErrors:putType(errorId, documentFactory(target as schema.Schema, serviceId))
+        end
+    end
+    return DynamicOperation(
+        operation = landed as schema.OperationSchema, own = own as schema.Schema, owner = owner as schema.Schema,
+        errors = schema.TypeRegistry.compose(operationErrors:build(), serviceErrors:build()), serviceId = serviceId
+    )
+end
+
+-- The ID of the operation of the service closure named name, or nil.
+local function operationNamed(loaded: model.Model, name: string): model.ShapeId?
+    for _, id in ipairs(loaded.closure) do
+        const shape = loaded:shape(id)
+        if shape ~= nil and (shape as model.Shape).kind == "operation" and id.name == name then
+            return id
+        end
+    end
+    return nil
+end
+
+-- A value-free failure before the pipeline runs.
+local function refused(category: "serialization" | "endpoint", reason: string, operation: string): SdkError
+    return SdkError(category = category, reason = reason, operation = operation)
+end
+
+-- The protocol IDs of a service shape's traits, in declared order.
+local function traitIds(shape: model.Shape): {model.ShapeId}
+    const out: {model.ShapeId} = {}
+    for _, text in ipairs(shape.traits.order) do
+        const parsed = model.ShapeId.parse(text)
+        if parsed ~= nil then
+            out[#out + 1] = parsed as model.ShapeId
+        end
+    end
+    return out
+end
 
 --- A client of one service of a loaded model. It owns its pipeline and,
 --- through it, the transport its config handed over; close closes them.
@@ -40,12 +175,54 @@ export record DynamicClient
     --- of category "serialization", and no ruleset and no resolver, or a
     --- ruleset that does not parse, one of category "endpoint"; on either
     --- the transport is closed.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
     function create(loaded: model.Model, service: model.ShapeId, protocols: ProtocolRegistry, takes config: ClientConfig): (DynamicClient?, SdkError?)
-        -- A consuming stub releases its owner first, as the pinned compiler
-        -- requires of every path (NUPP2603).
-        @unsafe own.release(config)
-        error("unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
+        const name = service:tostring()
+        const shape = loaded:shape(service)
+        if shape == nil or (shape as model.Shape).kind ~= "service" then
+            ClientConfig.closeTransport(config.transport)
+            return nil, refused("serialization", "unknown service", name)
+        end
+        const declared = shape as model.Shape
+        local protocol = config.protocol
+        if protocol == nil then
+            const selected, unsupported = protocols:select(service, traitIds(declared))
+            if selected == nil then
+                ClientConfig.closeTransport(config.transport)
+                return nil, refused("serialization", unsupported?.reason ?? "unsupported protocol", name)
+            end
+            protocol = selected
+        end
+        local resolver = config.endpointResolver
+        if resolver == nil then
+            const raw = declared.traits:get("smithy.rules#endpointRuleSet")
+            if raw == nil then
+                ClientConfig.closeTransport(config.transport)
+                return nil, refused("endpoint", "no endpoint ruleset", name)
+            end
+            const functions = endpoints.FunctionTable.standard()
+            const ruleset, unparsed = endpoints.RuleSetParser.parse(raw, functions)
+            if ruleset == nil then
+                ClientConfig.closeTransport(config.transport)
+                return nil, refused("endpoint", unparsed?.kind ?? "endpoint ruleset does not parse", name)
+            end
+            resolver = endpoints.DecisionTreeEndpointResolver(ruleset as endpoints.EndpointRuleSet, functions)
+        end
+        -- The config's settings are read before its transport moves out,
+        -- since the pinned compiler refuses to keep a partly moved record
+        -- (NUPP2602).
+        const endpointParameters = config.endpointParameters
+        const endpointBuiltIns = config.endpointBuiltIns
+        const supportedAuthSchemes = config.supportedAuthSchemes
+        const identityResolvers = config.identityResolvers
+        const context = config.context
+        const typeRegistry = config.typeRegistry
+        const pipeline = ClientPipeline(protocol = protocol as ClientProtocol, transport = config.transport)
+        return DynamicClient(
+            model = loaded, service = service, pipeline = pipeline, endpointResolver = resolver as endpoints.EndpointResolver,
+            endpointParameters = endpointParameters, endpointBuiltIns = endpointBuiltIns,
+            supportedAuthSchemes = supportedAuthSchemes, identityResolvers = identityResolvers, context = context,
+            typeRegistry = typeRegistry
+        ), nil
     end
 
     --- Calls the operation named name with input, coerced to the
@@ -53,17 +230,43 @@ export record DynamicClient
     --- Returns the output Document, or the SdkError the pipeline returns;
     --- an unknown operation or an input that does not coerce is an SdkError
     --- of category "serialization" before any request is built.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
     function call(self, name: string, input: schema.Document): (schema.Document?, SdkError?)
-        error("unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
+        const operationId = operationNamed(self.model, name)
+        if operationId == nil then
+            return nil, refused("serialization", "unknown operation", name)
+        end
+        const built, _unbuilt = schema.SchemaRegistry.fromModel(self.model)
+        if built == nil then
+            return nil, refused("serialization", "model has no schemas", name)
+        end
+        const view = viewOf(self.model, built as schema.SchemaRegistry, self.service, operationId as model.ShapeId)
+        if view == nil then
+            return nil, refused("serialization", "operation has no schema", name)
+        end
+        const operation = view as DynamicOperation
+        const target = operation:inputSchema()
+        local coerced = input
+        const current = input:schema()
+        if current == nil or (current as schema.Schema).id:tostring() ~= target.id:tostring() then
+            const constructed, _invalid = schema.Value.construct(target, input, schema.ValueLimits())
+            if constructed == nil then
+                return nil, refused("serialization", "input does not match the operation's input", name)
+            end
+            coerced = constructed as schema.Document
+        end
+        const result, failure = self.pipeline:execute(ClientCall(
+            operation, coerced, self.endpointResolver, self.endpointParameters, self.endpointBuiltIns,
+            self.supportedAuthSchemes, self.identityResolvers, self.context, self.typeRegistry
+        ))
+        if failure ~= nil then
+            return nil, failure
+        end
+        return result as schema.Document, nil
     end
 
     --- Closes the pipeline and its transport.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-dynamic-client" until that task lands.
     function close(takes self): nil
-        -- A consuming stub releases its owner first, as the pinned compiler
-        -- requires of every path (NUPP2603).
-        @unsafe own.release(self)
-        error("unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
+        self.pipeline:close()
+        return nil
     end
 end
