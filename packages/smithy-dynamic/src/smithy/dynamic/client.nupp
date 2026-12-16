@@ -317,10 +317,10 @@ export record DynamicClient
     --- order, unless config names one, and builds the direct decision-tree
     --- endpoint resolver from the service's smithy.rules#endpointRuleSet
     --- trait with the standard function table unless config names a
-    --- resolver. An unknown service, no supported protocol or a model with
-    --- no schemas is an SdkError of category "serialization", and no ruleset
-    --- and no resolver, or a ruleset that does not parse, one of category
-    --- "endpoint"; on either the transport is closed.
+    --- resolver. An unknown service, no supported protocol or a model whose
+    --- schemas do not build is an SdkError of category "serialization", and
+    --- no ruleset and no resolver, or a ruleset that does not parse, one of
+    --- category "endpoint"; on either the transport is closed.
     function create(loaded: model.Model, service: model.ShapeId, protocols: ProtocolRegistry, takes config: affine(ClientConfig, ClientConfig.close)): (DynamicClient?, SdkError?)
         const name = service:tostring()
         const shape = loaded:shape(service)
@@ -358,7 +358,7 @@ export record DynamicClient
         const built, _unbuilt = schema.SchemaRegistry.fromModel(loaded)
         if built == nil then
             config:close()
-            return nil, refused("serialization", "model has no schemas", name)
+            return nil, refused("serialization", "model schemas do not build", name)
         end
         const operationNames = containedOperations(loaded, service)
         -- The client cannot keep the config once its transport has moved out

@@ -347,15 +347,15 @@ function suite.testARefusedCreateClosesTheTransportAndNamesItsCategory(): nil
     test.eq(refused(fourth), true)
     test.eq(notrules?.category, "endpoint")
     test.eq(count("transport closed"), 1)
-    -- A model with no schemas: a wrong-typed predefined trait value makes
-    -- SchemaRegistry.fromModel fail.
+    -- A model whose schemas do not build: a wrong-typed predefined trait
+    -- value makes SchemaRegistry.fromModel fail.
     const unschemed = assemble(modelText(`,"smithy.rules#endpointRuleSet":${RULESET}`):gsub(
         `"name":{"target":"smithy.api#String"}`, `"name":{"target":"smithy.api#String","traits":{"smithy.api#jsonName":5}}`
     ), "a#Service")
     const fifth, noschemas = attempt(unschemed, "a#Service", protocols(), nil)
     test.eq(refused(fifth), true)
     test.eq(noschemas?.category, "serialization")
-    test.eq(noschemas?.reason, "model has no schemas")
+    test.eq(noschemas?.reason, "model schemas do not build")
     test.eq(count("transport closed"), 1)
 end
 
