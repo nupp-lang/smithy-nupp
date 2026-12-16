@@ -10,6 +10,7 @@ return {
         "../smithy-client/src",
         "../smithy-binding/src",
         "../smithy-aws/src",
+        "../smithy-dynamic/src",
     },
     build = { outDir = "build" },
 }

@@ -46,7 +46,7 @@ local function inline(): model.ModelSource
     const response = `[{"id":"Res","protocol":"${RESTJSON1}","code":200,"body":"{\\"name\\":\\"y\\"}",`
         .. `"bodyMediaType":"application/json","params":{"name":"y"}}]`
     return model.ModelSource(label = "inline.json", text = `{"smithy":"2.0","shapes":{`
-        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}]},`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}],"traits":{"${RESTJSON1}":{}}},`
         .. `"a#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Input"},"traits":{`
         .. `"smithy.api#http":{"method":"POST","uri":"/a"},`
         .. `"smithy.test#httpRequestTests":${request},"smithy.test#httpResponseTests":${response}}},`
@@ -281,7 +281,7 @@ function suite.ignoredCaseSharingADroppedServerCaseIdReportsItsOwnKind(): nil
     const request = `[{"id":"Same","protocol":"${RESTJSON1}","method":"POST","uri":"/a","appliesTo":"server"}]`
     const response = `[{"id":"Same","protocol":"${RESTJSON1}","code":200}]`
     const source = model.ModelSource(label = "server.json", text = `{"smithy":"2.0","shapes":{`
-        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}]},`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}],"traits":{"${RESTJSON1}":{}}},`
         .. `"a#Op":{"type":"operation","input":{"target":"a#Out"},"output":{"target":"a#Out"},"traits":{`
         .. `"smithy.api#http":{"method":"POST","uri":"/a"},`
         .. `"smithy.test#httpRequestTests":${request},"smithy.test#httpResponseTests":${response}}},`
