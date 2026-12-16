@@ -321,19 +321,29 @@ function suite.testFallbackAuthOrderIsShapeIdOrder(): nil
     made:close()
 end
 
--- Two operations of one service share the name Op, a#Op and b#Op, listed
--- greater first, with a rename: the greater ShapeId wins whatever the order
--- listed, as smithy-java's operationNames.put over the sorted contained
--- operations does.
+-- Two operations of one service share the name Op, a#Op and b#Op, with a
+-- rename. The greater ShapeId, b#Op, wins whatever the order the service
+-- lists them in, as smithy-java's operationNames.put over the sorted
+-- contained operations does. Both orders are run: first-wins code passes
+-- only when b#Op is listed first, and an unsorted last-wins table only
+-- when a#Op is.
 function suite.testTheGreaterShapeIdWinsASharedOperationName(): nil
-    const text = modelText(`,"smithy.rules#endpointRuleSet":${RULESET}`):sub(1, -3)
-        .. `,"b#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Output"},"traits":{"smithy.api#optionalAuth":{}}}}}`
-    const joined = text:gsub(`"operations":%[{"target":"a#Op"}%]`, `"operations":[{"target":"b#Op"},{"target":"a#Op"}],"rename":{"b#Op":"Other"}`)
-    const made = created(assemble(joined, "a#Service"), "a#Service", nil)
-    made:call("Op", schema.Document.of({name = "n"}))
-    -- b#Op carries optionalAuth, so its schemes end with noAuth.
-    test.eq(count(`schemes ${SIGV4},smithy.api#noAuth`), 1)
-    made:close()
+    const orders = {
+        `{"target":"b#Op"},{"target":"a#Op"}`,
+        `{"target":"a#Op"},{"target":"b#Op"}`,
+    }
+    for _, listed in ipairs(orders) do
+        const text = modelText(`,"smithy.rules#endpointRuleSet":${RULESET}`):sub(1, -3)
+            .. `,"b#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Output"},"traits":{"smithy.api#optionalAuth":{}}}}}`
+        const joined = text:gsub(`"operations":%[{"target":"a#Op"}%]`, `"operations":[${listed}],"rename":{"b#Op":"Other"}`)
+        const made = created(assemble(joined, "a#Service"), "a#Service", nil)
+        made:call("Op", schema.Document.of({name = "n"}))
+        -- b#Op carries optionalAuth, so its schemes end with noAuth; a#Op's
+        -- are the service's SigV4 alone.
+        test.eq(count(`schemes ${SIGV4},smithy.api#noAuth`), 1)
+        test.eq(count(`schemes ${SIGV4}`), 0)
+        made:close()
+    end
 end
 
 function suite.testARefusedCreateClosesTheTransportAndNamesItsCategory(): nil
