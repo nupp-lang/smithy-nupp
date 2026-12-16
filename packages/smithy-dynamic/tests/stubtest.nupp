@@ -1,16 +1,373 @@
 local test = require("assert")
-const {DynamicClient} = require("smithy.dynamic.client")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const codec = require("smithy.codec")
+const client = require("smithy.client")
+const dynamic = require("smithy.dynamic")
 local suite = {}
 
--- The package's test command needs a case while DynamicClient is a stub;
--- the dynamic-client task replaces this file with the client's tests.
-function suite.stubRaisesItsTask(): nil
-    const ok, raised = pcall(function(): nil
-        DynamicClient.create(nil as any, nil as any, nil as any, nil as any)
+-- Every double appends what it was asked to do, in order.
+local trace: {string} = {}
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+const SLICE = "../../services/slice/model/slice.json"
+const SLICE_SERVICE = "example.slice#Slice"
+const RESTJSON1 = "aws.protocols#restJson1"
+const SIGV4 = "aws.auth#sigv4"
+const VALUE = "VALUE-5d1e"
+
+-- One operation a#Op of service a#Service: a restJson1, SigV4 service with
+-- the slice's one-rule ruleset, an operation error a#ItemNotFound and a
+-- service error a#Throttled.
+const RULESET = `{"version":"1.0","parameters":{"Endpoint":{"builtIn":"SDK::Endpoint","required":true,"type":"string"}},`
+    .. `"rules":[{"conditions":[],"endpoint":{"url":{"ref":"Endpoint"},"properties":{},"headers":{}},"type":"endpoint"}]}`
+
+local function modelText(serviceTraits: string): string
+    return `{"smithy":"2.0","shapes":{`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}],"errors":[{"target":"a#Throttled"}],`
+        .. `"traits":{"aws.protocols#restJson1":{},"aws.auth#sigv4":{"name":"svc"}${serviceTraits}}},`
+        .. `"a#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Output"},"errors":[{"target":"a#ItemNotFound"}]},`
+        .. `"a#Input":{"type":"structure","members":{"name":{"target":"smithy.api#String"},"count":{"target":"smithy.api#Integer"}}},`
+        .. `"a#Output":{"type":"structure","members":{"result":{"target":"smithy.api#String"}}},`
+        .. `"a#ItemNotFound":{"type":"structure","members":{"message":{"target":"smithy.api#String"}},"traits":{"smithy.api#error":"client"}},`
+        .. `"a#Throttled":{"type":"structure","members":{"message":{"target":"smithy.api#String"}},"traits":{"smithy.api#error":"server"}}}}`
+end
+
+local function assemble(text: string, service: string?): model.Model
+    const options = model.LoadOptions(service = service ~= nil and id(service as string) or nil, declaredRoots = {}, limits = model.LoadLimits.defaults())
+    return model.ModelAssembler.create(options):addUnparsedModel("stubtest.json", text):assemble():unwrap()
+end
+
+-- Declared roots refuse "..", so the slice, which lives outside the package,
+-- loads as text.
+local function loadSlice(): model.Model
+    const file = io.open(SLICE, "rb")
+    if file == nil then
+        error(`missing model: ${SLICE}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return assemble(text, SLICE_SERVICE)
+end
+
+local function withRuleset(): model.Model
+    return assemble(modelText(`,"smithy.rules#endpointRuleSet":${RULESET}`), "a#Service")
+end
+
+-- The protocol double: it records its requests, the endpoint it is given,
+-- the input's schema and the operation views it reads.
+local record TestProtocol is client.ClientProtocol
+    @readonly id: model.ShapeId
+
+    function payloadCodec(self): codec.Codec
+        return codec.JsonCodec.new(codec.JsonSettings())
+    end
+
+    function createRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
+        const struct = input as schema.Document
+        trace[#trace + 1] = `serialize ${operation:name()} ${(struct:schema() as schema.Schema).id:tostring()}`
+        const schemes: {string} = {}
+        for _, scheme in ipairs(operation:effectiveAuthSchemes()) do
+            schemes[#schemes + 1] = scheme:tostring()
+        end
+        trace[#trace + 1] = `schemes ${table.concat(schemes, ",")}`
+        return http.HttpRequestBuilder("GET", io.URI.of("https://relative.invalid/ops") as io.URI):build(), nil
+    end
+
+    function setServiceEndpoint(self, request: http.HttpRequest, endpoint: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
+        trace[#trace + 1] = `endpoint ${endpoint.url}`
+        return request, nil
+    end
+
+    function deserializeResponse(self, operation: schema.ApiOperation, errors: schema.TypeRegistry, _: http.HttpRequest, response: http.HttpResponse): (any?, client.ProtocolFailure?)
+        const own: {string} = {}
+        for _, error in ipairs(operation:errorSchemas()) do
+            own[#own + 1] = error.id:tostring()
+        end
+        trace[#trace + 1] = `errorSchemas ${table.concat(own, ",")}`
+        for _, name in ipairs({"a#ItemNotFound", "a#Throttled", "a#Missing"}) do
+            trace[#trace + 1] = `registry ${name} ${errors:createBuilder(id(name)) ~= nil}`
+        end
+        trace[#trace + 1] = `service ${operation:service():schema().id:tostring()}`
+        const auth = operation:effectiveAuthSchemes()
+        trace[#trace + 1] = `auth ${#auth > 0 and auth[1]:tostring() or "none"}`
+        return schema.Document.ofStruct(operation:outputSchema(), {}), nil
+    end
+end
+
+local record TestIdentity is client.Identity
+end
+
+local record TestSigner is client.Signer
+    function sign(self, request: http.HttpRequest, _: client.Identity, _: client.Context): (client.SignResult?, client.AuthException?)
+        trace[#trace + 1] = "sign"
+        return client.SignResult(signedRequest = request, signature = "SIG"), nil
+    end
+end
+
+local record TestScheme is client.AuthScheme
+    function schemeId(self): model.ShapeId
+        return id(SIGV4)
+    end
+
+    function identityResolver(self, resolvers: {client.IdentityResolver}): client.IdentityResolver?
+        return resolvers[1]
+    end
+
+    function signer(self): client.Signer
+        return TestSigner()
+    end
+
+    function getSignerProperties(self, context: client.Context): client.Context
+        return context
+    end
+
+    function getIdentityProperties(self, context: client.Context): client.Context
+        return context
+    end
+end
+
+-- A transport that records each send and its own close.
+local record TraceTransport is http.HttpTransport
+    constructor(self): affine(TraceTransport, TraceTransport.close)
+    end
+
+    function send(self, borrows _: http.HttpRequest, _: http.TransportOptions): (http.HttpResponse?, http.TransportError?)
+        trace[#trace + 1] = "send"
+        return http.HttpResponse(
+            status = 200, headers = http.Headers.empty(), body = http.EmptyBody.instance(),
+            transfer = http.TransferState.notSent(),
+            onDispose = function(): nil
+                trace[#trace + 1] = "response closed"
+                return nil
+            end
+        ), nil
+    end
+
+    function close(takes self): nil
+        trace[#trace + 1] = "transport closed"
         return nil
-    end)
-    test.eq(ok, false)
-    test.contains(tostring(raised), "unimplemented: smithy-nupp-rewrite-segment-dynamic-client")
+    end
+end
+
+local function protocols(): client.ProtocolRegistry
+    const entries: {[string]: function(service: model.ShapeId): client.ClientProtocol} = {
+        [RESTJSON1] = function(service: model.ShapeId): client.ClientProtocol
+            trace[#trace + 1] = `select ${service:tostring()}`
+            return TestProtocol(id = id(RESTJSON1))
+        end,
+    }
+    return client.ProtocolRegistry(entries)
+end
+
+-- Builds a config over a fresh transport and asks for a client, so each
+-- case's refusal or client is the DynamicClient.create result.
+local function attempt(loaded: model.Model, service: string, registry: client.ProtocolRegistry, builtIns: {[string]: any}?): (dynamic.DynamicClient?, client.SdkError?)
+    trace = {}
+    return dynamic.DynamicClient.create(loaded, id(service), registry, client.ClientConfig(
+        transport = TraceTransport(),
+        endpointBuiltIns = builtIns ?? {["SDK::Endpoint"] = "https://slice.example"},
+        supportedAuthSchemes = {TestScheme()}, identityResolvers = {client.StaticIdentityResolver("aws.credentials", TestIdentity())},
+        context = client.Context.create(), typeRegistry = schema.TypeRegistry.builder():build()
+    ))
+end
+
+-- Whether create refused: a client it made anyway is closed, so the
+-- assertion fails without leaking the transport.
+local function refused(takes made: dynamic.DynamicClient?): boolean
+    if made ~= nil then
+        made:close()
+        return false
+    end
+    return true
+end
+
+local function created(loaded: model.Model, service: string, builtIns: {[string]: any}?): dynamic.DynamicClient
+    const made, problem = attempt(loaded, service, protocols(), builtIns)
+    test.eq(problem, nil)
+    return made as dynamic.DynamicClient
+end
+
+local function count(entry: string): integer
+    local found: integer = 0
+    for _, seen in ipairs(trace) do
+        if seen == entry then
+            found += 1
+        end
+    end
+    return found
+end
+
+function suite.testTheSliceLoadsAndSelectsRestJson1(): nil
+    -- segment.model-load
+    const loaded = loadSlice()
+    const made = created(loaded, SLICE_SERVICE, nil)
+    test.eq(trace[1], `select ${SLICE_SERVICE}`)
+    const output, problem = made:call("GetItem", schema.Document.of({id = "a b", version = 3}))
+    test.eq(problem, nil)
+    test.eq((output as schema.Document):type(), "structure")
+    test.eq(((output as schema.Document):schema() as schema.Schema).id:tostring(), "example.slice#GetItemOutput")
+    test.eq(count("serialize GetItem example.slice#GetItemInput"), 1)
+    made:close()
+end
+
+function suite.testAnOperationIsFoundByNameAndAnUnknownOneIsRefused(): nil
+    -- segment.schema-operation-lookup
+    const made = created(loadSlice(), SLICE_SERVICE, nil)
+    local _, problem = made:call("Missing", schema.Document.of({}))
+    test.eq(problem?.category, "serialization")
+    test.eq(problem?.reason, "unknown operation")
+    test.eq(problem?.operation, "Missing")
+    test.eq(count("send"), 0)
+    local found, none = made:call("GetItem", schema.Document.of({id = "x"}))
+    test.eq(none, nil)
+    test.eq(found ~= nil, true)
+    made:close()
+end
+
+function suite.testARawInputIsCoercedAndAWrongTypeIsRefusedBeforeAnySend(): nil
+    -- segment.dynamic-input-coercion
+    const made = created(loadSlice(), SLICE_SERVICE, nil)
+    local _, wrong = made:call("GetItem", schema.Document.of({id = "x", version = VALUE}))
+    test.eq(wrong?.category, "serialization")
+    test.eq(wrong?.reason, "input does not match the operation's input")
+    test.eq((`${wrong?.reason} ${wrong?.operation}`):find(VALUE, 1, true), nil)
+    test.eq(count("send"), 0)
+    test.eq(count("serialize GetItem example.slice#GetItemInput"), 0)
+    made:close()
+end
+
+function suite.testTheSlicesRulesetResolvesTheEndpointAndACallWithoutItIsAnEndpointFailure(): nil
+    const made = created(loadSlice(), SLICE_SERVICE, nil)
+    made:call("GetItem", schema.Document.of({id = "x"}))
+    test.eq(count("endpoint https://slice.example"), 1)
+    made:close()
+    const bare = created(loadSlice(), SLICE_SERVICE, {})
+    local _, problem = bare:call("GetItem", schema.Document.of({id = "x"}))
+    test.eq(problem?.category, "endpoint")
+    test.eq(count("send"), 0)
+    bare:close()
+end
+
+function suite.testTheLoadedViewMeetsTheCoreContract(): nil
+    const made = created(withRuleset(), "a#Service", nil)
+    const _, problem = made:call("Op", schema.Document.of({name = "n"}))
+    test.eq(problem, nil)
+    -- errorSchemas lists the operation's own errors only; the error registry
+    -- holds them and the service's, and not a type the model lacks.
+    test.eq(count("errorSchemas a#ItemNotFound"), 1)
+    test.eq(count("registry a#ItemNotFound true"), 1)
+    test.eq(count("registry a#Throttled true"), 1)
+    test.eq(count("registry a#Missing false"), 1)
+    test.eq(count("service a#Service"), 1)
+    test.eq(count(`auth ${SIGV4}`), 1)
+    made:close()
+end
+
+-- Two services and no selected one: a#Service binds a#Op directly, and
+-- b#Other binds b#Get as a resource's read and b#Put as a resource
+-- operation.
+local function twoServices(): model.Model
+    const traits = `"traits":{"aws.protocols#restJson1":{},"aws.auth#sigv4":{"name":"other"},"smithy.rules#endpointRuleSet":${RULESET}}`
+    const text = modelText(`,"smithy.rules#endpointRuleSet":${RULESET}`):sub(1, -3)
+        .. `,"b#Other":{"type":"service","version":"1","resources":[{"target":"b#Items"}],${traits}},`
+        .. `"b#Items":{"type":"resource","read":{"target":"b#Get"},"operations":[{"target":"b#Put"}]},`
+        .. `"b#Get":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Output"},"traits":{"smithy.api#readonly":{}}},`
+        .. `"b#Put":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Output"}}}}`
+    return assemble(text, nil)
+end
+
+function suite.testOperationsComeFromTheClientsServiceNotTheModelsClosure(): nil
+    const loaded = twoServices()
+    test.eq(#loaded.closure, 0)
+    const first = created(loaded, "a#Service", nil)
+    const _first, direct = first:call("Op", schema.Document.of({name = "n"}))
+    test.eq(direct, nil)
+    test.eq(count("send"), 1)
+    test.eq(count(`auth ${SIGV4}`), 1)
+    first:close()
+    const other = created(loaded, "b#Other", nil)
+    const _read, read = other:call("Get", schema.Document.of({name = "n"}))
+    test.eq(read, nil)
+    const _bound, bound = other:call("Put", schema.Document.of({name = "n"}))
+    test.eq(bound, nil)
+    -- Both resource-bound calls take the service's SigV4 scheme and are
+    -- signed, never a silent fallback to no auth.
+    test.eq(count(`auth ${SIGV4}`), 2)
+    test.eq(count("auth none"), 0)
+    test.eq(count("sign"), 2)
+    const _foreign, foreign = other:call("Op", schema.Document.of({name = "n"}))
+    test.eq(foreign?.reason, "unknown operation")
+    test.eq(count("send"), 2)
+    other:close()
+end
+
+-- A service with two custom auth traits that differ in letter case and no
+-- smithy.api#auth trait: the fallback order is smithy's ShapeId order,
+-- case-insensitive first: aws.auth#sigv4, example#alpha, example#Zeta.
+function suite.testFallbackAuthOrderIsShapeIdOrder(): nil
+    const definition = `"traits":{"smithy.api#trait":{},"smithy.api#authDefinition":{}}`
+    const text = modelText(`,"smithy.rules#endpointRuleSet":${RULESET},"example#Zeta":{},"example#alpha":{}`):sub(1, -3)
+        .. `,"example#Zeta":{"type":"structure","members":{},${definition}},`
+        .. `"example#alpha":{"type":"structure","members":{},${definition}}}}`
+    const made = created(assemble(text, "a#Service"), "a#Service", nil)
+    made:call("Op", schema.Document.of({name = "n"}))
+    test.eq(count(`schemes ${SIGV4},example#alpha,example#Zeta`), 1)
+    made:close()
+end
+
+function suite.testARefusedCreateClosesTheTransportAndNamesItsCategory(): nil
+    const loaded = withRuleset()
+    -- No supported protocol.
+    const empty: {[string]: function(service: model.ShapeId): client.ClientProtocol} = {}
+    const first, noProtocol = attempt(loaded, "a#Service", client.ProtocolRegistry(empty), nil)
+    test.eq(refused(first), true)
+    test.eq(noProtocol?.category, "serialization")
+    test.eq(count("transport closed"), 1)
+    -- An unknown service.
+    const second, unknown = attempt(loaded, "a#Absent", protocols(), nil)
+    test.eq(refused(second), true)
+    test.eq(unknown?.category, "serialization")
+    test.eq(unknown?.reason, "unknown service")
+    test.eq(count("transport closed"), 1)
+    -- No ruleset and no resolver.
+    const third, norules = attempt(assemble(modelText(""), "a#Service"), "a#Service", protocols(), nil)
+    test.eq(refused(third), true)
+    test.eq(norules?.category, "endpoint")
+    test.eq(norules?.reason, "no endpoint ruleset")
+    test.eq(count("transport closed"), 1)
+    -- A ruleset that does not parse.
+    const broken = assemble(modelText(`,"smithy.rules#endpointRuleSet":{"version":"1.0","parameters":{},"rules":"bad"}`), "a#Service")
+    const fourth, notrules = attempt(broken, "a#Service", protocols(), nil)
+    test.eq(refused(fourth), true)
+    test.eq(notrules?.category, "endpoint")
+    test.eq(count("transport closed"), 1)
+    -- A model with no schemas: a wrong-typed predefined trait value makes
+    -- SchemaRegistry.fromModel fail.
+    const unschemed = assemble(modelText(`,"smithy.rules#endpointRuleSet":${RULESET}`):gsub(
+        `"name":{"target":"smithy.api#String"}`, `"name":{"target":"smithy.api#String","traits":{"smithy.api#jsonName":5}}`
+    ), "a#Service")
+    const fifth, noschemas = attempt(unschemed, "a#Service", protocols(), nil)
+    test.eq(refused(fifth), true)
+    test.eq(noschemas?.category, "serialization")
+    test.eq(noschemas?.reason, "model has no schemas")
+    test.eq(count("transport closed"), 1)
+end
+
+function suite.testCloseClosesTheTransportOnceAndTheResponseOnEveryCall(): nil
+    const made = created(loadSlice(), SLICE_SERVICE, nil)
+    made:call("GetItem", schema.Document.of({id = "x"}))
+    made:call("GetItem", schema.Document.of({id = "y"}))
+    test.eq(count("send"), 2)
+    test.eq(count("response closed"), 2)
+    test.eq(count("transport closed"), 0)
+    made:close()
+    test.eq(count("transport closed"), 1)
 end
 
 return suite

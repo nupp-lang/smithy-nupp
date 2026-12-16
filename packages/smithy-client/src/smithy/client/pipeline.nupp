@@ -36,13 +36,20 @@ export record SdkError
     @readonly document: schema.Document? = nil
 end
 
+-- The cleanup of an owned transport: closes it. It is module-private so
+-- that only ClientConfig.close and ClientPipeline.close end a transport.
+local function closeTransport(takes transport: http.HttpTransport): nil
+    transport:close()
+    return nil
+end
+
 --- A client's construction snapshot, as smithy-java's ClientConfig, in the
 --- bounded form the segment calls. It owns the transport handed to the
 --- client at construction, until the client moves it into its
 --- ClientPipeline; the client design adds the configuration sources and
 --- their precedence.
 export record ClientConfig
-    @readonly transport: affine(http.HttpTransport, ClientConfig.closeTransport)
+    @readonly transport: affine(http.HttpTransport, closeTransport)
     --- nil lets a client choose the protocol.
     @readonly protocol: ClientProtocol? = nil
     --- nil lets a client build the resolver from the service's ruleset.
@@ -60,9 +67,25 @@ export record ClientConfig
     --- Types the client knows beyond each operation's errors.
     @readonly typeRegistry: schema.TypeRegistry
 
-    --- The cleanup of the owned transport: closes it.
-    function closeTransport(takes transport: http.HttpTransport): nil
-        transport:close()
+    --- Builds the config, taking transport; an omitted setting keeps its
+    --- default. smithy-java builds its ClientConfig with a Builder; this
+    --- constructor is the form the pinned compiler accepts for a config
+    --- that owns any concrete transport, as decision D15 records.
+    constructor(self, takes transport: http.HttpTransport, protocol: ClientProtocol?, endpointResolver: endpoints.EndpointResolver?, endpointParameters: {[string]: any}?, endpointBuiltIns: {[string]: any}?, supportedAuthSchemes: {AuthScheme}?, identityResolvers: {IdentityResolver}?, context: Context, typeRegistry: schema.TypeRegistry): affine(ClientConfig, ClientConfig.close)
+        self.transport = transport
+        self.protocol = protocol
+        self.endpointResolver = endpointResolver
+        self.endpointParameters = endpointParameters ?? self.endpointParameters
+        self.endpointBuiltIns = endpointBuiltIns ?? self.endpointBuiltIns
+        self.supportedAuthSchemes = supportedAuthSchemes ?? self.supportedAuthSchemes
+        self.identityResolvers = identityResolvers ?? self.identityResolvers
+        self.context = context
+        self.typeRegistry = typeRegistry
+    end
+
+    --- Closes the transport the config still owns, once.
+    function close(takes self): nil
+        closeTransport(self.transport)
         return nil
     end
 end
@@ -164,11 +187,11 @@ end
 --- over one transport, which it owns from the client's construction.
 export record ClientPipeline
     @private protocol: ClientProtocol
-    @private transport: affine(http.HttpTransport, ClientConfig.closeTransport)
+    @private transport: affine(http.HttpTransport, closeTransport)
 
     --- Closes the transport, once.
     function close(takes self): nil
-        ClientConfig.closeTransport(self.transport)
+        closeTransport(self.transport)
         return nil
     end
 

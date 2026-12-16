@@ -1,0 +1,8 @@
+{
+  "formatVersion": 1,
+  "package": "smithy.dynamic",
+  "exports": [
+    { "name": "DynamicClient", "signature": "const = client.DynamicClient" },
+    { "name": "DynamicClient", "signature": "type = record { @private model: model.Model; @private service: model.ShapeId; @private pipeline: ClientPipeline; @private endpointResolver: endpoints.EndpointResolver; @private endpointParameters: {[string]: any}; @private endpointBuiltIns: {[string]: any}; @private supportedAuthSchemes: {AuthScheme}; @private identityResolvers: {IdentityResolver}; @private context: Context; @private typeRegistry: schema.TypeRegistry; @private schemaRegistry: schema.SchemaRegistry; @private operationNames: {[string]: model.ShapeId}; function create(loaded: model.Model, service: model.ShapeId, protocols: ProtocolRegistry, takes config: affine(ClientConfig, ClientConfig.close)): (DynamicClient?, SdkError?); function call(self, name: string, input: schema.Document): (schema.Document?, SdkError?); function close(takes self): nil }" }
+  ]
+}

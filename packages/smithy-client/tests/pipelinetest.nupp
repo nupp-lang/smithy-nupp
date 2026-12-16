@@ -5,6 +5,7 @@ const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
 const codec = require("smithy.codec")
 const client = require("smithy.client")
+const {type ClientConfig} = require("smithy.client.pipeline")
 local suite = {}
 
 -- Every double appends what it was asked to do, in order.
@@ -264,12 +265,8 @@ local function run(case: Case, registry: schema.SchemaRegistry): (any?, client.S
     trace = {}
     const operation = TestOperation(own = registry:get(id("a#Op")) as schema.Schema, auth = case.auth)
     const protocol = case.protocol ?? TestProtocol(id = id("aws.protocols#restJson1"))
-    -- The transport is handed over at construction, through the config.
-    const config = client.ClientConfig(
-        transport = TraceTransport(case.status, case.transportFails), context = client.Context.create(),
-        typeRegistry = schema.TypeRegistry.builder():build()
-    )
-    const pipeline = client.ClientPipeline(protocol = protocol, transport = config.transport)
+    -- The transport is handed over at construction.
+    const pipeline = client.ClientPipeline(protocol = protocol, transport = TraceTransport(case.status, case.transportFails))
     const call = client.ClientCall(
         operation, nil as any, TestResolver(fails = case.resolverFails), {}, {["SDK::Endpoint"] = "https://slice.example"},
         case.schemes, case.resolvers, client.Context.create(), schema.TypeRegistry.builder():build()
@@ -446,6 +443,36 @@ function suite.aCancellationClosesTheLiveResponseAndPropagatesUnchanged(): nil
         -- sends nothing.
         test.eq(closes, sends)
     end
+end
+
+-- Moves the config's transport into a pipeline and closes the pipeline, as a
+-- client's create does.
+local function pipelineFrom(takes config: affine(ClientConfig, ClientConfig.close)): nil
+    const pipeline = client.ClientPipeline(protocol = TestProtocol(id = id("aws.protocols#restJson1")), transport = config.transport)
+    pipeline:close()
+    return nil
+end
+
+local function config(): affine(ClientConfig, ClientConfig.close)
+    return client.ClientConfig(
+        transport = TraceTransport(200, false), context = client.Context.create(),
+        typeRegistry = schema.TypeRegistry.builder():build()
+    )
+end
+
+function suite.aConfigOwnsItsTransportUntilItIsClosedOrMoved(): nil
+    trace = {}
+    const held = config()
+    test.eq(held.protocol, nil)
+    test.eq(held.endpointResolver, nil)
+    test.eq(#held.supportedAuthSchemes, 0)
+    test.eq(#held.identityResolvers, 0)
+    test.eq(next(held.endpointBuiltIns), nil)
+    held:close()
+    test.eq(table.concat(trace, " | "), "transport closed")
+    trace = {}
+    pipelineFrom(config())
+    test.eq(table.concat(trace, " | "), "transport closed")
 end
 
 return suite
