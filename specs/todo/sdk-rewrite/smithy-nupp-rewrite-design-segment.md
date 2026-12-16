@@ -339,19 +339,20 @@ operation the service contains by its name, once, as Smithy-Java fills
 service's operations and each bound resource's lifecycle operations,
 operations and collection operations, through nested resources. It reads the
 shapes the service names, not the model's closure, which is empty for a
-model assembled with no `LoadOptions.service`. When two contained operations
-share a name, which a service's `rename` allows, it keeps the first its
-breadth-first walk finds; Smithy-Java's `operationNames.put` keeps the last
-in `TopDownIndex` order. The two differ only for such a service. A model
-whose schemas do not build is refused as `serialization`, with the reason
-"model schemas do not build". It cannot keep the config itself: once its
-transport has moved, the pinned compiler refuses to keep the partly moved
-record (NUPP2602). The compiler's own fix, an optional `transport` field, is
-not taken, since it would let a `ClientConfig` with no transport exist and
-move that failure from client creation to the first call. Only a parameter
-that takes the config may move its transport out; a config held in a local
-refuses the move (NUPP2602). On a refusal `create` closes the config, and
-with it the transport, before it returns the `SdkError`.
+model assembled with no `LoadOptions.service`. It sorts the contained
+operation IDs in `ShapeId.compareTo` order, case-insensitive first, and puts
+each by its name, as Smithy-Java does over `getContainedOperations`, a
+`TreeSet` in that order, so when two share a name, which a service's
+`rename` allows, the greatest ID wins. A model whose schemas do not build is
+refused as `serialization`, with the reason "model schemas do not build". It
+cannot keep the config itself: once its transport has moved, the pinned
+compiler refuses to keep the partly moved record (NUPP2602). The compiler's
+own fix, an optional `transport` field, is not taken, since it would let a
+`ClientConfig` with no transport exist and move that failure from client
+creation to the first call. Only a parameter that takes the config may move
+its transport out; a config held in a local refuses the move (NUPP2602). On
+a refusal `create` closes the config, and with it the transport, before it
+returns the `SdkError`.
 
 Each loaded operation's `effectiveAuthSchemes` comes from the client's
 service, as Smithy-Java's `DynamicOperation.create` takes

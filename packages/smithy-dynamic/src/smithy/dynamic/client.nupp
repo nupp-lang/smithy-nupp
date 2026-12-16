@@ -217,9 +217,13 @@ const LIFECYCLE: {string} = {"create", "put", "read", "update", "delete", "list"
 -- operations, operations and collection operations, through nested
 -- resources. It reads the shapes service names, not the model's closure,
 -- so a model assembled with no selected service, or for another service,
--- gives the same table. The first operation of a name is kept.
+-- gives the same table. getContainedOperations returns a TreeSet in
+-- ShapeId order and DynamicClient puts each operation by its name, so
+-- when two share a name the greatest ShapeId wins: the contained IDs are
+-- sorted with shapeIdLess and put in that order.
 local function containedOperations(loaded: model.Model, service: model.ShapeId): {[string]: model.ShapeId}
-    const out: {[string]: model.ShapeId} = {}
+    const contained: {model.ShapeId} = {}
+    const listed: {[string]: boolean} = {}
     const queue: {model.ShapeId} = {service}
     const seen: {[string]: boolean} = {[service:tostring()] = true}
     local head: integer = 1
@@ -258,8 +262,9 @@ local function containedOperations(loaded: model.Model, service: model.ShapeId):
             end
             for _, id in ipairs(operations) do
                 const target = loaded:shape(id)
-                if out[id.name] == nil and target ~= nil and (target as model.Shape).kind == "operation" then
-                    out[id.name] = id
+                if not listed[id:tostring()] and target ~= nil and (target as model.Shape).kind == "operation" then
+                    listed[id:tostring()] = true
+                    contained[#contained + 1] = id
                 end
             end
             for _, id in ipairs(resources) do
@@ -269,6 +274,18 @@ local function containedOperations(loaded: model.Model, service: model.ShapeId):
                 end
             end
         end
+    end
+    const byText: {[string]: model.ShapeId} = {}
+    const texts: {string} = {}
+    for _, id in ipairs(contained) do
+        byText[id:tostring()] = id
+        texts[#texts + 1] = id:tostring()
+    end
+    table.sort(texts, shapeIdLess)
+    const out: {[string]: model.ShapeId} = {}
+    for _, text in ipairs(texts) do
+        const id = byText[text] as model.ShapeId
+        out[id.name] = id
     end
     return out
 end

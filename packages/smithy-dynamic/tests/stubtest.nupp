@@ -321,6 +321,21 @@ function suite.testFallbackAuthOrderIsShapeIdOrder(): nil
     made:close()
 end
 
+-- Two operations of one service share the name Op, a#Op and b#Op, listed
+-- greater first, with a rename: the greater ShapeId wins whatever the order
+-- listed, as smithy-java's operationNames.put over the sorted contained
+-- operations does.
+function suite.testTheGreaterShapeIdWinsASharedOperationName(): nil
+    const text = modelText(`,"smithy.rules#endpointRuleSet":${RULESET}`):sub(1, -3)
+        .. `,"b#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Output"},"traits":{"smithy.api#optionalAuth":{}}}}}`
+    const joined = text:gsub(`"operations":%[{"target":"a#Op"}%]`, `"operations":[{"target":"b#Op"},{"target":"a#Op"}],"rename":{"b#Op":"Other"}`)
+    const made = created(assemble(joined, "a#Service"), "a#Service", nil)
+    made:call("Op", schema.Document.of({name = "n"}))
+    -- b#Op carries optionalAuth, so its schemes end with noAuth.
+    test.eq(count(`schemes ${SIGV4},smithy.api#noAuth`), 1)
+    made:close()
+end
+
 function suite.testARefusedCreateClosesTheTransportAndNamesItsCategory(): nil
     const loaded = withRuleset()
     -- No supported protocol.
