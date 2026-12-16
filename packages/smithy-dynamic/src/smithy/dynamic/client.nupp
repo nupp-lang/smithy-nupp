@@ -106,6 +106,17 @@ const AUTH_TRAITS: {[string]: boolean} = {
 
 const NO_AUTH = model.ShapeId.parse("smithy.api#noAuth") as model.ShapeId
 
+-- Whether shape ID text a sorts before b, as smithy's ShapeId.compareTo:
+-- case-insensitively first, then by the raw text to break a tie.
+local function shapeIdLess(a: string, b: string): boolean
+    const left = a:lower()
+    const right = b:lower()
+    if left ~= right then
+        return left < right
+    end
+    return a < b
+end
+
 -- Whether the trait id defines an auth scheme.
 local function isAuthTrait(loaded: model.Model, id: string): boolean
     if AUTH_TRAITS[id] then
@@ -139,7 +150,7 @@ end
 -- DynamicOperation takes them from ServiceIndex.getEffectiveAuthSchemes(
 -- service, operation, NO_AUTH_AWARE): the operation's smithy.api#auth, else
 -- the service's, filtered to the schemes the service carries; else every
--- auth trait of the service, by shape ID; then smithy.api#noAuth when the
+-- auth trait of the service, in ShapeId order; then smithy.api#noAuth when the
 -- list is empty or the operation has smithy.api#optionalAuth. It reads the
 -- client's service, so an operation bound through a resource, or a model
 -- with no selected service, gets the same schemes.
@@ -158,7 +169,7 @@ local function effectiveAuth(loaded: model.Model, service: model.Shape, operatio
                 names[#names + 1] = id
             end
         end
-        table.sort(names)
+        table.sort(names, shapeIdLess)
         for _, id in ipairs(names) do
             out[#out + 1] = model.ShapeId.parse(id) as model.ShapeId
         end
@@ -350,9 +361,8 @@ export record DynamicClient
             return nil, refused("serialization", "model has no schemas", name)
         end
         const operationNames = containedOperations(loaded, service)
-        -- The config's settings are read before its transport moves out,
-        -- since the pinned compiler refuses to keep a partly moved record
-        -- (NUPP2602).
+        -- The client cannot keep the config once its transport has moved out
+        -- (NUPP2602), so it copies each setting it needs.
         const endpointParameters = config.endpointParameters
         const endpointBuiltIns = config.endpointBuiltIns
         const supportedAuthSchemes = config.supportedAuthSchemes

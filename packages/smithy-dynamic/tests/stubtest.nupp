@@ -71,6 +71,11 @@ local record TestProtocol is client.ClientProtocol
     function createRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
         const struct = input as schema.Document
         trace[#trace + 1] = `serialize ${operation:name()} ${(struct:schema() as schema.Schema).id:tostring()}`
+        const schemes: {string} = {}
+        for _, scheme in ipairs(operation:effectiveAuthSchemes()) do
+            schemes[#schemes + 1] = scheme:tostring()
+        end
+        trace[#trace + 1] = `schemes ${table.concat(schemes, ",")}`
         return http.HttpRequestBuilder("GET", io.URI.of("https://relative.invalid/ops") as io.URI):build(), nil
     end
 
@@ -302,6 +307,20 @@ function suite.testOperationsComeFromTheClientsServiceNotTheModelsClosure(): nil
     other:close()
 end
 
+-- A service with two custom auth traits that differ in letter case and no
+-- smithy.api#auth trait: the fallback order is smithy's ShapeId order,
+-- case-insensitive first: aws.auth#sigv4, example#alpha, example#Zeta.
+function suite.testFallbackAuthOrderIsShapeIdOrder(): nil
+    const definition = `"traits":{"smithy.api#trait":{},"smithy.api#authDefinition":{}}`
+    const text = modelText(`,"smithy.rules#endpointRuleSet":${RULESET},"example#Zeta":{},"example#alpha":{}`):sub(1, -3)
+        .. `,"example#Zeta":{"type":"structure","members":{},${definition}},`
+        .. `"example#alpha":{"type":"structure","members":{},${definition}}}}`
+    const made = created(assemble(text, "a#Service"), "a#Service", nil)
+    made:call("Op", schema.Document.of({name = "n"}))
+    test.eq(count(`schemes ${SIGV4},example#alpha,example#Zeta`), 1)
+    made:close()
+end
+
 function suite.testARefusedCreateClosesTheTransportAndNamesItsCategory(): nil
     const loaded = withRuleset()
     -- No supported protocol.
@@ -327,6 +346,16 @@ function suite.testARefusedCreateClosesTheTransportAndNamesItsCategory(): nil
     const fourth, notrules = attempt(broken, "a#Service", protocols(), nil)
     test.eq(refused(fourth), true)
     test.eq(notrules?.category, "endpoint")
+    test.eq(count("transport closed"), 1)
+    -- A model with no schemas: a wrong-typed predefined trait value makes
+    -- SchemaRegistry.fromModel fail.
+    const unschemed = assemble(modelText(`,"smithy.rules#endpointRuleSet":${RULESET}`):gsub(
+        `"name":{"target":"smithy.api#String"}`, `"name":{"target":"smithy.api#String","traits":{"smithy.api#jsonName":5}}`
+    ), "a#Service")
+    const fifth, noschemas = attempt(unschemed, "a#Service", protocols(), nil)
+    test.eq(refused(fifth), true)
+    test.eq(noschemas?.category, "serialization")
+    test.eq(noschemas?.reason, "model has no schemas")
     test.eq(count("transport closed"), 1)
 end
 
