@@ -536,7 +536,7 @@ holds a body, a header value, a secret, a signature or the full URL, and
 | `HttpBindingClientProtocol`, `HttpBindingErrorFactory`, `RestJsonClientProtocol` | core, revised here (§D4) | the oracle binding; dynamic and generated clients |
 | `EndpointResolver`, `DecisionTreeEndpointResolver`, `FunctionTable` | landed endpoint runtime | `ClientPipeline`, `DynamicClient` |
 | `HttpTransport`, `InMemoryTransport` | landed `smithy.http` | `ClientConfig`, the oracle binding |
-| `OperationInvoker`, `InvocationRequest`, `ProtocolTestRunner` | core, unchanged (§D7) | the oracle binding |
+| `OperationInvoker`, `InvocationRequest`, `ProtocolTestRunner`, `HttpRequestTestCase`, `HttpResponseTestCase` | core; the oracle binding takes them unchanged, and the SigV4 leaf adds `authScheme` to `InvocationRequest`, `HttpRequestTestCase` and `HttpResponseTestCase` and has `ProtocolTestRunner` hand it on (§D7) | the oracle binding, the SigV4 leaf |
 | `Context`, `ContextKey` | this design (§D2) | auth, SigV4; the client design completes them |
 | `ClientConfig`, `ClientCall`, `ClientPipeline`, `SdkError` | this design (§D2) | dynamic and generated clients; the client design completes them |
 | `smithy.client.auth` contracts | this design (§D3) | `smithy.aws`; the provider and client designs complete them |
@@ -670,7 +670,7 @@ PRs: split
     - Tests prove the DynamicClient assertions in `## Tests`, `segment.model-load`, `segment.schema-operation-lookup` and `segment.dynamic-input-coercion` included, with test doubles for the protocol, auth and transport; `sh scripts/pkg.sh smithy-dynamic test` passes.
     - It proves mapping R9 for the slice: `smithy.dynamic` imports no `smithy.aws` or `smithy.binding`, and the compat `verify` command passes. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-segment-oracle-binding` Run the segment scopes through the DynamicClient invoker (AR3, AR5, AR6, §D7)
-    - `packages/smithy-conformance/corpus/segment.json` holds the five §D7 cases with the fixture identity, clock and the independent signer named in its metadata; `OperationInvoker`, `InvocationRequest` and `packages/smithy-conformance/surface.json` do not change.
+    - `packages/smithy-conformance/corpus/segment.json` holds the five §D7 cases with the fixture identity, clock and the independent signer named in its metadata; `OperationInvoker`, `InvocationRequest` and `packages/smithy-conformance/surface.json` do not change in this task; the SigV4 leaf adds `authScheme` (§D7).
     - The test-only invoker in `packages/smithy-conformance/tests/helpers/` runs through `DynamicClient` for `core.restjson1` and each corpus scope of §D7, over the §D7 forwarding transport whose `close` does nothing, with no `@unsafe`, and `scripts/bootstrap.sh` and `scripts/test-bootstrap.sh` add `smithy-dynamic`'s sources to `smithy-conformance`'s test roots; `sh scripts/bootstrap.sh --verify` passes.
     - `core.restjson1` reports the same status for every case as before, and a leaked response is still `FAIL`; `segment.restjson1-success` reports `SliceGetItemResponse` `PASS` and `SliceGetItemRequest` `XFAIL`, `segment.restjson1-modeled-error` reports `PASS`, and `segment.direct-endpoint` and `segment.sigv4-fixed-identity` report their case `XFAIL` with the §D7 reasons; `sh scripts/pkg.sh smithy-conformance test` passes.
     - It proves decision D3 for the oracle: no runner source names a client type. Rollback reverts this PR alone.
