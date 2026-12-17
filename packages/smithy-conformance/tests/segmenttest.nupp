@@ -2,7 +2,6 @@ local test = require("assert")
 const model = require("smithy.model")
 const conformance = require("smithy.conformance")
 const invoker = require("oraclehelpers.invoker")
-const expected = require("oraclehelpers.expected")
 local suite = {}
 
 const CORPUS = "corpus/segment.json"
@@ -13,8 +12,7 @@ const ANOTHER_SCOPE = "another segment scope"
 -- The five cases of the segment corpus, in corpus order.
 const CASES = {"SliceGetItemRequest", "SliceGetItemSigned", "SliceGetItemEndpoint", "SliceGetItemResponse", "SliceItemNotFound"}
 
--- Until the binding and SigV4 leaves land, three cases are expected to fail.
-const HTTP_LABEL = "needs HTTP binding: httpLabel"
+-- Until the SigV4 leaf lands, the signed case is expected to fail.
 const NEEDS_SIGV4 = "needs SigV4"
 
 local function id(text: string): model.ShapeId
@@ -22,10 +20,9 @@ local function id(text: string): model.ShapeId
 end
 
 -- One segment scope: a runner run over the corpus in which the cases the
--- scope does not own are skipped. The expected failures are the helper's,
--- and the signed case always needs SigV4, whatever else the helper lists, so
--- it is set whether or not the helper lists it. An entry for a case the scope
--- skipped is never read.
+-- scope does not own are skipped. The signed case always needs SigV4 until
+-- the SigV4 leaf lands, so it is listed whether or not the scope owns it. An
+-- entry for a case the scope skipped is never read.
 local function runScope(scope: string, owned: {string}): conformance.ProtocolTestReport
     const own: {[string]: boolean} = {}
     for _, caseId in ipairs(owned) do
@@ -42,11 +39,7 @@ local function runScope(scope: string, owned: {string}): conformance.ProtocolTes
     const corpus, problem = conformance.ProtocolTestCorpus.load({source}, id(SERVICE), base)
     test.eq(problem, nil)
     const loaded = corpus as conformance.ProtocolTestCorpus
-    const computed, disagreed = expected.expectedFailures(loaded)
-    test.eq(disagreed, nil)
-    const failures = computed as {[string]: string}
-    failures["SliceGetItemSigned"] = NEEDS_SIGV4
-    const filter = conformance.TestFilter(protocols = {id(RESTJSON1)}, skip = skip, expectedFailures = failures)
+    const filter = conformance.TestFilter(protocols = {id(RESTJSON1)}, skip = skip, expectedFailures = {SliceGetItemSigned = NEEDS_SIGV4})
     return conformance.ProtocolTestRunner(invoker = invoker.invokerFor(loaded), filter = filter):run(scope, loaded)
 end
 
@@ -77,12 +70,12 @@ local function check(report: conformance.ProtocolTestReport, scope: string, stat
     test.eq(report:passed(), true)
 end
 
-function suite.restJson1SuccessReadsTheResponseAndExpectsTheRequestToFail(): nil
+function suite.restJson1SuccessRoutesTheRequestAndReadsTheResponse(): nil
     -- segment.restjson1-success
     const report = runScope("segment.restjson1-success", {"SliceGetItemRequest", "SliceGetItemResponse"})
-    check(report, "segment.restjson1-success", {SliceGetItemResponse = "PASS", SliceGetItemRequest = "XFAIL"}, {SliceGetItemRequest = HTTP_LABEL})
-    test.eq(report:count("PASS"), 1)
-    test.eq(report:count("XFAIL"), 1)
+    check(report, "segment.restjson1-success", {SliceGetItemResponse = "PASS", SliceGetItemRequest = "PASS"}, {})
+    test.eq(report:count("PASS"), 2)
+    test.eq(report:count("XFAIL"), 0)
 end
 
 function suite.restJson1ModeledErrorReadsItemNotFound(): nil
@@ -94,10 +87,10 @@ function suite.restJson1ModeledErrorReadsItemNotFound(): nil
     test.eq(report.results[1].kind, "error")
 end
 
-function suite.directEndpointIsExpectedToFailUntilTheBindingLands(): nil
+function suite.directEndpointResolvesTheHostAndJoinsTheBasePath(): nil
     -- segment.direct-endpoint
     const report = runScope("segment.direct-endpoint", {"SliceGetItemEndpoint"})
-    check(report, "segment.direct-endpoint", {SliceGetItemEndpoint = "XFAIL"}, {SliceGetItemEndpoint = HTTP_LABEL})
+    check(report, "segment.direct-endpoint", {SliceGetItemEndpoint = "PASS"}, {})
 end
 
 function suite.sigV4FixedIdentityIsExpectedToFailUntilSigV4Lands(): nil

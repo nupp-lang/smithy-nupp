@@ -2,9 +2,7 @@ local test = require("assert")
 const model = require("smithy.model")
 const schema = require("smithy.schema")
 const http = require("smithy.http")
-const endpoints = require("smithy.endpoints")
 const codec = require("smithy.codec")
-const client = require("smithy.client")
 const binding = require("smithy.binding")
 local suite = {}
 
@@ -23,53 +21,47 @@ local function missing(): schema.Schema
     return built:get(id("a#Missing")) as schema.Schema
 end
 
--- A binding stand-in that records what deserializeResponse is given and
--- answers with a fixed value, or with a ProtocolError when told to.
-local record RecordingBindings is binding.HttpBindingFactory
-    calls: {string}
-    @readonly fails: boolean = false
-
-    function serializeRequest(self, _: schema.ApiOperation, _: schema.SerializableShape, _: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
-        return nil, client.ProtocolError(reason = "unused")
-    end
-
-    function deserializeResponse(self, target: schema.Schema, response: http.HttpResponse, json: codec.Codec, builder: schema.ShapeBuilder<any>?): (any?, client.ProtocolError?)
-        self.calls[#self.calls + 1] = `${target.id:tostring()} ${response.status} ${json.mediaType} ${builder ~= nil}`
-        if self.fails then
-            return nil, client.ProtocolError(reason = "the binding refused the body")
-        end
-        return "built", nil
-    end
-end
-
-local function response(): http.HttpResponse
+local function response(body: string): http.HttpResponse
     return http.HttpResponse(
-        status = 404, headers = http.Headers.of({}) as http.Headers,
-        body = http.ByteBody(`{"message":"gone"}`), transfer = http.TransferState.notSent()
+        status = 404, headers = http.Headers.of({{"Content-Type", "application/json"}}) as http.Headers,
+        body = http.ByteBody(body), transfer = http.TransferState.notSent()
     )
 end
 
-function suite.testErrorFactoryReadsThroughTheBindings(): nil
-    -- As smithy-java's HttpBindingErrorFactory, the error is read through
-    -- the bindings, into the builder for the matched error's schema.
-    const bindings = RecordingBindings(calls = {})
-    const factory = binding.HttpBindingErrorFactory(bindings = bindings)
-    const json = codec.JsonCodec.new(codec.JsonSettings())
-    const reply = response()
-    const value, problem = factory:createError(json, reply, schema.SchemaGuidedDocumentBuilder(missing(), id("a#Service")))
-    reply:close()
-    test.eq(value, "built")
-    test.eq(problem, nil)
-    test.eq(table.concat(bindings.calls, ","), "a#Missing 404 application/json true")
+local function json(): codec.Codec
+    return codec.JsonCodec.new(codec.JsonSettings())
 end
 
-function suite.testErrorFactoryPassesTheBindingFailureOn(): nil
-    const factory = binding.HttpBindingErrorFactory(bindings = RecordingBindings(calls = {}, fails = true))
-    const reply = response()
-    const value, problem = factory:createError(codec.JsonCodec.new(codec.JsonSettings()), reply, schema.SchemaGuidedDocumentBuilder(missing(), id("a#Service")))
+function suite.testErrorFactoryReadsThroughTheBinding(): nil
+    -- As smithy-java's HttpBindingErrorFactory, the error is read through the
+    -- binding's ResponseDeserializer into the builder for the matched error's
+    -- schema, then error-corrected and built.
+    const factory = binding.HttpBindingErrorFactory(binding.HttpBinding())
+    const reply = response(`{"message":"gone"}`)
+    const value, problem = factory:createError(json(), reply, schema.SchemaGuidedDocumentBuilder(missing(), id("a#Service")))
+    reply:close()
+    test.eq(problem, nil)
+    test.eq(((value as schema.Document):getMember("message") as schema.Document):asString(), "gone")
+    test.eq(((value as schema.Document):schema() as schema.Schema).id:tostring(), "a#Missing")
+end
+
+function suite.testErrorFactoryWithNoBindingUsesANewOne(): nil
+    -- smithy-java's no-argument constructor creates its own HttpBinding.
+    const factory = binding.HttpBindingErrorFactory(nil)
+    const reply = response(`{"message":"gone"}`)
+    const value, problem = factory:createError(json(), reply, schema.SchemaGuidedDocumentBuilder(missing(), id("a#Service")))
+    reply:close()
+    test.eq(problem, nil)
+    test.eq(((value as schema.Document):getMember("message") as schema.Document):asString(), "gone")
+end
+
+function suite.testErrorFactoryPassesTheBindingProblemOn(): nil
+    const factory = binding.HttpBindingErrorFactory(nil)
+    const reply = response(`{"message":`)
+    const value, problem = factory:createError(json(), reply, schema.SchemaGuidedDocumentBuilder(missing(), id("a#Service")))
     reply:close()
     test.eq(value, nil)
-    test.eq(problem?.reason, "the binding refused the body")
+    test.eq(problem?.reason, "the response body does not parse")
 end
 
 return suite

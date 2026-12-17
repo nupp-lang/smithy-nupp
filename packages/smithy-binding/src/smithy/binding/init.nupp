@@ -1,13 +1,19 @@
 --[[
-smithy.binding: the HTTP binding code. So far it holds smithy-java's
-client-http-binding protocol base (smithy.binding.protocol). It imports
-smithy.client's protocol contracts, never smithy.dynamic or smithy.aws.
+smithy.binding: the HTTP binding code. It holds smithy-java's http-binding
+HttpBinding, RequestSerializer and ResponseDeserializer
+(smithy.binding.httpbinding) and its client-http-binding protocol base
+(smithy.binding.protocol). It imports smithy.client's protocol contracts,
+never smithy.dynamic or smithy.aws.
 ]]
 module smithy.binding
 
+const httpbinding = require("smithy.binding.httpbinding")
 const protocol = require("smithy.binding.protocol")
 
-export type HttpBindingFactory = protocol.HttpBindingFactory
+export type HttpBinding = httpbinding.HttpBinding
+export const HttpBinding = httpbinding.HttpBinding
+export type RequestSerializer = httpbinding.RequestSerializer
+export type ResponseDeserializer = httpbinding.ResponseDeserializer
 export type HttpBindingClientProtocol = protocol.HttpBindingClientProtocol
 export type HttpBindingErrorFactory = protocol.HttpBindingErrorFactory
 export const HttpBindingErrorFactory = protocol.HttpBindingErrorFactory
