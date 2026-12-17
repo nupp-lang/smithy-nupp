@@ -320,7 +320,8 @@ end
 
 -- Expands a URI pattern: the label names it holds, each replaced by the
 -- percent-encoded value in labels, and the literal query it ends with. A
--- greedy label or a label with no value is a problem naming it.
+-- greedy label, a label with no value and a label whose value is empty are
+-- each a problem naming it, as smithy-java's PathSerializer emptyLabel.
 local function expand(pattern: string, labels: {[string]: string}): (string?, {string}, ProtocolError?)
     const mark = pattern:find("?", 1, true)
     const path = mark ~= nil and pattern:sub(1, (mark as integer) - 1) or pattern
@@ -350,6 +351,8 @@ local function expand(pattern: string, labels: {[string]: string}): (string?, {s
         const value = labels[name]
         if value == nil then
             return nil, literal, ProtocolError(reason = "a required label is missing", member = name)
+        elseif value == "" then
+            return nil, literal, ProtocolError(reason = "a label is empty", member = name)
         end
         parts[#parts + 1] = encode(value as string)
         at = (close as integer) + 1
@@ -461,7 +464,14 @@ export record RequestSerializer
             if serializer:failure() ~= nil then
                 return nil, ProtocolError(reason = "the body does not serialize", cause = serializer:failure())
             end
-            builder:setBody(http.ByteBody(serializer:output()))
+            const body = http.ByteBody(serializer:output())
+            builder:setBody(body)
+            -- A body of known length sets Content-Length, replacing a modeled
+            -- one, as smithy-java's RequestSerializer.serializeRequest.
+            builder.headers = builder.headers:without("Content-Length")
+            if builder:addHeader("Content-Length", tostring(body:length())) ~= nil then
+                return nil, ProtocolError(reason = "the content length is not a header value")
+            end
             hasBody = true
         end
         const mediaType = self.values.payloadMediaType as string?

@@ -16,7 +16,7 @@ const SECRET = "SECRET-VALUE-7c1e"
 -- a#Prefix, a#Params, a#Payload, a#Code, a#Tags and a#Files is a shape with
 -- a binding outside the slice, one member each.
 const MODEL = `{"smithy":"2.0","shapes":{`
-    .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Get"},{"target":"a#Put"},{"target":"a#Prefix"},{"target":"a#Params"},{"target":"a#Payload"},{"target":"a#Code"},{"target":"a#Tags"},{"target":"a#Files"}]},`
+    .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Get"},{"target":"a#Put"},{"target":"a#Prefix"},{"target":"a#Params"},{"target":"a#Payload"},{"target":"a#Code"},{"target":"a#Tags"},{"target":"a#Files"},{"target":"a#Sized"}]},`
     .. `"a#Get":{"type":"operation","input":{"target":"a#GetInput"},"output":{"target":"a#GetOutput"},"errors":[{"target":"a#Missing"}],"traits":{"smithy.api#http":{"method":"GET","uri":"/things/{id}?fixed=1"}}},`
     .. `"a#GetInput":{"type":"structure","members":{`
     .. `"id":{"target":"smithy.api#String","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},`
@@ -48,6 +48,8 @@ const MODEL = `{"smithy":"2.0","shapes":{`
     .. `"a#TagsShape":{"type":"structure","members":{"tags":{"target":"a#StringList","traits":{"smithy.api#httpHeader":"X-Tags"}}}},`
     .. `"a#Files":{"type":"operation","input":{"target":"a#FilesShape"},"output":{"target":"a#FilesShape"},"traits":{"smithy.api#http":{"method":"GET","uri":"/files/{path+}"}}},`
     .. `"a#FilesShape":{"type":"structure","members":{"path":{"target":"smithy.api#String","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}}}},`
+    .. `"a#Sized":{"type":"operation","input":{"target":"a#SizedShape"},"output":{"target":"a#SizedShape"},"traits":{"smithy.api#http":{"method":"POST","uri":"/sized"}}},`
+    .. `"a#SizedShape":{"type":"structure","members":{"length":{"target":"smithy.api#String","traits":{"smithy.api#httpHeader":"Content-Length"}},"name":{"target":"smithy.api#String"}}},`
     .. `"a#Strings":{"type":"map","key":{"target":"smithy.api#String"},"value":{"target":"smithy.api#String"}},`
     .. `"a#StringList":{"type":"list","member":{"target":"smithy.api#String"}}}}`
 
@@ -194,6 +196,36 @@ function suite.testAMissingRequiredLabelNamesTheMember(): nil
     const problem = refused("Get", {name = schema.Document.of("n")})
     test.eq(problem.member, "id")
     test.eq(problem.reason, "a required label is missing")
+end
+
+function suite.testAnEmptyLabelValueIsRefusedLikeAMissingOne(): nil
+    -- smithy-java's PathSerializer emptyLabel refuses an empty string too.
+    const problem = refused("Get", {id = schema.Document.of("")})
+    test.eq(problem.member, "id")
+    test.eq(problem.reason, "a label is empty")
+    -- An empty label with other members written is refused the same way.
+    const withOthers = refused("Get", {name = schema.Document.of("n"), id = schema.Document.of("")})
+    test.eq(withOthers.member, "id")
+    -- A label of one character is not empty.
+    const one = request("Get", {id = schema.Document.of("x")}) as http.HttpRequest
+    test.eq(one.uri:path(), "/things/x")
+end
+
+function suite.testABodyOfKnownLengthSetsContentLength(): nil
+    const body = request("Put", {name = schema.Document.of("n")}) as http.HttpRequest
+    test.eq(text(body.body), `{"name":"n"}`)
+    test.eq(body.headers:get("content-length"), "12")
+    -- No body, no Content-Length.
+    const none = request("Put", {}) as http.HttpRequest
+    test.eq(none.headers:get("content-length"), nil)
+    -- The known length replaces a modeled Content-Length, once.
+    const modeled = request("Sized", {length = schema.Document.of("999"), name = schema.Document.of("n")}) as http.HttpRequest
+    test.eq(#modeled.headers:all("content-length"), 1)
+    test.eq(modeled.headers:all("content-length")[1], "12")
+    -- A modeled Content-Length with no body is kept.
+    const kept = request("Sized", {length = schema.Document.of("7")}) as http.HttpRequest
+    test.eq(#kept.headers:all("content-length"), 1)
+    test.eq(kept.headers:all("content-length")[1], "7")
 end
 
 function suite.testAMemberOutsideTheSliceIsRefusedNotDropped(): nil

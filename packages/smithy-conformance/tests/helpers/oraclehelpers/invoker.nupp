@@ -170,12 +170,13 @@ end
 
 -- The input a case calls with. A response or error case carries no input, so
 -- the runner calls with an empty one, and the HTTP binding refuses a call
--- that lacks a required label, as smithy-java's does for an empty one. This
--- gives each missing required label a placeholder, so the request the case
--- ignores still serializes. smithy-java's harness error-corrects the empty
--- input instead, which makes a required string label empty and so refused
--- (HttpClientResponseProtocolTestProvider.java line 104, PathSerializer.java
--- lines 139-160); a label a case sets is kept as it is.
+-- whose required label is missing or empty, as smithy-java's PathSerializer
+-- does (PathSerializer.java lines 138-160). This gives each missing required
+-- label a placeholder, so the request the case ignores still serializes.
+-- smithy-java's harness error-corrects the empty input instead
+-- (HttpClientResponseProtocolTestProvider.java line 104), which its own
+-- serializer would refuse for an empty label; a label a case sets is kept as
+-- it is.
 local function withLabels(input: schema.Document): schema.Document
     const target = input:schema()
     if target == nil then
