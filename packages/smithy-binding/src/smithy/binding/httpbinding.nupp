@@ -167,17 +167,16 @@ local record Router is schema.ShapeSerializer
         elseif placement.kind == "body" then
             self.body[#self.body + 1] = replay
             return nil
-        end
-        if text == nil then
+        elseif text == nil then
             return self:fail("the member's type cannot be bound to a label, query or header in the slice", name)
-        end
-        if placement.kind == "label" then
+        elseif placement.kind == "label" then
             self.labels[name] = text as string
+            return nil
         elseif placement.kind == "query" then
             self.query[#self.query + 1] = {placement.wire, text as string}
-        else
-            self.headers[#self.headers + 1] = {placement.wire, text as string, name}
+            return nil
         end
+        self.headers[#self.headers + 1] = {placement.wire, text as string, name}
         return nil
     end
 
@@ -877,6 +876,7 @@ export record ResponseDeserializer
     --- Reads httpHeader members from the headers and the other members
     --- from the body into the builder. It reads the body once and leaves
     --- the response open.
+    --- @raises any error the builder raises that is not a serde failure.
     function deserialize(self): ProtocolError?
         const builder = (self.values.outputShapeBuilder ?? self.values.errorShapeBuilder) as schema.ShapeBuilder<any>?
         const response = self.values.response as http.HttpResponse?
