@@ -1,0 +1,123 @@
+local test = require("assert")
+const model = require("smithy.model")
+const http = require("smithy.http")
+const conformance = require("smithy.conformance")
+const invoker = require("oraclehelpers.invoker")
+local suite = {}
+
+const RESTJSON1 = "aws.protocols#restJson1"
+-- The fixed reason the runner reports for an invoker that raised.
+const RAISED = "the invoker raised an error"
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+-- What the client did to the transport the runner lent: how often it closed
+-- it, and every response it received.
+local record Tally
+    closes: integer
+    responses: {http.HttpResponse}
+end
+
+-- Stands in the runner's place between it and the invoker's client: it
+-- counts a close that reaches it and keeps each response it hands out, then
+-- forwards a send to the transport the runner lent. The client closes the
+-- transport it is given only if the forwarding transport forwards its
+-- close, so a count above zero is a client that closed the runner's
+-- transport.
+local record CountingTransport is http.HttpTransport
+    @private target: http.HttpTransport
+    @private tally: Tally
+
+    function send(self, borrows request: http.HttpRequest, options: http.TransportOptions): (http.HttpResponse?, http.TransportError?)
+        const response, failure = self.target:send(request, options)
+        if response ~= nil then
+            self.tally.responses[#self.tally.responses + 1] = response as http.HttpResponse
+        end
+        return response, failure
+    end
+
+    function close(takes self): nil
+        self.tally.closes += 1
+        return nil
+    end
+end
+
+-- The real invoker, with each request's transport replaced by a counting one
+-- over it, and the transports the runner lent kept.
+local function counted(real: conformance.OperationInvoker, tally: Tally, lent: {http.HttpTransport}): conformance.OperationInvoker
+    return function(request: conformance.InvocationRequest): conformance.InvocationOutcome
+        lent[#lent + 1] = request.transport
+        return real(conformance.InvocationRequest(
+            model = request.model, service = request.service, operation = request.operation,
+            input = request.input, endpoint = request.endpoint,
+            transport = CountingTransport(target = request.transport, tally = tally)
+        ))
+    end
+end
+
+-- One operation, POST /a, with a string member and a response case whose
+-- body is not JSON, and, when withRequest, a request case. traits is the
+-- service's trait map text.
+local function corpusOf(traits: string, withRequest: boolean): conformance.ProtocolTestCorpus
+    const request = withRequest and `[{"id":"Req","protocol":"${RESTJSON1}","method":"POST","uri":"/a","body":"{\\"name\\":\\"x\\"}",`
+        .. `"bodyMediaType":"application/json","headers":{"Content-Type":"application/json"},"params":{"name":"x"}}]` or "[]"
+    const response = `[{"id":"Res","protocol":"${RESTJSON1}","code":200,"body":"{",`
+        .. `"bodyMediaType":"application/json","params":{"name":"y"}}]`
+    const source = model.ModelSource(label = "inline.json", text = `{"smithy":"2.0","shapes":{`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}],"traits":${traits}},`
+        .. `"a#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Input"},"traits":{`
+        .. `"smithy.api#http":{"method":"POST","uri":"/a"},`
+        .. `"smithy.test#httpRequestTests":${request},"smithy.test#httpResponseTests":${response}}},`
+        .. `"a#Input":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}}}}`)
+    const corpus, problem = conformance.ProtocolTestCorpus.load({source}, id("a#Service"), conformance.TestFilter(protocols = {id(RESTJSON1)}))
+    test.eq(problem, nil)
+    return corpus as conformance.ProtocolTestCorpus
+end
+
+-- Runs the corpus through the real invoker and checks what both cases
+-- share: each of the cases is an ERROR with the runner's fixed reason, no
+-- case is a leak FAIL, the client never closed the runner's transport, no
+-- response the client received is left live, and the runner closed each
+-- transport it lent, which then refuses a send.
+local function checkRaisedCases(corpus: conformance.ProtocolTestCorpus, cases: integer, sends: integer): nil
+    const tally = Tally(closes = 0, responses = {})
+    const lent: {http.HttpTransport} = {}
+    const wrapped = counted(invoker.invokerFor(corpus), tally, lent)
+    const report = conformance.ProtocolTestRunner(
+        invoker = wrapped, filter = conformance.TestFilter(protocols = {id(RESTJSON1)})
+    ):run("inline", corpus)
+    test.eq(#report.results, cases)
+    for _, item in ipairs(report.results) do
+        test.eq(item.status, "ERROR")
+        test.eq(item.reason, RAISED)
+    end
+    test.eq(report:count("FAIL"), 0)
+    test.eq(tally.closes, 0)
+    test.eq(#tally.responses, sends)
+    for _, response in ipairs(tally.responses) do
+        test.eq(response:isDisposed(), true)
+    end
+    test.eq(#lent, cases)
+    for _, transport in ipairs(lent) do
+        const builder = http.HttpRequestBuilder("POST", io.URI.of("https://example.com") as io.URI)
+        const _, failure = transport:send(builder:build() as http.HttpRequest, http.TransportOptions())
+        test.eq(failure?.kind, "Closed")
+    end
+    return nil
+end
+
+function suite.aRefusedCreateRaisesAndLeavesTheRunnersTransportToTheRunner(): nil
+    -- The service has no restJson1 trait, so no protocol is supported and
+    -- create refuses, closing its config and so the forwarding transport.
+    checkRaisedCases(corpusOf("{}", true), 2, 0)
+end
+
+function suite.aPhaseFailingAfterASendRaisesAndLeavesTheRunnersTransportToTheRunner(): nil
+    -- The 200 response of the response case is not JSON, so the call fails in
+    -- its deserialization phase after the send got its response.
+    checkRaisedCases(corpusOf(`{"${RESTJSON1}":{}}`, false), 1, 1)
+end
+
+return suite

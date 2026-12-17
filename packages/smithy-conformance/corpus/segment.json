@@ -1,0 +1,247 @@
+{
+  "smithy": "2.0",
+  "metadata": {
+    "smithy.nupp.conformance#source": {
+      "model": "services/slice/model/slice.json",
+      "note": "The slice model with smithy.test traits on GetItem and ItemNotFound.",
+      "fixture": {
+        "identity": "AKIDEXAMPLE",
+        "secret": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+        "secretNote": "AWS's documented example key pair; a test fixture, never a credential source",
+        "region": "us-east-1",
+        "signingName": "slice",
+        "clock": "2026-11-29T00:00:00Z",
+        "clockEpochSeconds": 1795910400
+      },
+      "signer": {
+        "implementation": "botocore 1.42.97, botocore.auth.SigV4Auth",
+        "python": "3.9.25",
+        "case": "SliceGetItemSigned",
+        "request": "GET https://slice.example/items/a%20b with the header x-amz-content-sha256 set to the SHA-256 of the empty body, and the clock frozen at the fixture clock",
+        "canonicalPath": "/items/a%2520b"
+      }
+    }
+  },
+  "shapes": {
+    "example.slice#Slice": {
+      "type": "service",
+      "version": "2026-11-29",
+      "operations": [
+        {
+          "target": "example.slice#GetItem"
+        }
+      ],
+      "traits": {
+        "aws.protocols#restJson1": {},
+        "aws.auth#sigv4": {
+          "name": "slice"
+        },
+        "smithy.rules#endpointRuleSet": {
+          "version": "1.0",
+          "parameters": {
+            "Endpoint": {
+              "builtIn": "SDK::Endpoint",
+              "required": true,
+              "documentation": "The endpoint the client sends requests to.",
+              "type": "string"
+            }
+          },
+          "rules": [
+            {
+              "conditions": [],
+              "endpoint": {
+                "url": {
+                  "ref": "Endpoint"
+                },
+                "properties": {},
+                "headers": {}
+              },
+              "type": "endpoint"
+            }
+          ]
+        }
+      }
+    },
+    "example.slice#GetItem": {
+      "type": "operation",
+      "input": {
+        "target": "example.slice#GetItemInput"
+      },
+      "output": {
+        "target": "example.slice#GetItemOutput"
+      },
+      "errors": [
+        {
+          "target": "example.slice#ItemNotFound"
+        }
+      ],
+      "traits": {
+        "smithy.api#readonly": {},
+        "smithy.api#http": {
+          "method": "GET",
+          "uri": "/items/{id}",
+          "code": 200
+        },
+        "smithy.test#httpRequestTests": [
+          {
+            "id": "SliceGetItemRequest",
+            "documentation": "Routes the label, query and header members of GetItem, and sends no body",
+            "protocol": "aws.protocols#restJson1",
+            "method": "GET",
+            "uri": "/items/a%20b",
+            "queryParams": [
+              "version=3"
+            ],
+            "headers": {
+              "X-Request-Id": "req-1"
+            },
+            "forbidHeaders": [
+              "Content-Type"
+            ],
+            "body": "",
+            "params": {
+              "id": "a b",
+              "version": 3,
+              "requestId": "req-1"
+            }
+          },
+          {
+            "id": "SliceGetItemEndpoint",
+            "documentation": "Applies an endpoint with a base path: the host resolves and the path is joined",
+            "protocol": "aws.protocols#restJson1",
+            "method": "GET",
+            "uri": "/base/items/a%20b",
+            "host": "slice.example/base",
+            "resolvedHost": "slice.example",
+            "body": "",
+            "params": {
+              "id": "a b"
+            }
+          },
+          {
+            "id": "SliceGetItemSigned",
+            "documentation": "Signs the request with the fixture identity and clock; the signature is the independent signer's",
+            "protocol": "aws.protocols#restJson1",
+            "method": "GET",
+            "uri": "/items/a%20b",
+            "host": "slice.example",
+            "resolvedHost": "slice.example",
+            "headers": {
+              "x-amz-date": "20261129T000000Z",
+              "x-amz-content-sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "Authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261129/us-east-1/slice/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=b295ebc596205e69b7a660456d162728ec9ea49a25654ac61c982a3c9afd20ca"
+            },
+            "body": "",
+            "params": {
+              "id": "a b"
+            }
+          }
+        ],
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "SliceGetItemResponse",
+            "documentation": "Reads the 200 body into GetItemOutput",
+            "protocol": "aws.protocols#restJson1",
+            "code": 200,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "{\"item\":{\"id\":\"a b\",\"name\":\"widget\",\"count\":2}}",
+            "bodyMediaType": "application/json",
+            "params": {
+              "item": {
+                "id": "a b",
+                "name": "widget",
+                "count": 2
+              }
+            }
+          }
+        ]
+      }
+    },
+    "example.slice#GetItemInput": {
+      "type": "structure",
+      "members": {
+        "id": {
+          "target": "smithy.api#String",
+          "traits": {
+            "smithy.api#httpLabel": {},
+            "smithy.api#required": {}
+          }
+        },
+        "version": {
+          "target": "smithy.api#Integer",
+          "traits": {
+            "smithy.api#httpQuery": "version"
+          }
+        },
+        "requestId": {
+          "target": "smithy.api#String",
+          "traits": {
+            "smithy.api#httpHeader": "X-Request-Id"
+          }
+        }
+      },
+      "traits": {
+        "smithy.api#input": {}
+      }
+    },
+    "example.slice#GetItemOutput": {
+      "type": "structure",
+      "members": {
+        "item": {
+          "target": "example.slice#Item"
+        }
+      },
+      "traits": {
+        "smithy.api#output": {}
+      }
+    },
+    "example.slice#Item": {
+      "type": "structure",
+      "members": {
+        "id": {
+          "target": "smithy.api#String",
+          "traits": {
+            "smithy.api#required": {}
+          }
+        },
+        "name": {
+          "target": "smithy.api#String"
+        },
+        "count": {
+          "target": "smithy.api#Integer"
+        }
+      }
+    },
+    "example.slice#ItemNotFound": {
+      "type": "structure",
+      "members": {
+        "message": {
+          "target": "smithy.api#String"
+        }
+      },
+      "traits": {
+        "smithy.api#error": "client",
+        "smithy.api#httpError": 404,
+        "smithy.test#httpResponseTests": [
+          {
+            "id": "SliceItemNotFound",
+            "documentation": "Reads the 404 with X-Amzn-Errortype into ItemNotFound",
+            "protocol": "aws.protocols#restJson1",
+            "code": 404,
+            "headers": {
+              "Content-Type": "application/json",
+              "X-Amzn-Errortype": "ItemNotFound"
+            },
+            "body": "{\"message\":\"no such item\"}",
+            "bodyMediaType": "application/json",
+            "params": {
+              "message": "no such item"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

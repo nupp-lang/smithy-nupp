@@ -1,0 +1,152 @@
+local test = require("assert")
+const model = require("smithy.model")
+const conformance = require("smithy.conformance")
+const invoker = require("oraclehelpers.invoker")
+const expected = require("oraclehelpers.expected")
+local suite = {}
+
+const CORPUS = "corpus/segment.json"
+const SERVICE = "example.slice#Slice"
+const RESTJSON1 = "aws.protocols#restJson1"
+const ANOTHER_SCOPE = "another segment scope"
+
+-- The five cases of the segment corpus, in corpus order.
+const CASES = {"SliceGetItemRequest", "SliceGetItemSigned", "SliceGetItemEndpoint", "SliceGetItemResponse", "SliceItemNotFound"}
+
+-- Until the binding and SigV4 leaves land, three cases are expected to fail.
+const HTTP_LABEL = "needs HTTP binding: httpLabel"
+const NEEDS_SIGV4 = "needs SigV4"
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+-- One segment scope: a runner run over the corpus in which the cases the
+-- scope does not own are skipped. The expected failures are the helper's,
+-- and the signed case always needs SigV4, whatever else the helper lists, so
+-- it is set whether or not the helper lists it. An entry for a case the scope
+-- skipped is never read.
+local function runScope(scope: string, owned: {string}): conformance.ProtocolTestReport
+    const own: {[string]: boolean} = {}
+    for _, caseId in ipairs(owned) do
+        own[caseId] = true
+    end
+    const skip: {[string]: string} = {}
+    for _, caseId in ipairs(CASES) do
+        if not own[caseId] then
+            skip[caseId] = ANOTHER_SCOPE
+        end
+    end
+    const source = model.ModelSource(label = "segment.json", path = CORPUS)
+    const base = conformance.TestFilter(protocols = {id(RESTJSON1)}, skip = skip)
+    const corpus, problem = conformance.ProtocolTestCorpus.load({source}, id(SERVICE), base)
+    test.eq(problem, nil)
+    const loaded = corpus as conformance.ProtocolTestCorpus
+    const computed, disagreed = expected.expectedFailures(loaded)
+    test.eq(disagreed, nil)
+    const failures = computed as {[string]: string}
+    failures["SliceGetItemSigned"] = NEEDS_SIGV4
+    const filter = conformance.TestFilter(protocols = {id(RESTJSON1)}, skip = skip, expectedFailures = failures)
+    return conformance.ProtocolTestRunner(invoker = invoker.invokerFor(loaded), filter = filter):run(scope, loaded)
+end
+
+-- Checks the scope's report: each owned case has its status and reason, and
+-- every other case is UNSUPPORTED for the skip; nothing is FAIL, ERROR or
+-- XPASS.
+local function check(report: conformance.ProtocolTestReport, scope: string, statuses: {[string]: string}, reasons: {[string]: string}): nil
+    test.eq(report.scope, scope)
+    test.eq(#report.results, #CASES)
+    for _, item in ipairs(report.results) do
+        const want = statuses[item.id]
+        if want == nil then
+            test.eq(item.status, "UNSUPPORTED")
+            test.eq(item.reason, ANOTHER_SCOPE)
+        else
+            if item.status ~= want then
+                error(`${item.id} ${item.kind}: ${item.status} ${item.reason ?? ""} ${#item.mismatches > 0 and `${item.mismatches[1].part} ${item.mismatches[1].name ?? ""}` or ""}`)
+            end
+            test.eq(item.reason, reasons[item.id])
+            if want == "XFAIL" then
+                test.eq(#item.mismatches > 0, true)
+            end
+        end
+    end
+    test.eq(report:count("FAIL"), 0)
+    test.eq(report:count("ERROR"), 0)
+    test.eq(report:count("XPASS"), 0)
+    test.eq(report:passed(), true)
+end
+
+function suite.restJson1SuccessReadsTheResponseAndExpectsTheRequestToFail(): nil
+    -- segment.restjson1-success
+    const report = runScope("segment.restjson1-success", {"SliceGetItemRequest", "SliceGetItemResponse"})
+    check(report, "segment.restjson1-success", {SliceGetItemResponse = "PASS", SliceGetItemRequest = "XFAIL"}, {SliceGetItemRequest = HTTP_LABEL})
+    test.eq(report:count("PASS"), 1)
+    test.eq(report:count("XFAIL"), 1)
+end
+
+function suite.restJson1ModeledErrorReadsItemNotFound(): nil
+    -- segment.restjson1-modeled-error
+    const report = runScope("segment.restjson1-modeled-error", {"SliceItemNotFound"})
+    check(report, "segment.restjson1-modeled-error", {SliceItemNotFound = "PASS"}, {})
+    test.eq(report:count("PASS"), 1)
+    test.eq(report.results[1].id, "SliceItemNotFound")
+    test.eq(report.results[1].kind, "error")
+end
+
+function suite.directEndpointIsExpectedToFailUntilTheBindingLands(): nil
+    -- segment.direct-endpoint
+    const report = runScope("segment.direct-endpoint", {"SliceGetItemEndpoint"})
+    check(report, "segment.direct-endpoint", {SliceGetItemEndpoint = "XFAIL"}, {SliceGetItemEndpoint = HTTP_LABEL})
+end
+
+function suite.sigV4FixedIdentityIsExpectedToFailUntilSigV4Lands(): nil
+    -- segment.sigv4-fixed-identity
+    const report = runScope("segment.sigv4-fixed-identity", {"SliceGetItemSigned"})
+    check(report, "segment.sigv4-fixed-identity", {SliceGetItemSigned = "XFAIL"}, {SliceGetItemSigned = NEEDS_SIGV4})
+end
+
+function suite.theCorpusNamesItsFixtureAndItsIndependentSigner(): nil
+    const source = model.ModelSource(label = "segment.json", path = CORPUS)
+    const probe = model.ModelAssembler.create(model.LoadOptions(
+        service = id(SERVICE), declaredRoots = {"corpus"}, limits = model.LoadLimits.defaults()
+    )):addSource(source):assemble():unwrap()
+    const meta = probe.metadata["smithy.nupp.conformance#source"] as {[string]: any}
+    test.eq(meta.model, "services/slice/model/slice.json")
+    const fixture = meta.fixture as {[string]: any}
+    test.eq(fixture.identity, "AKIDEXAMPLE")
+    test.eq(fixture.region, "us-east-1")
+    test.eq(fixture.clock, "2026-11-29T00:00:00Z")
+    test.eq(fixture.clockEpochSeconds, 1795910400)
+    const signer = meta.signer as {[string]: any}
+    test.eq(signer.implementation, "botocore 1.42.97, botocore.auth.SigV4Auth")
+    test.eq(signer.case, "SliceGetItemSigned")
+end
+
+-- Decision D3 for the oracle: smithy.conformance names no client type. Every
+-- module a runner source requires is the model, the schema, the HTTP
+-- primitives or the package itself.
+function suite.noRunnerSourceRequiresAClientPackage(): nil
+    const allowed = {"smithy.model", "smithy.schema", "smithy.http", "smithy.conformance"}
+    for _, name in ipairs({"assertions", "cases", "corpus", "init", "runner"}) do
+        const file = io.open(`src/smithy/conformance/${name}.nupp`, "rb")
+        if file == nil then
+            error(`missing source: ${name}.nupp`)
+        end
+        const text = file:read("*a") ?? ""
+        file:close()
+        for required in text:gmatch('require%("([^"]+)"%)') do
+            local ok = false
+            for _, prefix in ipairs(allowed) do
+                if required == prefix or required:sub(1, #prefix + 1) == `${prefix}.` then
+                    ok = true
+                end
+            end
+            if not ok then
+                error(`${name}.nupp requires ${required}`)
+            end
+        end
+    end
+end
+
+return suite

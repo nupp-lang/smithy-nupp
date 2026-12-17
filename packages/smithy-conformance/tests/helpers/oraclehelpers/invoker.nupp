@@ -1,72 +1,188 @@
 --[[
-A test-only OperationInvoker for the oracle: the landed restJson1 protocol
-over the body-only binding, sending through the transport the runner lends.
-It is the stand-in for the segment's DynamicClient invoker until that lands,
-and no production code imports it.
+A test-only OperationInvoker for the oracle: a DynamicClient over the case's
+model, with the landed restJson1 protocol over the body-only binding,
+sending through a forwarding transport that lends the transport the runner
+owns. smithy.conformance imports no client package, so the binding lives
+here, and no production code imports it.
+
+Until the SigV4 leaf lands, the segment corpus's aws.auth#sigv4 scheme is a
+stand-in that returns the request unsigned.
 ]]
 module oraclehelpers.invoker
 
+const model = require("smithy.model")
 const schema = require("smithy.schema")
 const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
 const codec = require("smithy.codec")
 const client = require("smithy.client")
 const aws = require("smithy.aws")
+const sigv4 = require("smithy.aws.sigv4")
+const dynamic = require("smithy.dynamic")
 const conformance = require("smithy.conformance")
 const {type ProtocolTestCorpus} = require("smithy.conformance.corpus")
 const {type OperationInvoker, type InvocationRequest, type InvocationOutcome} = require("smithy.conformance.runner")
 const binding = require("oraclehelpers.binding")
-const operations = require("oraclehelpers.operation")
 
--- The failure category the report keeps: the status class.
-local function category(failure: client.ProtocolFailure): string
-    if failure.httpStatus >= 500 then
-        return "server"
+const RESTJSON1 = "aws.protocols#restJson1"
+const SIGV4 = "aws.auth#sigv4"
+const RULESET = "smithy.rules#endpointRuleSet"
+-- The segment corpus's fixture region and clock: 2026-11-29T00:00:00Z in
+-- epoch seconds, as the corpus's source metadata names them.
+const REGION = "us-east-1"
+const CLOCK_SECONDS = 1795910400
+
+-- Forwards each send to the transport the runner lends. Its close does
+-- nothing, so neither a refused create, a raise nor a cancellation closes
+-- the runner's transport early: the runner reads the requests and live
+-- responses, and closes it once.
+local record ForwardingTransport is http.HttpTransport
+    @private target: http.HttpTransport
+
+    constructor(self, target: http.HttpTransport): affine(ForwardingTransport, ForwardingTransport.close)
+        self.target = target
     end
-    return "client"
+
+    function send(self, borrows request: http.HttpRequest, options: http.TransportOptions): (http.HttpResponse?, http.TransportError?)
+        return self.target:send(request, options)
+    end
+
+    function close(takes self): nil
+        return nil
+    end
 end
 
---- Returns an invoker over corpus's model and registry. It raises when the
---- protocol or the transport fails, which the runner reports as ERROR, and it
---- disposes every response it receives.
-export function invokerFor(corpus: ProtocolTestCorpus): OperationInvoker
-    const rj = aws.RestJsonClientProtocol(corpus.service, codec.JsonCodec.new(codec.JsonSettings()), binding.BodyOnlyBinding(loaded = corpus.model), nil)
-    return function(request: InvocationRequest): InvocationOutcome
-        const operation = operations.loadedOperation(corpus.model, corpus.registry, request.operation)
-        if operation == nil then
-            error("the operation is not in the registry")
+-- An endpoint resolver that returns the request's endpoint, for a corpus
+-- whose service has no ruleset.
+local record FixedEndpointResolver is endpoints.EndpointResolver
+    @private url: string
+
+    function resolveEndpoint(self, _: endpoints.EndpointResolverParams): (endpoints.Endpoint?, endpoints.EndpointError?)
+        return endpoints.Endpoint(url = self.url, headers = {}, properties = {}), nil
+    end
+end
+
+-- The fixture identity, a test double: it is neither compared nor printed,
+-- and the signer stand-in reads nothing from it.
+local record FixtureIdentity is client.Identity
+end
+
+local record UnsignedSigner is client.Signer
+    function sign(self, request: http.HttpRequest, _: client.Identity, _: client.Context): (client.SignResult?, client.AuthException?)
+        return client.SignResult(signedRequest = request, signature = ""), nil
+    end
+end
+
+-- The aws.auth#sigv4 stand-in: it picks the fixture identity and returns the
+-- request unsigned. The SigV4 leaf removes it. Only an operation whose
+-- service names aws.auth#sigv4 reaches it; any other takes no auth. The
+-- harness of smithy-java takes the scheme from the case's authScheme and uses
+-- NO_AUTH when it names none (HttpClientRequestProtocolTestProvider.java
+-- lines 93-95); a case here has no authScheme and the invoker's request holds
+-- no case, and both stay as landed, so the service decides.
+local record UnsignedSigV4Scheme is client.AuthScheme
+    function schemeId(self): model.ShapeId
+        return model.ShapeId.parse(SIGV4) as model.ShapeId
+    end
+
+    function identityResolver(self, resolvers: {client.IdentityResolver}): client.IdentityResolver?
+        for _, resolver in ipairs(resolvers) do
+            if resolver:identityType() == "aws.credentials" then
+                return resolver
+            end
         end
-        const loaded = operation as operations.LoadedOperation
-        const endpoint = endpoints.Endpoint(url = request.endpoint, headers = {}, properties = {})
-        const created = rj:createRequest(loaded, request.input, endpoint)
-        if created == nil then
-            error("the protocol refused the request")
-        end
-        const addressed = rj:setServiceEndpoint(created as http.HttpRequest, endpoint)
-        if addressed == nil then
-            error("the endpoint does not apply")
-        end
-        const response = request.transport:send(addressed as http.HttpRequest, http.TransportOptions())
-        if response == nil then
-            error("the transport failed")
-        end
-        const value, failure = rj:deserializeResponse(loaded, loaded:errorRegistry(), addressed as http.HttpRequest, response as http.HttpResponse)
-        const received = response as http.HttpResponse
-        received:close()
+        return nil
+    end
+
+    function signer(self): client.Signer
+        return UnsignedSigner()
+    end
+
+    function getSignerProperties(self, context: client.Context): client.Context
+        return context
+    end
+
+    function getIdentityProperties(self, context: client.Context): client.Context
+        return context
+    end
+end
+
+-- The client's context: SigV4's fixture region and clock.
+local function fixtureContext(): client.Context
+    return client.Context.create()
+        :put(sigv4.SigV4Settings.REGION, REGION)
+        :put(sigv4.SigV4Settings.CLOCK, function(): number
+            return CLOCK_SECONDS
+        end)
+end
+
+-- The endpoint resolver of a request: the request's endpoint when the
+-- service has no ruleset, else nil, so the client builds one from the
+-- service's ruleset and the SDK::Endpoint built-in.
+local function resolverFor(request: InvocationRequest): endpoints.EndpointResolver?
+    const service = request.model:shape(request.service)
+    if service ~= nil and (service as model.Shape).traits:has(RULESET) then
+        return nil
+    end
+    return FixedEndpointResolver(url = request.endpoint)
+end
+
+-- Creates the client over a forwarding transport, in a function of its own:
+-- a client that create returns inside a function literal is not an owner at
+-- the pinned compiler (NUPP2602), so its close would be refused.
+local function attempt(request: InvocationRequest, protocols: client.ProtocolRegistry): (dynamic.DynamicClient?, client.SdkError?)
+    return dynamic.DynamicClient.create(request.model, request.service, protocols, client.ClientConfig(
+        transport = ForwardingTransport(request.transport),
+        endpointResolver = resolverFor(request),
+        endpointBuiltIns = {["SDK::Endpoint"] = request.endpoint},
+        supportedAuthSchemes = {UnsignedSigV4Scheme()},
+        identityResolvers = {client.StaticIdentityResolver("aws.credentials", FixtureIdentity())},
+        context = fixtureContext(), typeRegistry = schema.TypeRegistry.builder():build()
+    ))
+end
+
+-- The outcome of a failed call: a modeled error or an unmodeled service
+-- error is an outcome the runner compares; a failure of any other phase
+-- raises, which the runner reports as the case's ERROR.
+local function outcomeOf(failure: client.SdkError): InvocationOutcome
+    if failure.category ~= "modeled" and failure.category ~= "service" then
+        error(`the client failed in its ${failure.category} phase`)
+    end
+    local shape: string? = nil
+    if failure.schema ~= nil then
+        shape = (failure.schema as schema.Schema).id:tostring()
+    end
+    return conformance.InvocationOutcome(error = conformance.InvocationError(
+        category = failure.category, shape = shape, document = failure.document
+    ))
+end
+
+-- Calls the operation on a created client and closes it, whichever way the
+-- call ends. A refused create raises, as the runner reports as ERROR.
+local function run(takes made: dynamic.DynamicClient?, refused: client.SdkError?, request: InvocationRequest): InvocationOutcome
+    if made ~= nil then
+        const output, failure = made:call(request.operation.name, request.input)
+        made:close()
         if failure ~= nil then
-            const failed = failure as client.ProtocolFailure
-            const matched = failed.schema
-            if failed.parseError ~= nil then
-                error("the response does not parse")
-            end
-            local shape: string? = nil
-            if matched ~= nil then
-                shape = matched.id:tostring()
-            end
-            return conformance.InvocationOutcome(error = conformance.InvocationError(
-                category = category(failed), shape = shape, document = failed.document
-            ))
+            return outcomeOf(failure as client.SdkError)
         end
-        return conformance.InvocationOutcome(output = value as schema.Document)
+        return conformance.InvocationOutcome(output = output)
+    end
+    error(`the client was refused: ${(refused as client.SdkError).reason}`)
+end
+
+--- Returns an invoker over corpus's model, which calls each operation through
+--- a DynamicClient and disposes every response it receives. It raises when
+--- the client refuses the case or a phase of the call fails.
+export function invokerFor(corpus: ProtocolTestCorpus): OperationInvoker
+    const entries: {[string]: function(service: model.ShapeId): client.ClientProtocol} = {
+        [RESTJSON1] = function(service: model.ShapeId): client.ClientProtocol
+            return aws.RestJsonClientProtocol(service, codec.JsonCodec.new(codec.JsonSettings()), binding.BodyOnlyBinding(loaded = corpus.model), nil)
+        end,
+    }
+    const protocols = client.ProtocolRegistry(entries)
+    return function(request: InvocationRequest): InvocationOutcome
+        const made, refused = attempt(request, protocols)
+        return run(made, refused, request)
     end
 end
