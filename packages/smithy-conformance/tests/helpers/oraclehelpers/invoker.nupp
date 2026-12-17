@@ -74,7 +74,12 @@ local record UnsignedSigner is client.Signer
 end
 
 -- The aws.auth#sigv4 stand-in: it picks the fixture identity and returns the
--- request unsigned. The SigV4 leaf removes it.
+-- request unsigned. The SigV4 leaf removes it. Only an operation whose
+-- service names aws.auth#sigv4 reaches it; any other takes no auth. The
+-- harness of smithy-java takes the scheme from the case's authScheme and uses
+-- NO_AUTH when it names none (HttpClientRequestProtocolTestProvider.java
+-- lines 93-95); a case here has no authScheme and the invoker's request holds
+-- no case, and both stay as landed, so the service decides.
 local record UnsignedSigV4Scheme is client.AuthScheme
     function schemeId(self): model.ShapeId
         return model.ShapeId.parse(SIGV4) as model.ShapeId

@@ -23,7 +23,9 @@ end
 
 -- One segment scope: a runner run over the corpus in which the cases the
 -- scope does not own are skipped. The expected failures are the helper's,
--- and the signed case, which also needs SigV4, says so.
+-- and the signed case always needs SigV4, whatever else the helper lists, so
+-- it is set whether or not the helper lists it. An entry for a case the scope
+-- skipped is never read.
 local function runScope(scope: string, owned: {string}): conformance.ProtocolTestReport
     const own: {[string]: boolean} = {}
     for _, caseId in ipairs(owned) do
@@ -43,9 +45,7 @@ local function runScope(scope: string, owned: {string}): conformance.ProtocolTes
     const computed, disagreed = expected.expectedFailures(loaded)
     test.eq(disagreed, nil)
     const failures = computed as {[string]: string}
-    if failures["SliceGetItemSigned"] ~= nil then
-        failures["SliceGetItemSigned"] = NEEDS_SIGV4
-    end
+    failures["SliceGetItemSigned"] = NEEDS_SIGV4
     const filter = conformance.TestFilter(protocols = {id(RESTJSON1)}, skip = skip, expectedFailures = failures)
     return conformance.ProtocolTestRunner(invoker = invoker.invokerFor(loaded), filter = filter):run(scope, loaded)
 end
