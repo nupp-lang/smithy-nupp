@@ -378,21 +378,22 @@ built.
 The binding is a test-only invoker in
 `packages/smithy-conformance/tests/helpers/`, since `smithy.conformance` may
 import no client package and no package may import `smithy.conformance`. The
-landed `OperationInvoker` and `InvocationRequest` keep their signatures. The
-core's §D4 planned to make the request's transport a borrowed field; that
-would forbid handing it to a client, which owns its transport. So the runner
-keeps lending the transport it owns as it does today, and the invoker hands
-the `ClientConfig` an owned test-only forwarding transport in the helpers:
-its `send` forwards to the runner's transport and its `close` does nothing.
-The invoker closes its `DynamicClient` normally, with no `@unsafe`, and
-neither a refused create, a raise nor a cancellation closes the runner's
-transport early, so the runner still reads the requests and live responses
-and closes it once. Production callers hand the transport itself and close
-the client. The invoker's function literal hands each request to a
-module-level function that creates the client, and passes it to a function
-that takes it, calls the operation and closes it: at the pinned compiler a
-client that `create` returns inside a function literal is not an owner, so
-its `close` is refused (NUPP2602).
+oracle binding lands `OperationInvoker` and `InvocationRequest` unchanged;
+the SigV4 leaf adds one field to `InvocationRequest`, as the auth paragraph
+below says. The core's §D4 planned to make the request's transport a
+borrowed field; that would forbid handing it to a client, which owns its
+transport. So the runner keeps lending the transport it owns as it does
+today, and the invoker hands the `ClientConfig` an owned test-only
+forwarding transport in the helpers: its `send` forwards to the runner's
+transport and its `close` does nothing. The invoker closes its
+`DynamicClient` normally, with no `@unsafe`, and neither a refused create, a
+raise nor a cancellation closes the runner's transport early, so the runner
+still reads the requests and live responses and closes it once. Production
+callers hand the transport itself and close the client. The invoker's
+function literal hands each request to a module-level function that creates
+the client, and passes it to a function that takes it, calls the operation
+and closes it: at the pinned compiler a client that `create` returns inside
+a function literal is not an owner, so its `close` is refused (NUPP2602).
 
 For each case the invoker builds a `DynamicClient` over the case's model
 with a `ProtocolRegistry` of `RestJsonClientProtocol` and the built-in
@@ -405,6 +406,25 @@ returns the request's endpoint, since that corpus has no ruleset.
 `scripts/bootstrap.sh` adds `smithy-dynamic`'s sources to
 `smithy-conformance`'s test roots.
 
+A case's auth follows Smithy-Java's harness. A protocol test case may name
+an `authScheme`, a shape ID, as Smithy-Java's `HttpMessageTestCase` reads it
+for request and response cases alike. The harness uses no auth when a case
+names none, and otherwise that scheme
+(`HttpClientRequestProtocolTestProvider.java` lines 93-95 and
+`HttpClientResponseProtocolTestProvider.java` lines 97-99). So the loader
+reads `authScheme` into `HttpRequestTestCase` and `HttpResponseTestCase`, the
+runner hands each case's to its invoker in a new `InvocationRequest` field,
+`authScheme`, and `SliceGetItemSigned` names `aws.auth#sigv4`. Smithy-Java
+sets a resolver for the call; the call reaches no `AuthSchemeResolver` (§D3),
+so the invoker gives its client, under each auth trait ID its service names,
+a scheme that signs nothing, and under the ID the case names the scheme
+itself, `SigV4AuthScheme` once the SigV4 leaf lands. A case that names none
+is not signed, and a case that names `aws.auth#sigv4` is. The client design's
+`AuthSchemeResolver` lets the invoker use none directly then. These are three
+added trailing fields of `smithy.conformance`, each defaulting to nil, so
+every caller and test that builds the records keeps working; they change
+three entries of `packages/smithy-conformance/surface.json`.
+
 `packages/smithy-conformance/corpus/segment.json` is the slice model with
 `smithy.test` traits on `GetItem` and `ItemNotFound`, in the core corpus's
 form, and its source metadata naming the slice model. Its cases and scopes:
@@ -415,7 +435,7 @@ form, and its source metadata naming the slice model. Its cases and scopes:
 | `SliceGetItemResponse` | response | `segment.restjson1-success` | the `200` body read into `GetItemOutput` |
 | `SliceItemNotFound` | error | `segment.restjson1-modeled-error` | the `404` with `X-Amzn-Errortype` read into `ItemNotFound` |
 | `SliceGetItemEndpoint` | request | `segment.direct-endpoint` | the resolved host and path under an endpoint with a base path |
-| `SliceGetItemSigned` | request | `segment.sigv4-fixed-identity` | `x-amz-date`, `x-amz-content-sha256` and the exact `Authorization` for the fixture identity and clock |
+| `SliceGetItemSigned` | request | `segment.sigv4-fixed-identity` | with `authScheme` `aws.auth#sigv4`, `x-amz-date`, `x-amz-content-sha256` and the exact `Authorization` for the fixture identity and clock |
 
 The fixture identity is AWS's documented example key pair, `AKIDEXAMPLE`
 and its example secret, with region `us-east-1` and the clock
@@ -430,7 +450,8 @@ land, the test lists `SliceGetItemRequest`, `SliceGetItemEndpoint` and
 `SliceGetItemSigned` in `expectedFailures` with the reasons
 `needs HTTP binding: httpLabel` and `needs SigV4`, and registers a
 test-only `aws.auth#sigv4` scheme that returns the request unsigned; each
-leaf removes its entries, and the last removes the stand-in.
+leaf removes its entries, and the SigV4 leaf replaces the stand-in with
+`SigV4AuthScheme` for the case that names it.
 
 The other segment scopes are package tests, not corpus cases:
 `segment.model-load`, `segment.schema-operation-lookup` and
@@ -661,10 +682,11 @@ PRs: split
     - Tests prove the HttpBinding assertions in `## Tests`; `sh scripts/pkg.sh smithy-binding test`, `sh scripts/pkg.sh smithy-aws test` and `sh scripts/pkg.sh smithy-conformance test` pass.
     - It proves decisions D5 and D9 and mapping R3 for the slice. Rollback reverts this PR alone.
   - [ ] `smithy-nupp-rewrite-segment-sigv4` Sign the slice's request with SigV4 (AR4, AR6, §D5)
-    - Door: one-way: `AwsCredentialsIdentity`, `SigV4Settings` and `SigV4AuthScheme` become exports of `smithy.aws`, with the private fields and the `AwsCredentialsIdentity:secretAccessKey()` accessor their stubs declare; `SigV4Signer` stays a module record that the root does not export.
+    - Door: one-way: `AwsCredentialsIdentity`, `SigV4Settings` and `SigV4AuthScheme` become exports of `smithy.aws`, with the private fields and the `AwsCredentialsIdentity:secretAccessKey()` accessor their stubs declare; `SigV4Signer` stays a module record that the root does not export. The landed `smithy.conformance` gains an `authScheme: model.ShapeId?` field, nil by default, on `HttpRequestTestCase`, `HttpResponseTestCase` and `InvocationRequest` (§D7), in `packages/smithy-conformance/surface.json`.
     - `sigv4.nupp` replaces its stub bodies with §D5; `smithy.aws` exports the three names, and `packages/smithy-aws/surface.json` is regenerated.
-    - The test-only `aws.auth#sigv4` stand-in and the SigV4 entries leave the segment test; tests prove the SigV4 assertions in `## Tests`; `sh scripts/pkg.sh smithy-aws test` and `sh scripts/pkg.sh smithy-conformance test` pass.
+    - `smithy.conformance` reads a case's `authScheme` into `HttpRequestTestCase` and `HttpResponseTestCase`, an entry that is not a shape ID is a trait `CorpusError`, which `corpustest` covers, `ProtocolTestRunner` hands each case's to `InvocationRequest`, and `packages/smithy-conformance/surface.json` is regenerated with the compat `surface --update` command, which adds the three fields and no other entry; `corpus/segment.json` names `aws.auth#sigv4` on `SliceGetItemSigned` alone.
+    - The test-only invoker gives the client `SigV4AuthScheme` under the ID a case names, and a scheme that signs nothing under each other auth trait ID its service names, so `SliceGetItemSigned` is signed and the other four cases are not; the `aws.auth#sigv4` stand-in and the SigV4 entries leave the segment test; tests prove the SigV4 assertions in `## Tests`, and a test that a case that names no scheme is not signed and one that names it is; `sh scripts/pkg.sh smithy-aws test` and `sh scripts/pkg.sh smithy-conformance test` pass.
     - It proves mapping R6 for the slice: identity and signing run after the endpoint is final, and no dump of the identity holds the secret. No assertion takes an identity or a value holding one, except `test.eq(identity, other)` run inside `pcall` and followed by a check that the captured failure text lacks the secret. Rollback reverts this PR alone.
 - [ ] `smithy-nupp-rewrite-segment-scopes` Pass every segment scope with no listed failure (AR5, §D7)
-  - The segment test lists no `expectedFailures` and registers no stand-in; every `segment.*` corpus scope reports only `PASS`, and `core.restjson1` reports no `FAIL`, `ERROR` or `XPASS`; `sh scripts/pkg.sh smithy-conformance test` and `sh scripts/check-all.sh` pass.
+  - The segment test lists no `expectedFailures` and registers no SigV4 stand-in; every `segment.*` corpus scope reports only `PASS`, and `core.restjson1` reports no `FAIL`, `ERROR` or `XPASS`; `sh scripts/pkg.sh smithy-conformance test` and `sh scripts/check-all.sh` pass.
   - It proves decision D2: loaded `GetItem` runs through `DynamicClient`, `ClientPipeline`, restJson1, the decision-tree endpoint and SigV4 over `InMemoryTransport`. Rollback reverts this PR alone.
