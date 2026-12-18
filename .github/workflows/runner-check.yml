@@ -1,0 +1,51 @@
+name: runner-check
+
+# Checks that each CI runner has the pinned toolchain, reaches the module or
+# tool proxy, or has the vendored copy, and has the programs the CI calls. It
+# runs on the setup PR that adds it and on any PR that changes it, nightly, and
+# on demand. It is never a required check.
+on:
+  pull_request:
+    paths:
+      - .github/rewrite/runner.json
+      - .github/rewrite/check_runner.py
+      - .github/workflows/runner-check.yml
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+# A new push to a PR cancels its older run; other events never cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  settings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runners: ${{ steps.read.outputs.runners }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: python3 .github/rewrite/check_runner.py .github/rewrite/runner.json --settings >> "$GITHUB_OUTPUT"
+
+  runner-check:
+    needs: settings
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(needs.settings.outputs.runners) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          python="$(command -v python3 || command -v python)"
+          "$python" .github/rewrite/check_runner.py .github/rewrite/runner.json

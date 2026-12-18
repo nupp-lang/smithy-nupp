@@ -1,0 +1,16 @@
+#!/bin/sh
+# Runs the rewrite's checks on every commit and refuses a red one.
+# Turn it on in a checkout with: git config core.hooksPath .githooks
+# The checks need Python 3.10 or newer: the first of these on PATH that is
+# runs them, since a machine's python3 may be older.
+# No check leaves a __pycache__ folder in the tree for the next commit to hold.
+export PYTHONDONTWRITEBYTECODE=1
+check="$(git rev-parse --show-toplevel)/.github/rewrite/commit_check.py"
+for py in python3 python3.13 python3.12 python3.11 python3.10; do
+  if command -v "$py" > /dev/null 2>&1 &&
+    "$py" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2> /dev/null; then
+    exec "$py" "$check" "rewrite"
+  fi
+done
+echo "pre-commit: the checks need Python 3.10 or newer; install it, or put its folder first on PATH" >&2
+exit 1

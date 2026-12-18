@@ -1,0 +1,2 @@
+rewrite/breaking-changes/**/report.json -diff
+rewrite/breaking-changes/**/legacy-surface.json -diff

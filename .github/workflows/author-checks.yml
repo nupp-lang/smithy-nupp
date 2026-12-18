@@ -1,0 +1,96 @@
+name: author-checks
+
+# The checks an author runs before review, on each PR head. The review
+# reads their table from the run's author-checks artifact and does not
+# re-check what a passing check covers. A body edit reruns the job, since
+# the PR text checks read it.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  # A merge queue base requires the check on each queued commit too; there
+  # only the fast text checks run, since the PR head ran the rest.
+  merge_group:
+    types: [checks_requested]
+
+# A new push to a PR cancels its older run; other events never cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  # The draft step reads the PR's live draft state.
+  pull-requests: read
+
+jobs:
+  author-checks:
+    runs-on: ubuntu-latest
+    # Each check has its own bound in check.json; together they stay under this.
+    timeout-minutes: 25
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The oracle side of the differential builds once per base commit; an
+      # older base's cache keeps the build tools' own caches warm.
+      - id: oracle
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/rewrite-oracle
+          key: rewrite-oracle-${{ env.BASE }}
+          restore-keys: rewrite-oracle-
+      # The PR's draft state now, never the event payload's: a push and a
+      # ready in the same second start one run whose payload still says
+      # draft, and a rerun reuses that payload. A failed read counts as
+      # ready, so the code jobs run.
+      - id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          draft=false
+          if [ "$EVENT" = "pull_request" ]; then
+            if ! draft=$(gh api "repos/$REPO/pulls/$PR" --jq .draft); then
+              echo "::warning::could not read the draft state of #$PR; running as ready"
+              draft=false
+            fi
+          fi
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
+      - id: checks
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          DRAFT: ${{ steps.draft.outputs.draft }}
+          EVENT: ${{ github.event_name }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          REWRITE_ORACLE_CACHE: ${{ runner.temp }}/rewrite-oracle
+          OUT: ${{ runner.temp }}/author-checks
+        # A draft and a queued commit run only the fast text checks.
+        run: |
+          fast=""
+          if [ "$DRAFT" = "true" ] || [ "$EVENT" = "merge_group" ]; then fast="--fast"; fi
+          status=0
+          if [ -f rewrite/check.json ]; then
+            python3 .github/rewrite/author_checks.py rewrite/check.json --base "$BASE" --head "$HEAD" \
+              --out "$OUT" $fast || status=1
+          fi
+          if [ -f "$REWRITE_ORACLE_CACHE/$BASE/differential.built" ]; then
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit $status
+      # Saved whatever the checks found, once a full run built this base.
+      - if: always() && steps.checks.outputs.built == 'true' && steps.oracle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/rewrite-oracle
+          key: rewrite-oracle-${{ env.BASE }}
+      # The table the review reads: gh run download <run id> -n author-checks
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: author-checks
+          path: ${{ runner.temp }}/author-checks/
+          if-no-files-found: ignore
