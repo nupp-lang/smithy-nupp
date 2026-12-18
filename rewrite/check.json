@@ -12,7 +12,7 @@
   "author": {
     "checks": [
       {"name": "pr text", "fast": true, "timeout_seconds": 60,
-       "command": "python3 .github/rewrite/check_pr.py --base {base} --specs specs --docs-root {docs} --exclude .github/review.md --exclude 'docs/rewrite-history/**' --exclude specs/todo/sdk-rewrite/smithy-nupp-rewrite.md --exclude specs/todo/sdk-rewrite/smithy-nupp-rewrite-architecture.md --exclude specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-segment.md --exclude specs/done/sdk-rewrite/smithy-nupp-rewrite-design-core.md"},
+       "command": "python3 .github/rewrite/check_pr.py --base {base} --specs specs --docs-root {docs}"},
       {"name": "rewrite docs", "fast": true, "timeout_seconds": 60,
        "command": "python3 .github/rewrite/check_rewrite_docs.py {docs} --specs specs"},
       {"name": "tables", "fast": true, "timeout_seconds": 90,

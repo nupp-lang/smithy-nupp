@@ -92,17 +92,17 @@ graph TD
 
 ## Tasks
 
-- [ ] `smithy-nupp-rewrite-diagnose` Diagnose the starting point (**PARALLEL**) (**PHASE**)
-  - [ ] `smithy-nupp-rewrite-diagnose-compatibility` Record the compatibility baseline
+- [x] `smithy-nupp-rewrite-diagnose` Diagnose the starting point (**PARALLEL**) (**PHASE**)
+  - [x] `smithy-nupp-rewrite-diagnose-compatibility` Record the compatibility baseline
     - `rewrite/diagnosis/compatibility.md` states that no legacy SDK exists, and records the language's support policy and the forward compatibility promises the first release can make.
     - Every claim cites a repository path at a pinned commit, a stable evidence ID or a command with its output.
-  - [ ] `smithy-nupp-rewrite-diagnose-runtime` Trace the runtime contracts the rewrite must keep
+  - [x] `smithy-nupp-rewrite-diagnose-runtime` Trace the runtime contracts the rewrite must keep
     - `rewrite/diagnosis/runtime.md` traces the operation pipeline, retries, auth, identity, signing, endpoints, transport, configuration, errors and telemetry through ordered source paths in the target repositories and the language's established AWS and HTTP libraries.
     - It separates observations from hypotheses and names the evidence that would settle each open question.
-  - [ ] `smithy-nupp-rewrite-diagnose-codegen` Trace models, code generation and packaging
+  - [x] `smithy-nupp-rewrite-diagnose-codegen` Trace models, code generation and packaging
     - `rewrite/diagnosis/codegen.md` traces how Smithy models reach generated clients, what is generated and what is handwritten, and how artifacts are built, packaged and released.
     - It records the target repositories' build tools, test harness, linters and CI checks, or their absence.
-  - [ ] `smithy-nupp-rewrite-finish-cutover` Remove the migration-only text-check exclusions
+  - [x] `smithy-nupp-rewrite-finish-cutover` Remove the migration-only text-check exclusions
     - Changes `rewrite/check.json`: removes the six `--exclude` arguments that permit the migration PR to replace the pre-cutover review addendum and specs without rewriting their completed task history.
     - Uses: none
     - The fast author checks and `rewrite-docs` pass with the ordinary `check_pr.py` command.
