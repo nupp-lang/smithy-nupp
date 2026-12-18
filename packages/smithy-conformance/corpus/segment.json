@@ -122,6 +122,7 @@
             "id": "SliceGetItemSigned",
             "documentation": "Signs the request with the fixture identity and clock; the signature is the independent signer's",
             "protocol": "aws.protocols#restJson1",
+            "authScheme": "aws.auth#sigv4",
             "method": "GET",
             "uri": "/items/a%20b",
             "host": "slice.example",

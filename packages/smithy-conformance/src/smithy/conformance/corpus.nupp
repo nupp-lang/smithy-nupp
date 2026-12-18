@@ -142,6 +142,19 @@ local function readprotocol(entry: any): (model.ShapeId?, string?)
     return id, nil
 end
 
+-- The shape ID a case's authScheme names, or nil when it names none.
+local function readauth(entry: any): (model.ShapeId?, string?)
+    const text, problem = readstring(entry, "authScheme", false)
+    if text == nil then
+        return nil, problem
+    end
+    const id = model.ShapeId.parse(text as string)
+    if id == nil then
+        return nil, "member authScheme is not a shape ID"
+    end
+    return id, nil
+end
+
 -- The JSON strings Smithy protocol tests write for a float or double that has
 -- no JSON number form.
 const NONFINITE: {[string]: number} = {NaN = 0 / 0, Infinity = math.huge, ["-Infinity"] = -math.huge}
@@ -222,10 +235,11 @@ local function readrequest(entry: any, target: schema.Schema, source: string): (
     const mediaType, mediaProblem = readstring(entry, "bodyMediaType", false)
     const tags, tagsProblem = readlist(entry, "tags")
     const applies, appliesProblem = readapplies(entry)
+    const auth, authProblem = readauth(entry)
     const problem = protocolProblem ?? methodProblem ?? uriProblem ?? hostProblem ?? resolvedProblem
         ?? queryProblem ?? forbidQueryProblem ?? requireQueryProblem ?? headersProblem
         ?? forbidHeadersProblem ?? requireHeadersProblem ?? bodyProblem ?? mediaProblem
-        ?? tagsProblem ?? appliesProblem
+        ?? tagsProblem ?? appliesProblem ?? authProblem
     if problem ~= nil then
         return nil, fail("trait", source, id, problem)
     end
@@ -238,7 +252,7 @@ local function readrequest(entry: any, target: schema.Schema, source: string): (
         host = host, resolvedHost = resolvedHost, queryParams = queryParams,
         forbidQueryParams = forbidQuery, requireQueryParams = requireQuery, headers = headers,
         forbidHeaders = forbidHeaders, requireHeaders = requireHeaders, body = body,
-        bodyMediaType = mediaType, params = params, tags = tags, appliesTo = applies
+        bodyMediaType = mediaType, params = params, tags = tags, appliesTo = applies, authScheme = auth
     ), nil
 end
 
@@ -257,8 +271,9 @@ local function readresponse(entry: any, target: schema.Schema, error: model.Shap
     const mediaType, mediaProblem = readstring(entry, "bodyMediaType", false)
     const tags, tagsProblem = readlist(entry, "tags")
     const applies, appliesProblem = readapplies(entry)
+    const auth, authProblem = readauth(entry)
     const problem = protocolProblem ?? codeProblem ?? headersProblem ?? bodyProblem ?? mediaProblem
-        ?? tagsProblem ?? appliesProblem
+        ?? tagsProblem ?? appliesProblem ?? authProblem
     if problem ~= nil then
         return nil, fail("trait", source, id, problem)
     end
@@ -269,7 +284,7 @@ local function readresponse(entry: any, target: schema.Schema, error: model.Shap
     return HttpResponseTestCase(
         id = id, protocol = protocol as model.ShapeId, code = code as integer, headers = headers,
         body = body, bodyMediaType = mediaType, params = params, error = error, tags = tags,
-        appliesTo = applies
+        appliesTo = applies, authScheme = auth
     ), nil
 end
 

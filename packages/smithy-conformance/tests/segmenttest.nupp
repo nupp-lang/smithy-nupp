@@ -12,17 +12,12 @@ const ANOTHER_SCOPE = "another segment scope"
 -- The five cases of the segment corpus, in corpus order.
 const CASES = {"SliceGetItemRequest", "SliceGetItemSigned", "SliceGetItemEndpoint", "SliceGetItemResponse", "SliceItemNotFound"}
 
--- Until the SigV4 leaf lands, the signed case is expected to fail.
-const NEEDS_SIGV4 = "needs SigV4"
-
 local function id(text: string): model.ShapeId
     return model.ShapeId.parse(text) as model.ShapeId
 end
 
 -- One segment scope: a runner run over the corpus in which the cases the
--- scope does not own are skipped. The signed case always needs SigV4 until
--- the SigV4 leaf lands, so it is listed whether or not the scope owns it. An
--- entry for a case the scope skipped is never read.
+-- scope does not own are skipped. No case is an expected failure.
 local function runScope(scope: string, owned: {string}): conformance.ProtocolTestReport
     const own: {[string]: boolean} = {}
     for _, caseId in ipairs(owned) do
@@ -39,7 +34,7 @@ local function runScope(scope: string, owned: {string}): conformance.ProtocolTes
     const corpus, problem = conformance.ProtocolTestCorpus.load({source}, id(SERVICE), base)
     test.eq(problem, nil)
     const loaded = corpus as conformance.ProtocolTestCorpus
-    const filter = conformance.TestFilter(protocols = {id(RESTJSON1)}, skip = skip, expectedFailures = {SliceGetItemSigned = NEEDS_SIGV4})
+    const filter = conformance.TestFilter(protocols = {id(RESTJSON1)}, skip = skip)
     return conformance.ProtocolTestRunner(invoker = invoker.invokerFor(loaded), filter = filter):run(scope, loaded)
 end
 
@@ -93,10 +88,23 @@ function suite.directEndpointResolvesTheHostAndJoinsTheBasePath(): nil
     check(report, "segment.direct-endpoint", {SliceGetItemEndpoint = "PASS"}, {})
 end
 
-function suite.sigV4FixedIdentityIsExpectedToFailUntilSigV4Lands(): nil
-    -- segment.sigv4-fixed-identity
+function suite.sigV4FixedIdentitySignsLikeTheIndependentSigner(): nil
+    -- segment.sigv4-fixed-identity: the Authorization of the corpus is
+    -- botocore's, so PASS means the Nupp signer produced the same bytes.
     const report = runScope("segment.sigv4-fixed-identity", {"SliceGetItemSigned"})
-    check(report, "segment.sigv4-fixed-identity", {SliceGetItemSigned = "XFAIL"}, {SliceGetItemSigned = NEEDS_SIGV4})
+    check(report, "segment.sigv4-fixed-identity", {SliceGetItemSigned = "PASS"}, {})
+    test.eq(report:count("PASS"), 1)
+    test.eq(report:count("XFAIL"), 0)
+end
+
+-- Every scope runs with no expected failure, so a case that is not PASS is a
+-- FAIL, never an XFAIL.
+function suite.noSegmentCaseIsAnExpectedFailure(): nil
+    const report = runScope("segment.all", {"SliceGetItemRequest", "SliceGetItemSigned", "SliceGetItemEndpoint", "SliceGetItemResponse", "SliceItemNotFound"})
+    test.eq(#report.results, #CASES)
+    test.eq(report:count("PASS"), #CASES)
+    test.eq(report:count("XFAIL"), 0)
+    test.eq(report:count("UNSUPPORTED"), 0)
 end
 
 function suite.theCorpusNamesItsFixtureAndItsIndependentSigner(): nil

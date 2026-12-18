@@ -145,6 +145,62 @@ function suite.corpusKeepsOtherProtocolsAsIgnored(): nil
     test.eq(corpus.operations[1].ignored[1].reason, "protocol not selected")
 end
 
+-- A model with one operation and one error shape, each carrying one case
+-- with the given authScheme text, a JSON value.
+local function authInline(scheme: string): model.ModelSource
+    const auth = `,"authScheme":${scheme}`
+    return model.ModelSource(label = "auth.json", text = `{"smithy":"2.0","shapes":{`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}]},`
+        .. `"a#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Input"},"errors":[{"target":"a#Oops"}],"traits":{`
+        .. `"smithy.test#httpRequestTests":[${request(auth)}],`
+        .. `"smithy.test#httpResponseTests":[{"id":"R","protocol":"${RESTJSON1}","code":200${auth}}]}},`
+        .. `"a#Oops":{"type":"structure","traits":{"smithy.api#error":"client","smithy.test#httpResponseTests":[{"id":"E","protocol":"${RESTJSON1}","code":400${auth}}]}},`
+        .. `"a#Input":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}}}}`)
+end
+
+function suite.corpusReadsACasesAuthSchemeIntoEveryKindOfCase(): nil
+    const corpus, problem = loadInline(authInline(`"aws.auth#sigv4"`))
+    test.eq(problem, nil)
+    const operation = (corpus as conformance.ProtocolTestCorpus).operations[1]
+    test.eq((operation.requestTests[1].authScheme as model.ShapeId):tostring(), "aws.auth#sigv4")
+    test.eq((operation.responseTests[1].authScheme as model.ShapeId):tostring(), "aws.auth#sigv4")
+    test.eq((operation.errorTests[1].authScheme as model.ShapeId):tostring(), "aws.auth#sigv4")
+end
+
+function suite.aCaseThatNamesNoAuthSchemeHasNone(): nil
+    const corpus = loadInline(inline(`[${request("")}]`, `[{"id":"E","protocol":"${RESTJSON1}","code":400}]`)) as conformance.ProtocolTestCorpus
+    test.eq(corpus.operations[1].requestTests[1].authScheme, nil)
+    test.eq(corpus.operations[1].errorTests[1].authScheme, nil)
+    -- The records default it to nil too, so a caller that builds one is unchanged.
+    const built = conformance.HttpResponseTestCase(id = "X", protocol = id(RESTJSON1), code = 200, params = schema.Document.of({}))
+    test.eq(built.authScheme, nil)
+end
+
+function suite.corpusKindTraitAuthSchemeIsNotAShapeId(): nil
+    for _, scheme in ipairs({`"not a shape id"`, `7`, `{}`}) do
+        const _, problem = loadInline(authInline(scheme))
+        test.eq(problem?.kind, "trait")
+        test.eq(problem?.caseId, "A")
+        const message = (problem as conformance.CorpusError).message
+        test.eq(message:find("authScheme", 1, true) ~= nil, true)
+        -- The text names the member, never its value.
+        test.eq(message:find("not a shape id", 1, true), nil)
+    end
+    -- The same refusal on a response case and on an error case.
+    const request = `{"id":"A","protocol":"${RESTJSON1}","method":"POST","uri":"/a"}`
+    const onResponse = model.ModelSource(label = "r.json", text = `{"smithy":"2.0","shapes":{`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}]},`
+        .. `"a#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Input"},"traits":{"smithy.test#httpRequestTests":[${request}],`
+        .. `"smithy.test#httpResponseTests":[{"id":"R","protocol":"${RESTJSON1}","code":200,"authScheme":"x"}]}},`
+        .. `"a#Input":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}}}}`)
+    const noResponse, onResponseProblem = loadInline(onResponse)
+    test.eq(onResponseProblem?.kind, "trait")
+    test.eq(onResponseProblem?.caseId, "R")
+    const noError, onError = loadInline(inline(`[${request}]`, `[{"id":"E","protocol":"${RESTJSON1}","code":400,"authScheme":7}]`))
+    test.eq(onError?.kind, "trait")
+    test.eq(onError?.caseId, "E")
+end
+
 function suite.corpusKindModel(): nil
     const _, problem = loadInline(model.ModelSource(label = "broken.json", text = "{"))
     test.eq(problem?.kind, "model")

@@ -20,9 +20,11 @@ const {type Mismatch} = require("smithy.conformance.assertions")
 const {Mismatch} = require("smithy.conformance.assertions")
 
 --- What one invocation runs: the loaded model, the service and operation by
---- shape ID, the input Document, the endpoint URL the case implies, and the
---- transport the client must send through. The invoker borrows transport
---- and must not close it.
+--- shape ID, the input Document, the endpoint URL the case implies, the
+--- auth scheme the case names, and the transport the client must send
+--- through. The invoker borrows transport and must not close it. A case that
+--- names no scheme leaves authScheme nil, and the call is not signed, as
+--- smithy-java's harness uses no auth then.
 export record InvocationRequest
     @readonly model: model.Model
     @readonly service: model.ShapeId
@@ -30,6 +32,7 @@ export record InvocationRequest
     @readonly input: schema.Document
     @readonly endpoint: string
     @readonly transport: http.HttpTransport
+    @readonly authScheme: model.ShapeId? = nil
 end
 
 --- A failed invocation as the runner compares it. shape is the matched
@@ -143,12 +146,12 @@ local type OwnedTransport = affine(memory.InMemoryTransport, closeTransport)
 -- invoker takes the request with no borrow contract, so the owner is released
 -- from static tracking for the call and adopted back to close it, as
 -- StreamBody does with its reader.
-local function attempt(invoker: OperationInvoker, corpus: ProtocolTestCorpus, operation: model.ShapeId, input: schema.Document, endpoint: string, exchange: memory.ScriptedExchange): Attempt
+local function attempt(invoker: OperationInvoker, corpus: ProtocolTestCorpus, operation: model.ShapeId, input: schema.Document, endpoint: string, exchange: memory.ScriptedExchange, authScheme: model.ShapeId?): Attempt
     const script: {memory.ScriptedExchange} = {exchange}
     const raw: memory.InMemoryTransport = @unsafe own.release(memory.InMemoryTransport(script))
     const ok, outcome = pcall(invoker, InvocationRequest(
         model = corpus.model, service = corpus.service, operation = operation, input = input,
-        endpoint = endpoint, transport = raw
+        endpoint = endpoint, transport = raw, authScheme = authScheme
     ))
     const sent = raw:sent()
     const live = raw:liveResponses()
@@ -266,7 +269,7 @@ export record ProtocolTestRunner
         for _, operation in ipairs(corpus.operations) do
             const found = corpus.registry:operation(operation.operation) as schema.OperationSchema
             for _, case in ipairs(operation.requestTests) do
-                const taken = attempt(self.invoker, corpus, operation.operation, case.params, endpointof(case.host), memory.ScriptedExchange(status = 200))
+                const taken = attempt(self.invoker, corpus, operation.operation, case.params, endpointof(case.host), memory.ScriptedExchange(status = 200), case.authScheme)
                 if taken.outcome == nil then
                     results[#results + 1] = raised(case.id, "request", operation.operation)
                 else
@@ -282,7 +285,7 @@ export record ProtocolTestRunner
             end
             for _, case in ipairs(operation.responseTests) do
                 const exchange = memory.ScriptedExchange(status = case.code, headers = headerpairs(case.headers), body = case.body ?? "")
-                const taken = attempt(self.invoker, corpus, operation.operation, emptyinput(corpus, operation.operation), endpointof(nil), exchange)
+                const taken = attempt(self.invoker, corpus, operation.operation, emptyinput(corpus, operation.operation), endpointof(nil), exchange, case.authScheme)
                 if taken.outcome == nil then
                     results[#results + 1] = raised(case.id, "response", operation.operation)
                 else
@@ -300,7 +303,7 @@ export record ProtocolTestRunner
             end
             for _, case in ipairs(operation.errorTests) do
                 const exchange = memory.ScriptedExchange(status = case.code, headers = headerpairs(case.headers), body = case.body ?? "")
-                const taken = attempt(self.invoker, corpus, operation.operation, emptyinput(corpus, operation.operation), endpointof(nil), exchange)
+                const taken = attempt(self.invoker, corpus, operation.operation, emptyinput(corpus, operation.operation), endpointof(nil), exchange, case.authScheme)
                 if taken.outcome == nil then
                     results[#results + 1] = raised(case.id, "error", operation.operation)
                 else

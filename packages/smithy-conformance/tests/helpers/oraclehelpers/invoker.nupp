@@ -5,8 +5,10 @@ sending through a forwarding transport that lends the transport the runner
 owns. smithy.conformance imports no client package, so the invoker lives
 here, and no production code imports it.
 
-Until the SigV4 leaf lands, the segment corpus's aws.auth#sigv4 scheme is a
-stand-in that returns the request unsigned.
+A case's auth follows smithy-java's harness: the scheme a case names is
+used, and a case that names none is not signed. Under the aws.auth#sigv4 ID
+the case names the client holds SigV4AuthScheme; under every other auth trait
+ID its service names, a scheme that signs nothing.
 ]]
 module oraclehelpers.invoker
 
@@ -29,6 +31,10 @@ const RULESET = "smithy.rules#endpointRuleSet"
 -- The segment corpus's fixture region and clock: 2026-11-29T00:00:00Z in
 -- epoch seconds, as the corpus's source metadata names them.
 const REGION = "us-east-1"
+-- AWS's documented example key pair, the segment corpus's fixture identity:
+-- a test fixture, never a credential source.
+const ACCESS_KEY = "AKIDEXAMPLE"
+const SECRET_KEY = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"
 const CLOCK_SECONDS = 1795910400
 
 -- Forwards each send to the transport the runner lends. Its close does
@@ -61,36 +67,29 @@ local record FixedEndpointResolver is endpoints.EndpointResolver
     end
 end
 
--- The fixture identity, a test double: it is neither compared nor printed,
--- and the signer stand-in reads nothing from it.
-local record FixtureIdentity is client.Identity
-end
-
 local record UnsignedSigner is client.Signer
     function sign(self, request: http.HttpRequest, _: client.Identity, _: client.Context): (client.SignResult?, client.AuthException?)
         return client.SignResult(signedRequest = request, signature = ""), nil
     end
 end
 
--- The aws.auth#sigv4 stand-in: it picks the fixture identity and returns the
--- request unsigned. The SigV4 leaf removes it. Only an operation whose
--- service names aws.auth#sigv4 reaches it; any other takes no auth. The
--- harness of smithy-java takes the scheme from the case's authScheme and uses
--- NO_AUTH when it names none (HttpClientRequestProtocolTestProvider.java
--- lines 93-95); a case here has no authScheme and the invoker's request holds
--- no case, and both stay as landed, so the service decides.
-local record UnsignedSigV4Scheme is client.AuthScheme
+-- A scheme that signs nothing, under the auth trait ID an operation's service
+-- names. It takes the first resolver, and the call it serves sends its
+-- request as the protocol built it. A case that names no scheme runs through
+-- it: smithy-java's harness uses no auth then
+-- (HttpClientRequestProtocolTestProvider.java lines 93-95 and
+-- HttpClientResponseProtocolTestProvider.java lines 97-99), and the client
+-- reaches no AuthSchemeResolver (§D3), so the invoker keeps the scheme in
+-- place and has it sign nothing.
+local record UnsignedScheme is client.AuthScheme
+    @private id: model.ShapeId
+
     function schemeId(self): model.ShapeId
-        return model.ShapeId.parse(SIGV4) as model.ShapeId
+        return self.id
     end
 
     function identityResolver(self, resolvers: {client.IdentityResolver}): client.IdentityResolver?
-        for _, resolver in ipairs(resolvers) do
-            if resolver:identityType() == "aws.credentials" then
-                return resolver
-            end
-        end
-        return nil
+        return resolvers[1]
     end
 
     function signer(self): client.Signer
@@ -104,6 +103,52 @@ local record UnsignedSigV4Scheme is client.AuthScheme
     function getIdentityProperties(self, context: client.Context): client.Context
         return context
     end
+end
+
+-- The auth trait IDs a service names, as the DynamicClient finds them: the
+-- built-in auth traits and any trait whose definition is an authDefinition.
+const AUTH_TRAITS: {[string]: boolean} = {
+    ["aws.auth#sigv4"] = true, ["aws.auth#sigv4a"] = true, ["smithy.api#httpBasicAuth"] = true,
+    ["smithy.api#httpDigestAuth"] = true, ["smithy.api#httpBearerAuth"] = true, ["smithy.api#httpApiKeyAuth"] = true,
+}
+
+local function isAuthTrait(loaded: model.Model, id: string): boolean
+    if AUTH_TRAITS[id] then
+        return true
+    end
+    const parsed = model.ShapeId.parse(id)
+    if parsed == nil then
+        return false
+    end
+    const definition = loaded:shape(parsed as model.ShapeId)
+    return definition ~= nil and (definition as model.Shape).traits:has("smithy.api#authDefinition")
+end
+
+-- The schemes of a request's client: under each auth trait ID its service
+-- names, a scheme that signs nothing; under the ID the case names,
+-- SigV4AuthScheme for the service's aws.auth#sigv4 name.
+local function schemesFor(request: InvocationRequest): {client.AuthScheme}
+    const out: {client.AuthScheme} = {}
+    const service = request.model:shape(request.service)
+    if service == nil then
+        return out
+    end
+    const named = request.authScheme
+    for _, id in ipairs((service as model.Shape).traits.order) do
+        if isAuthTrait(request.model, id) then
+            if named ~= nil and (named as model.ShapeId):tostring() == id and id == SIGV4 then
+                const trait = (service as model.Shape).traits:get(SIGV4)
+                local name = ""
+                if type(trait) == "table" and type((trait as {[string]: any}).name) == "string" then
+                    name = (trait as {[string]: any}).name as string
+                end
+                out[#out + 1] = sigv4.SigV4AuthScheme(name)
+            else
+                out[#out + 1] = UnsignedScheme(id = model.ShapeId.parse(id) as model.ShapeId)
+            end
+        end
+    end
+    return out
 end
 
 -- The client's context: SigV4's fixture region and clock.
@@ -134,8 +179,8 @@ local function attempt(request: InvocationRequest, protocols: client.ProtocolReg
         transport = ForwardingTransport(request.transport),
         endpointResolver = resolverFor(request),
         endpointBuiltIns = {["SDK::Endpoint"] = request.endpoint},
-        supportedAuthSchemes = {UnsignedSigV4Scheme()},
-        identityResolvers = {client.StaticIdentityResolver("aws.credentials", FixtureIdentity())},
+        supportedAuthSchemes = schemesFor(request),
+        identityResolvers = {client.StaticIdentityResolver("aws.credentials", sigv4.AwsCredentialsIdentity(ACCESS_KEY, SECRET_KEY))},
         context = fixtureContext(), typeRegistry = schema.TypeRegistry.builder():build()
     ))
 end

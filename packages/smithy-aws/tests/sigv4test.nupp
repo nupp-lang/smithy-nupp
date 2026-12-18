@@ -1,0 +1,294 @@
+local test = require("assert")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const client = require("smithy.client")
+const aws = require("smithy.aws")
+const sigv4 = require("smithy.aws.sigv4")
+local suite = {}
+
+const NULL = serde.json.NULL
+const FIXTURE = "tests/fixtures/sigv4.json"
+-- AWS's documented example key pair: a test fixture, never a credential
+-- source. The secret is the value no failure text and no dump may hold.
+const ACCESS_KEY = "AKIDEXAMPLE"
+const SECRET = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"
+const OTHER_SECRET = "anotherSecretValue/ForTheOtherIdentity0000"
+const CLOCK_SECONDS = 1795910400
+
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`missing fixture: ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function vectors(): any
+    return (serde.json.decodevalue(read(FIXTURE), NULL))
+end
+
+local function identity(): sigv4.AwsCredentialsIdentity
+    return sigv4.AwsCredentialsIdentity(ACCESS_KEY, SECRET)
+end
+
+-- A context with the three keys SigV4 reads.
+local function context(region: string?, name: string?, seconds: number?): client.Context
+    local out = client.Context.create()
+    if region ~= nil then
+        out = out:put(sigv4.SigV4Settings.REGION, region as string)
+    end
+    if name ~= nil then
+        out = out:put(sigv4.SigV4Settings.SIGNING_NAME, name as string)
+    end
+    if seconds ~= nil then
+        out = out:put(sigv4.SigV4Settings.CLOCK, function(): number
+            return seconds as number
+        end)
+    end
+    return out
+end
+
+local function headersOf(entries: {[string]: string}): http.Headers
+    const names: {string} = {}
+    for name in pairs(entries) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    const list: {{string}} = {}
+    for _, name in ipairs(names) do
+        list[#list + 1] = {name, entries[name] as string}
+    end
+    return http.Headers.of(list) as http.Headers
+end
+
+local function requestOf(method: string, url: string, headers: {[string]: string}, body: string): http.HttpRequest
+    const uri = io.URI.of(url) as io.URI
+    return http.HttpRequest(
+        method = method, uri = uri, headers = headersOf(headers),
+        body = body == "" and http.EmptyBody.instance() or http.ByteBody(body)
+    )
+end
+
+-- Signs a request and returns the Authorization it carries. A sign that fails
+-- fails the test with the AuthException's fixed message.
+local function authorization(request: http.HttpRequest, props: client.Context): string
+    const signed, refused = sigv4.SigV4Signer():sign(request, identity(), props)
+    if signed == nil then
+        error((refused as client.AuthException).message)
+    end
+    return (signed as client.SignResult).signedRequest.headers:get("authorization") as string
+end
+
+local function refusal(request: http.HttpRequest, who: client.Identity, props: client.Context): string
+    const signed, refused = sigv4.SigV4Signer():sign(request, who, props)
+    test.eq(signed, nil)
+    return (refused as client.AuthException).message
+end
+
+local PLAIN = "https://slice.example/items/x"
+
+-- The independent signer's Authorization for each vector, computed with
+-- x-amz-content-sha256 set to the payload hash before signing.
+local function vector(name: string): string
+    const item = vectors()[name] as {[string]: any}
+    const headers: {[string]: string} = {}
+    for key, value in pairs(item.headers as {[any]: any}) do
+        headers[key as string] = value as string
+    end
+    const made = requestOf(item.method as string, item.url as string, headers, item.body as string)
+    const got = authorization(made, context(item.region as string, item.service as string, item.clockEpochSeconds as number))
+    test.eq(got, item.expect as string)
+    return got
+end
+
+function suite.testSignsAnEncodedPathAndASortedQueryLikeBotocore(): nil
+    -- /items/a%2Fb%20c%C3%A9 signs as /items/a%252Fb%2520c%25C3%25A9 (the
+    -- path is encoded again), the query pairs sort by key then value, and a
+    -- header value's white space collapses.
+    vector("encoded")
+end
+
+function suite.testSignsABodyAHostPortAndANormalizedPathLikeBotocore(): nil
+    -- The payload hash comes from the body, the host header keeps the port,
+    -- and /a/./b/../c//d signs as /a/c/d.
+    vector("body")
+end
+
+function suite.testSignsWithAnotherRegionServiceAndClockLikeBotocore(): nil
+    vector("otherclock")
+end
+
+function suite.testSignsAndLeavesTheRequestUnchanged(): nil
+    const request = requestOf("GET", PLAIN, {["X-Custom"] = "a"}, "")
+    const signed = sigv4.SigV4Signer():sign(request, identity(), context("us-east-1", "slice", CLOCK_SECONDS)) as client.SignResult
+    const out = signed.signedRequest
+    test.eq(out.headers:get("x-amz-date"), "20261129T000000Z")
+    test.eq(out.headers:get("x-amz-content-sha256"), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    test.eq(out.headers:get("x-custom"), "a")
+    test.eq(signed.signature, (out.headers:get("authorization") as string):match("Signature=(%x+)$"))
+    -- The receiver keeps its headers: no date, hash or authorization.
+    test.eq(request.headers:get("authorization"), nil)
+    test.eq(request.headers:get("x-amz-date"), nil)
+    test.eq(request.headers:get("x-amz-content-sha256"), nil)
+end
+
+function suite.testTheSignerExcludesTheHeadersSmithyJavaExcludes(): nil
+    const props = context("us-east-1", "slice", CLOCK_SECONDS)
+    const plain = authorization(requestOf("GET", PLAIN, {}, ""), props)
+    const crowded = authorization(requestOf("GET", PLAIN, {
+        ["Content-Length"] = "0", ["User-Agent"] = "agent", ["Connection"] = "keep-alive", ["Expect"] = "100-continue",
+        ["Transfer-Encoding"] = "chunked", ["X-Amzn-Trace-Id"] = "Root=1", ["Authorization"] = "old", ["X-Amz-Date"] = "old",
+    }, ""), props)
+    test.eq(crowded, plain)
+    test.eq(plain:find("SignedHeaders=host;x-amz-content-sha256;x-amz-date,", 1, true) ~= nil, true)
+end
+
+function suite.testAHeaderTheRequestCarriesIsSignedAndOneThatIsNotExcludedChangesTheSignature(): nil
+    const props = context("us-east-1", "slice", CLOCK_SECONDS)
+    const plain = authorization(requestOf("GET", PLAIN, {}, ""), props)
+    const withHeader = authorization(requestOf("GET", PLAIN, {["X-Request-Id"] = "req-1"}, ""), props)
+    test.eq(withHeader == plain, false)
+    test.eq(withHeader:find("SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-request-id,", 1, true) ~= nil, true)
+end
+
+function suite.testAPayloadHashHeaderThatTheRequestCarriesIsUsedAsItIs(): nil
+    const props = context("us-east-1", "slice", CLOCK_SECONDS)
+    const carried = {["X-Amz-Content-Sha256"] = "UNSIGNED-PAYLOAD"}
+    const first = authorization(requestOf("GET", PLAIN, carried, ""), props)
+    const computed = authorization(requestOf("GET", PLAIN, {}, ""), props)
+    test.eq(first == computed, false)
+    const signed = sigv4.SigV4Signer():sign(requestOf("GET", PLAIN, carried, ""), identity(), props) as client.SignResult
+    test.eq(signed.signedRequest.headers:get("x-amz-content-sha256"), "UNSIGNED-PAYLOAD")
+    test.eq(#signed.signedRequest.headers:all("x-amz-content-sha256"), 1)
+end
+
+function suite.testTheDateComesFromTheClockAndTheSystemClockIsTheDefault(): nil
+    const dated = sigv4.SigV4Signer():sign(requestOf("GET", PLAIN, {}, ""), identity(), context("us-east-1", "slice", 1803945599)) as client.SignResult
+    test.eq(dated.signedRequest.headers:get("x-amz-date"), "20270301T235959Z")
+    test.eq((dated.signedRequest.headers:get("authorization") as string):find("Credential=AKIDEXAMPLE/20270301/", 1, true) ~= nil, true)
+    -- A leap day, and the clock's seconds past a whole number are dropped.
+    const leap = sigv4.SigV4Signer():sign(requestOf("GET", PLAIN, {}, ""), identity(), context("us-east-1", "slice", 1709164800.75)) as client.SignResult
+    test.eq(leap.signedRequest.headers:get("x-amz-date"), "20240229T000000Z")
+    -- No clock key: the system clock, in the same shape.
+    const now = sigv4.SigV4Signer():sign(requestOf("GET", PLAIN, {}, ""), identity(), context("us-east-1", "slice", nil)) as client.SignResult
+    test.eq((now.signedRequest.headers:get("x-amz-date") as string):match("^%d%d%d%d%d%d%d%dT%d%d%d%d%d%dZ$") ~= nil, true)
+end
+
+local record NotAws is client.Identity
+end
+
+function suite.testAMissingKeyAndAForeignIdentityAreAuthExceptionsWithFixedTexts(): nil
+    const request = requestOf("GET", PLAIN, {}, "")
+    test.eq(refusal(request, identity(), context(nil, "slice", CLOCK_SECONDS)), "the region is not set")
+    test.eq(refusal(request, identity(), context("us-east-1", nil, CLOCK_SECONDS)), "the signing name is not set")
+    test.eq(refusal(request, NotAws(), context("us-east-1", "slice", CLOCK_SECONDS)), "the identity is not AWS credentials")
+    test.eq(refusal(request, identity(), context("us-east-1", "s3", CLOCK_SECONDS)), "S3 signing is outside the slice")
+    const stream = http.HttpRequest(
+        method = "PUT", uri = io.URI.of(PLAIN) as io.URI, headers = http.Headers.empty(),
+        body = http.StreamBody(io.Reader.of("data"), 4, nil)
+    )
+    test.eq(refusal(stream, identity(), context("us-east-1", "slice", CLOCK_SECONDS)), "the body is a stream that cannot be read twice")
+    stream.body:close()
+    -- A refusal never names the secret.
+    for _, message in ipairs({
+        refusal(request, identity(), context(nil, "slice", CLOCK_SECONDS)),
+        refusal(request, NotAws(), context("us-east-1", "slice", CLOCK_SECONDS)),
+    }) do
+        test.eq(message:find(SECRET, 1, true), nil)
+        test.eq(message:find(ACCESS_KEY, 1, true), nil)
+    end
+end
+
+function suite.testTheSecretKeyIsReturnedOnlyByItsAccessor(): nil
+    const made = identity()
+    test.eq(made.accessKeyId, ACCESS_KEY)
+    -- A comparison on a boolean, so a failure text never holds the secret.
+    test.eq(made:secretAccessKey() == SECRET, true)
+    test.eq(sigv4.AwsCredentialsIdentity(ACCESS_KEY, OTHER_SECRET):secretAccessKey() == OTHER_SECRET, true)
+end
+
+function suite.testNoDumpOfTheIdentityHoldsTheSecret(): nil
+    const made = identity()
+    test.eq(tostring(made):find(SECRET, 1, true), nil)
+    test.eq(string.format("%s", made):find(SECRET, 1, true), nil)
+    const interpolated = `${made}`
+    test.eq(interpolated:find(SECRET, 1, true), nil)
+    test.eq(string.format("%q", tostring(made)):find(SECRET, 1, true), nil)
+    -- An error raised over the identity.
+    const ok, raised = pcall(function(): nil
+        error(made)
+    end)
+    test.eq(ok, false)
+    test.eq(tostring(raised):find(SECRET, 1, true), nil)
+    -- A Document built over it.
+    const built, document = pcall(function(): schema.Document
+        return schema.Document.of(made)
+    end)
+    test.eq(tostring(document):find(SECRET, 1, true), nil)
+    test.eq(built or document ~= nil, true)
+    -- The AuthException of a failed signing.
+    const refused = refusal(requestOf("GET", PLAIN, {}, ""), made, context(nil, nil, nil))
+    test.eq(refused:find(SECRET, 1, true), nil)
+end
+
+function suite.testAFailedEqualityOfTwoIdentitiesNamesNeitherSecret(): nil
+    -- The one assertion that takes identities: it runs inside pcall, and the
+    -- captured failure text is checked for each secret.
+    const first = identity()
+    const second = sigv4.AwsCredentialsIdentity(ACCESS_KEY, OTHER_SECRET)
+    const ok, failure = pcall(function(): nil
+        test.eq(first, second)
+        return nil
+    end)
+    test.eq(ok, false)
+    const text = tostring(failure)
+    test.eq(text:find(SECRET, 1, true), nil)
+    test.eq(text:find(OTHER_SECRET, 1, true), nil)
+    test.eq(#text > 0, true)
+end
+
+function suite.testTheSchemeIsAws_auth_sigv4AndPicksTheAwsCredentialsResolver(): nil
+    const scheme = sigv4.SigV4AuthScheme("slice")
+    test.eq(scheme:schemeId():tostring(), "aws.auth#sigv4")
+    const other = client.StaticIdentityResolver("other.identity", identity())
+    const first = client.StaticIdentityResolver("aws.credentials", sigv4.AwsCredentialsIdentity("FIRST", "firstSecretValue"))
+    const second = client.StaticIdentityResolver("aws.credentials", sigv4.AwsCredentialsIdentity("SECOND", "secondSecretValue"))
+    const picked = scheme:identityResolver({other, first, second}) as client.IdentityResolver
+    test.eq(picked:identityType(), "aws.credentials")
+    const resolved = (picked:resolveIdentity(client.Context.create()).identity) as sigv4.AwsCredentialsIdentity
+    test.eq(resolved.accessKeyId, "FIRST")
+    test.eq(scheme:identityResolver({other}), nil)
+    test.eq(scheme:identityResolver({}), nil)
+end
+
+function suite.testTheSchemeCarriesTheSigningNameRegionAndClockToTheSigner(): nil
+    const scheme = sigv4.SigV4AuthScheme("slice")
+    const fixed = context("us-east-1", "ignored", CLOCK_SECONDS)
+    const props = scheme:getSignerProperties(fixed)
+    test.eq(props:get(sigv4.SigV4Settings.SIGNING_NAME), "slice")
+    test.eq(props:get(sigv4.SigV4Settings.REGION), "us-east-1")
+    test.eq(((props:get(sigv4.SigV4Settings.CLOCK)) as function(): number)(), CLOCK_SECONDS)
+    -- A client context that sets no key gives a signer context that sets none.
+    const bare = scheme:getSignerProperties(client.Context.create())
+    test.eq(bare:get(sigv4.SigV4Settings.REGION), nil)
+    test.eq(bare:get(sigv4.SigV4Settings.CLOCK), nil)
+    test.eq(bare:get(sigv4.SigV4Settings.SIGNING_NAME), "slice")
+    -- The identity properties are empty: fixed credentials read no property.
+    const identityProps = scheme:getIdentityProperties(fixed)
+    test.eq(identityProps:get(sigv4.SigV4Settings.REGION), nil)
+    test.eq(identityProps:get(sigv4.SigV4Settings.SIGNING_NAME), nil)
+    -- The scheme's own signer signs with its own properties, as the pipeline.
+    const signed = scheme:signer():sign(requestOf("GET", PLAIN, {}, ""), identity(), props) as client.SignResult
+    test.eq(signed.signedRequest.headers:get("authorization") ~= nil, true)
+end
+
+function suite.testSigV4SignerIsNotExportedFromTheRoot(): nil
+    test.eq((aws as any).SigV4Signer, nil)
+    test.eq((aws as any).SigV4AuthScheme ~= nil, true)
+    test.eq((aws as any).AwsCredentialsIdentity ~= nil, true)
+    test.eq((aws as any).SigV4Settings ~= nil, true)
+end
+
+return suite

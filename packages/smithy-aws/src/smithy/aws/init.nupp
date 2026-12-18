@@ -1,10 +1,19 @@
 --[[
 smithy.aws: the AWS provider. So far it holds smithy-java's
-aws-client-restjson protocol (smithy.aws.restjson).
+aws-client-restjson protocol (smithy.aws.restjson) and the SigV4 slice of its
+aws-auth-api and aws-sigv4 (smithy.aws.sigv4). SigV4Signer is not exported,
+as smithy-java's is package-private and reached through
+SigV4AuthScheme:signer().
 ]]
 module smithy.aws
 
 const restjson = require("smithy.aws.restjson")
+const sigv4 = require("smithy.aws.sigv4")
 
 export type RestJsonClientProtocol = restjson.RestJsonClientProtocol
 export const RestJsonClientProtocol = restjson.RestJsonClientProtocol
+export type AwsCredentialsIdentity = sigv4.AwsCredentialsIdentity
+export const AwsCredentialsIdentity = sigv4.AwsCredentialsIdentity
+export const SigV4Settings = sigv4.SigV4Settings
+export type SigV4AuthScheme = sigv4.SigV4AuthScheme
+export const SigV4AuthScheme = sigv4.SigV4AuthScheme

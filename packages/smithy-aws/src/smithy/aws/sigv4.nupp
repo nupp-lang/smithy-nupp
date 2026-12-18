@@ -10,11 +10,175 @@ module smithy.aws.sigv4
 
 const model = require("smithy.model")
 const http = require("smithy.http")
+const {SignResult, AuthException} = require("smithy.client.auth")
 const {type Identity, type IdentityResolver, type Signer, type AuthScheme, type SignResult, type AuthException} = require("smithy.client.auth")
 -- Context is a value here and a type in the signatures; one binding
 -- pattern may not name it twice (NUPP2006), so it is imported twice.
 const {Context} = require("smithy.client.context")
 const {type Context, type ContextKey} = require("smithy.client.context")
+
+const SCHEME = "aws.auth#sigv4"
+const ALGORITHM = "AWS4-HMAC-SHA256"
+const TERMINATOR = "aws4_request"
+-- smithy-java's SigningResources.isExcludedFromSigning: the signer supplies
+-- its own date and authorization, and proxies can rewrite the others.
+const EXCLUDED: {[string]: boolean} = {
+    ["x-amz-date"] = true, ["authorization"] = true, ["connection"] = true, ["content-length"] = true,
+    ["transfer-encoding"] = true, ["x-amzn-trace-id"] = true, ["user-agent"] = true, ["expect"] = true,
+}
+
+-- RFC 3986 unreserved bytes stay, as smithy-java's URLEncoding
+-- .encodeUnreserved; a slash stays when keepSlash. Every other byte of the
+-- UTF-8 text is percent-encoded in uppercase hex.
+local function encode(text: string, keepSlash: boolean): string
+    return (text:gsub("[^%w%-%._~]", function(c: string): string
+        if keepSlash and c == "/" then
+            return c
+        end
+        return string.format("%%%02X", c:byte())
+    end))
+end
+
+-- URLEncoding.urlDecode: %XX becomes its byte, '+' stays, and a '%' that no
+-- two hex digits follow stays.
+local function decode(text: string): string
+    return (text:gsub("%%(%x%x)", function(hex: string): string
+        return string.char(tonumber(hex, 16) as integer)
+    end))
+end
+
+-- SmithyUri.normalizePath: resolves ".", ".." and empty segments; a ".."
+-- above the root stays as a segment; a trailing slash, or a trailing dot
+-- segment, leaves a trailing slash.
+local function normalizePath(path: string): string
+    if path == "" then
+        return path
+    end
+    const absolute = path:sub(1, 1) == "/"
+    const trailing = #path > 1 and path:sub(-1) == "/"
+    const stack: {string} = {}
+    local lastWasDot = false
+    for segment in path:gmatch("[^/]+") do
+        if segment == "." then
+            lastWasDot = true
+        elseif segment == ".." then
+            lastWasDot = true
+            if #stack > 0 and stack[#stack] ~= ".." then
+                stack[#stack] = nil
+            else
+                stack[#stack + 1] = segment
+            end
+        else
+            lastWasDot = false
+            stack[#stack + 1] = segment
+        end
+    end
+    local out = table.concat(stack, "/")
+    if absolute then
+        out = "/" .. out
+    end
+    if (trailing or lastWasDot) and out ~= "" and out:sub(-1) ~= "/" then
+        out = out .. "/"
+    end
+    if out == "" then
+        return absolute and "/" or ""
+    end
+    return out
+end
+
+-- The canonical path: normalized, then encoded again with slashes kept, as
+-- smithy-java's addCanonicalizedResourcePath for a service that is not S3.
+local function canonicalPath(raw: string): string
+    if raw == "" then
+        return "/"
+    end
+    const path = normalizePath(raw)
+    if path == "" then
+        return "/"
+    end
+    return encode(path:sub(1, 1) == "/" and path or "/" .. path, true)
+end
+
+-- The canonical query: each pair decoded and encoded again, empty keys
+-- dropped, sorted by key then value, as smithy-java's
+-- addCanonicalizedQueryString.
+local function canonicalQuery(query: string?): string
+    if query == nil or query == "" then
+        return ""
+    end
+    const pairs: {{string}} = {}
+    for item in (query as string):gmatch("[^&]+") do
+        const eq = item:find("=", 1, true)
+        local key = item
+        local value = ""
+        if eq ~= nil then
+            key = item:sub(1, (eq as integer) - 1)
+            value = item:sub((eq as integer) + 1)
+        end
+        if key ~= "" then
+            pairs[#pairs + 1] = {encode(decode(key), false), encode(decode(value), false)}
+        end
+    end
+    table.sort(pairs, function(a: {string}, b: {string}): boolean
+        if a[1] ~= b[1] then
+            return (a[1] as string) < (b[1] as string)
+        end
+        return (a[2] as string) < (b[2] as string)
+    end)
+    const parts: {string} = {}
+    for _, item in ipairs(pairs) do
+        parts[#parts + 1] = `${item[1]}=${item[2]}`
+    end
+    return table.concat(parts, "&")
+end
+
+-- A header value as smithy-java's putHeaderValue writes it: trimmed, and
+-- each run of white space as one space.
+local function headerValue(value: string): string
+    return (value:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " "))
+end
+
+-- The date and time of epoch seconds as 20261129T000000Z and 20261129, by
+-- the days-from-civil inverse smithy-java's SigningResources.timestamp uses.
+local function timestamp(seconds: integer): (string, string)
+    const days = seconds // 86400
+    const second = seconds - days * 86400
+    const z = days + 719468
+    const era = z // 146097
+    const doe = z - era * 146097
+    const yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
+    local year = yoe + era * 400
+    const doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+    const mp = (5 * doy + 2) // 153
+    const day = doy - (153 * mp + 2) // 5 + 1
+    const month = mp < 10 and mp + 3 or mp - 9
+    if month <= 2 then
+        year = year + 1
+    end
+    const stamp = string.format("%04d%02d%02d", year, month, day)
+    return `${stamp}T${string.format("%02d%02d%02dZ", second // 3600, (second // 60) % 60, second % 60)}`, stamp
+end
+
+local function hmac(key: string, data: string): string
+    return bytes.mac("hmac-sha256"):compute(key, data)
+end
+
+local function refuse(message: string): (SignResult?, AuthException?)
+    return nil, AuthException(message = message)
+end
+
+-- The bytes of a body that can be read twice, or nil for a stream.
+local function bodyBytes(body: http.HttpBody): string?
+    if body is http.StreamBody then
+        return nil
+    elseif body is http.ByteBody then
+        const reader = body:reader()
+        const text = reader:read(body:length()) ?? ""
+        reader:close()
+        return text
+    end
+    return ""
+end
 
 --- AWS credentials, as smithy-java's AwsCredentialsIdentity. The secret
 --- key lives in a private closure, so a field dump, such as an assertion's
@@ -24,13 +188,15 @@ export record AwsCredentialsIdentity is Identity
     @private secret: function(): string
 
     constructor(self, accessKeyId: string, secretAccessKey: string)
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+        self.accessKeyId = accessKeyId
+        self.secret = function(): string
+            return secretAccessKey
+        end
     end
 
     --- Returns the secret key, as smithy-java's secretAccessKey().
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
     function secretAccessKey(self): string
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+        return self.secret()
     end
 end
 
@@ -52,11 +218,111 @@ export record SigV4Signer is Signer
     --- AuthException when identity is not AwsCredentialsIdentity, a
     --- SigV4Settings key is missing, or the body is a stream that cannot be
     --- read twice.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
     function sign(self, request: http.HttpRequest, identity: Identity, properties: Context): (SignResult?, AuthException?)
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+        if not (identity is AwsCredentialsIdentity) then
+            return refuse("the identity is not AWS credentials")
+        end
+        const credentials = identity as AwsCredentialsIdentity
+        const region = properties:get(SigV4Settings.REGION)
+        const service = properties:get(SigV4Settings.SIGNING_NAME)
+        if region == nil then
+            return refuse("the region is not set")
+        elseif service == nil then
+            return refuse("the signing name is not set")
+        elseif service == "s3" or service == "s3express" then
+            return refuse("S3 signing is outside the slice")
+        end
+        const host = request.uri:host()
+        if host == nil then
+            return refuse("the request has no host")
+        end
+        const clock = properties:get(SigV4Settings.CLOCK)
+        const now = math.floor(clock ~= nil and (clock as function(): number)() or os.time())
+        const requestTime, dateStamp = timestamp(now as integer)
+
+        -- The payload hash: a header the request carries, else the hash of
+        -- its body, which must be readable twice.
+        local payloadHash = request.headers:get("x-amz-content-sha256")
+        if payloadHash == nil then
+            const payload = bodyBytes(request.body)
+            if payload == nil then
+                return refuse("the body is a stream that cannot be read twice")
+            end
+            payloadHash = bytes.digest("sha256"):computehex(payload as string)
+        end
+        const hash = payloadHash as string
+
+        -- The request's headers, with the date and the payload hash set.
+        local headers = request.headers:without("x-amz-date"):without("x-amz-content-sha256")
+        const dated = headers:with("x-amz-date", requestTime)
+        if dated == nil then
+            return refuse("a header does not build")
+        end
+        const hashed = (dated as http.Headers):with("x-amz-content-sha256", hash)
+        if hashed == nil then
+            return refuse("the payload hash is not a header value")
+        end
+        headers = hashed as http.Headers
+
+        -- The canonical headers: every header the signer does not exclude,
+        -- host when absent, and the date, by lowercase name; a name's
+        -- values are joined with a comma.
+        const names: {string} = {}
+        const values: {[string]: string} = {}
+        local function add(name: string, value: string): nil
+            const held = values[name]
+            if held == nil then
+                names[#names + 1] = name
+                values[name] = value
+            else
+                values[name] = `${held},${value}`
+            end
+            return nil
+        end
+        for _, name in ipairs(headers.names) do
+            if not EXCLUDED[name] then
+                for _, value in ipairs(headers:all(name)) do
+                    add(name, headerValue(value))
+                end
+            end
+        end
+        if headers:get("host") == nil then
+            const port = request.uri:port()
+            const scheme = request.uri:scheme()
+            const standard = port == nil or (port == 80 and scheme == "http") or (port == 443 and scheme == "https")
+            add("host", standard and host as string or `${host}:${port}`)
+        end
+        add("x-amz-date", requestTime)
+        table.sort(names)
+        const lines: {string} = {}
+        for _, name in ipairs(names) do
+            lines[#lines + 1] = `${name}:${values[name]}\n`
+        end
+        const signedHeaders = table.concat(names, ";")
+        const canonical = table.concat({
+            request.method, canonicalPath(request.uri:path()), canonicalQuery(request.uri:query()),
+            table.concat(lines), signedHeaders, hash
+        }, "\n")
+        const scope = `${dateStamp}/${region}/${service}/${TERMINATOR}`
+        const toSign = table.concat({
+            ALGORITHM, requestTime, scope, bytes.digest("sha256"):computehex(canonical)
+        }, "\n")
+        const dateKey = hmac("AWS4" .. credentials:secretAccessKey(), dateStamp)
+        const regionKey = hmac(dateKey, region as string)
+        const serviceKey = hmac(regionKey, service as string)
+        const signingKey = hmac(serviceKey, TERMINATOR)
+        const signature = bytes.hexencode(hmac(signingKey, toSign))
+        const authorization = `${ALGORITHM} Credential=${credentials.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`
+        const authorized = headers:without("authorization"):with("authorization", authorization)
+        if authorized == nil then
+            return refuse("the authorization is not a header value")
+        end
+        return SignResult(signedRequest = request:withHeaders(authorized as http.Headers), signature = signature), nil
     end
 end
+
+-- The one signer every scheme shares, as SigV4Signer.create() returns one.
+const SIGNER = SigV4Signer()
 
 --- The aws.auth#sigv4 scheme, as smithy-java's SigV4AuthScheme, for one
 --- signing name, the service's aws.auth#sigv4 trait name.
@@ -64,37 +330,46 @@ export record SigV4AuthScheme is AuthScheme
     @private signingName: string
 
     constructor(self, signingName: string)
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+        self.signingName = signingName
     end
 
     --- Returns aws.auth#sigv4.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
     function schemeId(self): model.ShapeId
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+        return model.ShapeId.parse(SCHEME) as model.ShapeId
     end
 
     --- Returns the first resolver whose identityType is "aws.credentials".
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
     function identityResolver(self, resolvers: {IdentityResolver}): IdentityResolver?
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+        for _, resolver in ipairs(resolvers) do
+            if resolver:identityType() == "aws.credentials" then
+                return resolver
+            end
+        end
+        return nil
     end
 
     --- Returns the shared SigV4Signer.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
     function signer(self): Signer
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+        return SIGNER
     end
 
     --- Returns a Context of context's REGION and CLOCK with SIGNING_NAME set
     --- to signingName.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
     function getSignerProperties(self, context: Context): Context
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+        local out = Context.create():put(SigV4Settings.SIGNING_NAME, self.signingName)
+        const region = context:get(SigV4Settings.REGION)
+        if region ~= nil then
+            out = out:put(SigV4Settings.REGION, region as string)
+        end
+        const clock = context:get(SigV4Settings.CLOCK)
+        if clock ~= nil then
+            out = out:put(SigV4Settings.CLOCK, clock as function(): number)
+        end
+        return out
     end
 
     --- Returns an empty Context: fixed credentials read no property.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
     function getIdentityProperties(self, context: Context): Context
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
+        return Context.create()
     end
 end

@@ -29,6 +29,9 @@ export record HttpRequestTestCase
     @readonly params: schema.Document
     @readonly tags: {string} = {}
     @readonly appliesTo: "client" | "server" | nil = nil
+    --- The auth scheme the case names, as smithy-java's HttpMessageTestCase
+    --- authScheme; nil when it names none, and the call then uses no auth.
+    @readonly authScheme: model.ShapeId? = nil
 end
 
 --- One smithy.test#httpResponseTests entry: the output or modeled error a
@@ -45,6 +48,8 @@ export record HttpResponseTestCase
     @readonly error: model.ShapeId? = nil
     @readonly tags: {string} = {}
     @readonly appliesTo: "client" | "server" | nil = nil
+    --- The auth scheme the case names, as for HttpRequestTestCase.
+    @readonly authScheme: model.ShapeId? = nil
 end
 
 --- A case the corpus keeps but does not run, with the fixed reason a filter

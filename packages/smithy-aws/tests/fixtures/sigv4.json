@@ -1,0 +1,44 @@
+{
+  "source": {
+    "note": "Signatures computed outside the repository by an independent SigV4 implementation, with the request's x-amz-content-sha256 header set to the payload hash before signing, as SliceGetItemSigned's.",
+    "implementation": "botocore 1.42.97, botocore.auth.SigV4Auth",
+    "python": "3.9",
+    "identity": "AKIDEXAMPLE",
+    "secretNote": "AWS's documented example key pair; a test fixture, never a credential source"
+  },
+  "encoded": {
+    "method": "GET",
+    "url": "https://slice.example/items/a%2Fb%20c%C3%A9?z=1&a=%20b&a=a",
+    "headers": {
+      "X-Custom": "  a   b ",
+      "X-Request-Id": "req-1"
+    },
+    "body": "",
+    "service": "slice",
+    "region": "us-east-1",
+    "clockEpochSeconds": 1795910400,
+    "expect": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261129/us-east-1/slice/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-custom;x-request-id, Signature=e6c874c1759405f0b0dc098ea265a1eb654fb044ed9c63abaf5e89b655e06dab"
+  },
+  "body": {
+    "method": "POST",
+    "url": "https://slice.example:8443/a/./b/../c//d",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"name\":\"n\"}",
+    "service": "slice",
+    "region": "us-east-1",
+    "clockEpochSeconds": 1795910400,
+    "expect": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261129/us-east-1/slice/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=0d9f81122a0a9eae88a4f4b32e349b25cf80781fb12ddd12e9a5d4542f257df2"
+  },
+  "otherclock": {
+    "method": "GET",
+    "url": "https://slice.example/items/x",
+    "headers": {},
+    "body": "",
+    "service": "other",
+    "region": "eu-west-1",
+    "clockEpochSeconds": 1803945599,
+    "expect": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20270301/eu-west-1/other/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=9c722d9173be0deafe79221814adf0a6b0c7be86fa31a1cfdda68a71f81d451f"
+  }
+}

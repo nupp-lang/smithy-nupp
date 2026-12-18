@@ -52,7 +52,8 @@ local function counted(real: conformance.OperationInvoker, tally: Tally, lent: {
         return real(conformance.InvocationRequest(
             model = request.model, service = request.service, operation = request.operation,
             input = request.input, endpoint = request.endpoint,
-            transport = CountingTransport(target = request.transport, tally = tally)
+            transport = CountingTransport(target = request.transport, tally = tally),
+            authScheme = request.authScheme
         ))
     end
 end
@@ -118,6 +119,107 @@ function suite.aPhaseFailingAfterASendRaisesAndLeavesTheRunnersTransportToTheRun
     -- The 200 response of the response case is not JSON, so the call fails in
     -- its deserialization phase after the send got its response.
     checkRaisedCases(corpusOf(`{"${RESTJSON1}":{}}`, false), 1, 1)
+end
+
+const SEGMENT = "corpus/segment.json"
+const SLICE = "example.slice#Slice"
+const SIGNED = "SliceGetItemSigned"
+const SIGV4_CASE = '            "authScheme": "aws.auth#sigv4",\n'
+
+local function segmentText(): string
+    const file = io.open(SEGMENT, "rb")
+    if file == nil then
+        error("missing corpus")
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+-- Runs SliceGetItemSigned alone over the segment corpus with its text
+-- changed by edit, and returns its result.
+local function runSigned(edit: function(text: string): string): conformance.ProtocolTestResult
+    const skip: {[string]: string} = {}
+    for _, caseId in ipairs({"SliceGetItemRequest", "SliceGetItemEndpoint", "SliceGetItemResponse", "SliceItemNotFound"}) do
+        skip[caseId] = "another case"
+    end
+    const filter = conformance.TestFilter(protocols = {id(RESTJSON1)}, skip = skip)
+    const corpus, problem = conformance.ProtocolTestCorpus.load({model.ModelSource(label = "segment.json", text = edit(segmentText()))}, id(SLICE), filter)
+    test.eq(problem, nil)
+    const loaded = corpus as conformance.ProtocolTestCorpus
+    const report = conformance.ProtocolTestRunner(invoker = invoker.invokerFor(loaded), filter = filter):run("signed", loaded)
+    for _, item in ipairs(report.results) do
+        if item.id == SIGNED then
+            return item
+        end
+    end
+    error("the signed case did not run")
+end
+
+-- The headers a result's mismatches name.
+local function mismatchNames(result: conformance.ProtocolTestResult): {string}
+    const out: {string} = {}
+    for _, item in ipairs(result.mismatches) do
+        out[#out + 1] = `${item.part}:${item.name ?? ""}`
+    end
+    return out
+end
+
+local function contains(list: {string}, wanted: string): boolean
+    for _, item in ipairs(list) do
+        if item == wanted then
+            return true
+        end
+    end
+    return false
+end
+
+function suite.aCaseThatNamesSigV4IsSigned(): nil
+    const result = runSigned(function(text: string): string
+        return text
+    end)
+    test.eq(result.status, "PASS")
+    test.eq(#result.mismatches, 0)
+end
+
+function suite.aCaseThatNamesNoSchemeIsNotSigned(): nil
+    -- The same case without its authScheme: the client sends no Authorization,
+    -- no x-amz-date and no x-amz-content-sha256.
+    const result = runSigned(function(text: string): string
+        const edited, count = text:gsub(SIGV4_CASE:gsub("%p", "%%%0"), "")
+        test.eq(count, 1)
+        return edited
+    end)
+    test.eq(result.status, "FAIL")
+    const names = mismatchNames(result)
+    test.eq(contains(names, "header:Authorization"), true)
+    test.eq(contains(names, "header:x-amz-date"), true)
+    test.eq(contains(names, "header:x-amz-content-sha256"), true)
+end
+
+function suite.aCaseThatNamesAnotherSchemeIsNotSigned(): nil
+    -- The case names aws.auth#sigv4a, which the service does not name, so the
+    -- client holds no scheme for it and signs nothing.
+    const result = runSigned(function(text: string): string
+        const edited, count = text:gsub('"authScheme": "aws.auth#sigv4"', '"authScheme": "aws.auth#sigv4a"')
+        test.eq(count, 1)
+        return edited
+    end)
+    test.eq(result.status, "FAIL")
+    test.eq(contains(mismatchNames(result), "header:Authorization"), true)
+end
+
+function suite.aSchemeThatSignsNothingServesEveryOtherAuthTraitTheServiceNames(): nil
+    -- The service also names httpBearerAuth, and its operation selects only
+    -- that scheme. The case names sigv4, which the operation does not use, so
+    -- the client runs the bearer scheme that signs nothing.
+    const result = runSigned(function(text: string): string
+        const edited, count = text:gsub('"aws.auth#sigv4": {', '"smithy.api#httpBearerAuth": {}, "smithy.api#auth": ["smithy.api#httpBearerAuth"], "aws.auth#sigv4": {', 1)
+        test.eq(count, 1)
+        return edited
+    end)
+    test.eq(result.status, "FAIL")
+    test.eq(contains(mismatchNames(result), "header:Authorization"), true)
 end
 
 return suite

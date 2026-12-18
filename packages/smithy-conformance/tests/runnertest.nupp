@@ -90,6 +90,38 @@ function suite.coreRestJson1ScopePassesEveryCaseItDoesNotSkip(): nil
     test.eq(scalar, 2)
 end
 
+-- One operation with a request case that names sigv4, one that names none, a
+-- response case that names another scheme, and an error case that names a
+-- third.
+local function authInline(): model.ModelSource
+    const requests = `[{"id":"Signed","protocol":"${RESTJSON1}","method":"POST","uri":"/a","authScheme":"aws.auth#sigv4","body":"{}","bodyMediaType":"application/json"},`
+        .. `{"id":"Plain","protocol":"${RESTJSON1}","method":"POST","uri":"/a","body":"{}","bodyMediaType":"application/json"}]`
+    const response = `[{"id":"Res","protocol":"${RESTJSON1}","code":200,"authScheme":"other.ns#scheme","body":"{}","bodyMediaType":"application/json"}]`
+    const failure = `[{"id":"Err","protocol":"${RESTJSON1}","code":400,"authScheme":"third.ns#scheme","body":"{}","bodyMediaType":"application/json"}]`
+    return model.ModelSource(label = "auth.json", text = `{"smithy":"2.0","shapes":{`
+        .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Op"}],"traits":{"${RESTJSON1}":{}}},`
+        .. `"a#Op":{"type":"operation","input":{"target":"a#Input"},"output":{"target":"a#Input"},"errors":[{"target":"a#Oops"}],"traits":{`
+        .. `"smithy.api#http":{"method":"POST","uri":"/a"},`
+        .. `"smithy.test#httpRequestTests":${requests},"smithy.test#httpResponseTests":${response}}},`
+        .. `"a#Oops":{"type":"structure","traits":{"smithy.api#error":"client","smithy.test#httpResponseTests":${failure}}},`
+        .. `"a#Input":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}}}}`)
+end
+
+function suite.theRunnerHandsEachCaseItsAuthSchemeToTheInvoker(): nil
+    const loaded, problem = conformance.ProtocolTestCorpus.load({authInline()}, id("a#Service"), conformance.TestFilter(protocols = {id(RESTJSON1)}))
+    test.eq(problem, nil)
+    const corpus = loaded as conformance.ProtocolTestCorpus
+    const seen: {string} = {}
+    const real = invoker.invokerFor(corpus)
+    const recording: conformance.OperationInvoker = function(request: conformance.InvocationRequest): conformance.InvocationOutcome
+        seen[#seen + 1] = request.authScheme ~= nil and (request.authScheme as model.ShapeId):tostring() or "none"
+        return real(request)
+    end
+    conformance.ProtocolTestRunner(invoker = recording, filter = conformance.TestFilter(protocols = {id(RESTJSON1)})):run("auth", corpus)
+    -- Request cases, then the response case, then the error case.
+    test.eq(table.concat(seen, ","), "aws.auth#sigv4,none,other.ns#scheme,third.ns#scheme")
+end
+
 function suite.reportsIgnoredCasesWithTheirKindAndReason(): nil
     const corpus, filter = realCorpus()
     const report = conformance.ProtocolTestRunner(invoker = invoker.invokerFor(corpus), filter = filter):run("core.restjson1", corpus)
