@@ -5,7 +5,7 @@ Task `smithy-nupp-rewrite-diagnose-compatibility`. Read-only: no SDK code change
 Evidence pin `E` is `nupp-lang/smithy-nupp` commit
 `1a390fa649c0578b3f5927bf69d2464198e01d01`, the cutover baseline that holds every
 change merged through pull request 101. Paths below are at `E` unless a row says
-otherwise. The compiler pin `C` is Nupp `core-dev` commit
+otherwise. `docs/rewrite-history/`, `rewrite/assignment.md` and `rewrite/check.json` exist from cutover commit `c7aee9fb6f691de6032281f5718d2fd6d2f64509`, not at `E`; citations of them read that commit. The compiler pin `C` is Nupp `core-dev` commit
 `6fd533a0bd2ab333ea1b4122627714e64002135b`, from `nupp.pin.json`.
 
 ## Contract

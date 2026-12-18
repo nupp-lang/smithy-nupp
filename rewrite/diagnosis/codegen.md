@@ -4,13 +4,14 @@ Task `smithy-nupp-rewrite-diagnose-codegen`. Read-only: no SDK code changed.
 
 Evidence pin `E` is `nupp-lang/smithy-nupp` commit
 `1a390fa649c0578b3f5927bf69d2464198e01d01`. Paths are at `E`. The compiler pin is
-Nupp `core-dev` `6fd533a0bd2ab333ea1b4122627714e64002135b` (`nupp.pin.json`).
+Nupp `core-dev` `6fd533a0bd2ab333ea1b4122627714e64002135b` (`nupp.pin.json`). `rewrite/assignment.md` and `rewrite/check.json` exist from cutover commit
+`c7aee9fb6f691de6032281f5718d2fd6d2f64509`, not at `E`, and are read at that commit.
 
 ## Contract: from a model to a client
 
 | Stage | Landed at `E` | Evidence |
 | --- | --- | --- |
-| Read a model | `ModelAssembler` reads each declared source once through `AstReader`, interns shapes, resolves them, computes the service closure, freezes one immutable `Model` and runs registered validators. It accepts Smithy JSON AST with a `smithy` version string; no Smithy IDL parser exists (`grep -in 'idl\|\.smithy' packages/smithy-model/src/smithy/model/*.nupp` finds only AST version checks) | `packages/smithy-model/src/smithy/model/assembler.nupp` header and lines 263 to 267 |
+| Read a model | `ModelAssembler` reads each declared source once through `AstReader`, interns shapes, resolves them, computes the service closure, freezes one immutable `Model` and runs registered validators. It accepts Smithy JSON AST with a `smithy` version string; no Smithy IDL parser exists (`grep -in 'idl\|\.smithy' packages/smithy-model/src/smithy/model/*.nupp` prints nothing) | `packages/smithy-model/src/smithy/model/assembler.nupp` header and lines 263 to 267 |
 | Limits | `LoadLimits` bounds file bytes, depth and shape count; an invalid limit fails with `Model.InvalidLimits` | `packages/smithy-model/src/smithy/model/limits.nupp`; `assembler.nupp` line 350 |
 | Runtime schemas | A registry interns `Schema` values from a model; extensions attach through `SchemaExtensionKey` slots | `packages/smithy-schema/src/smithy/schema/registry.nupp`, `extension.nupp` |
 | Dynamic client | `DynamicClient` calls a loaded operation by name through `ClientPipeline` with a `Document` | `packages/smithy-dynamic/src/smithy/dynamic/client.nupp` |

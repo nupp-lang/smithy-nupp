@@ -3,7 +3,8 @@
 Task `smithy-nupp-rewrite-diagnose-runtime`. Read-only: no SDK code changed.
 
 Evidence pin `E` is `nupp-lang/smithy-nupp` commit
-`1a390fa649c0578b3f5927bf69d2464198e01d01`. Paths are at `E`. The reference
+`1a390fa649c0578b3f5927bf69d2464198e01d01`. Paths are at `E`, except `docs/rewrite-history/`, `rewrite/assignment.md` and `rewrite/check.json`, which exist from cutover
+commit `c7aee9fb6f691de6032281f5718d2fd6d2f64509` and are read at that commit. The reference
 implementation is Smithy-Java, which the source comments name for each type; this
 report did not open Smithy-Java, so each "as Smithy-Java" below repeats what the Nupp
 source comment says and is an observation about the comment only.
@@ -44,6 +45,18 @@ timeout beyond `TransportOptions`, and no telemetry call (`grep -rli
 | Pagination, waiters | Absent (`grep -rli 'paginat\|waiter' packages/*/src` prints nothing) | grep over `packages/*/src` |
 | Telemetry | Absent | grep above |
 | Redaction | `Value:redact` renders a value with every sensitive member as `***`; it is the only string form of a value | `packages/smithy-schema/src/smithy/schema/value.nupp` line 543 |
+
+## The language's own HTTP and AWS libraries
+
+Pin `C` is Nupp `core-dev` `6fd533a0bd2ab333ea1b4122627714e64002135b`; paths are in the compiler repository at `C`.
+
+| Area | Observation at `C` | Evidence |
+| --- | --- | --- |
+| HTTP client | The standard library has `nupp.io.http` with `Client`, `Response` and `Provider` interfaces over a curl-based transport. No rewrite package imports it (`git grep -n 'io.http' 1a390fa -- packages` prints nothing) | `src/nupp/io/http/contracts.nupp` lines 28, 56 and 68; `native/httpcurl/transport.c` |
+| Digests | `nupp.digest` holds checksum and digest providers. Whether it covers `crc32c`, `crc64nvme` and HMAC-SHA256 is not read here | `src/nupp/digest/checksum.nupp`, `src/nupp/digest/digest.nupp` |
+| AWS | No file under `src` has `aws`, `sigv4` or `amazon` in its name, so no established AWS library was found | `git ls-tree -r --name-only 6fd533a src`, filtered by those words, prints nothing |
+
+Hypothesis H4: a network transport can wrap `nupp.io.http`. Evidence that would settle it: a throwaway `HttpTransport` over `Client`, compiled at `C`, that sends one request with each `TransportOptions` field.
 
 ## Constraints a rewrite must respect
 
