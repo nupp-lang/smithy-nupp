@@ -2,7 +2,12 @@
   "formatVersion": 1,
   "package": "smithy.aws",
   "exports": [
+    { "name": "AwsCredentialsIdentity", "signature": "const = sigv4.AwsCredentialsIdentity" },
+    { "name": "AwsCredentialsIdentity", "signature": "type = record { @readonly accessKeyId: string; @private secret: function(): string; function secretAccessKey(self): string }" },
     { "name": "RestJsonClientProtocol", "signature": "const = restjson.RestJsonClientProtocol" },
-    { "name": "RestJsonClientProtocol", "signature": "type = record { @readonly id: model.ShapeId; @private codec: Codec; @private errors: HttpErrorDeserializer; function httpBinding(self): HttpBinding; function payloadCodec(self): Codec; function payloadMediaType(self): string; function errorDeserializer(self): HttpErrorDeserializer; function omitEmptyPayload(self): boolean }" }
+    { "name": "RestJsonClientProtocol", "signature": "type = record { @readonly id: model.ShapeId; @private codec: Codec; @private errors: HttpErrorDeserializer; function httpBinding(self): HttpBinding; function payloadCodec(self): Codec; function payloadMediaType(self): string; function errorDeserializer(self): HttpErrorDeserializer; function omitEmptyPayload(self): boolean }" },
+    { "name": "SigV4AuthScheme", "signature": "const = sigv4.SigV4AuthScheme" },
+    { "name": "SigV4AuthScheme", "signature": "type = record { @private signingName: string; function schemeId(self): model.ShapeId; function identityResolver(self, resolvers: {IdentityResolver}): IdentityResolver?; function signer(self): Signer; function getSignerProperties(self, context: Context): Context; function getIdentityProperties(self, context: Context): Context }" },
+    { "name": "SigV4Settings", "signature": "const = sigv4.SigV4Settings" }
   ]
 }
