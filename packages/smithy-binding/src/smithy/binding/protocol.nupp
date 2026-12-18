@@ -1,8 +1,8 @@
 --[[
 smithy.binding.protocol, as smithy-java's client-http-binding module:
 HttpBindingClientProtocol, the createRequest, isSuccess, deserializeResponse
-and createError every HTTP-binding protocol shares, over HttpBindingFactory,
-and HttpBindingErrorFactory, the KnownErrorFactory over the same bindings.
+and createError every HTTP-binding protocol shares, over one HttpBinding,
+and HttpBindingErrorFactory, the KnownErrorFactory over an HttpBinding.
 ]]
 module smithy.binding.protocol
 
@@ -13,17 +13,14 @@ const {type Codec} = require("smithy.codec")
 const {ProtocolFailure} = require("smithy.client.protocol")
 const {type ProtocolError, type ProtocolFailure} = require("smithy.client.protocol")
 const {type HttpClientProtocol, type HttpErrorDeserializer, type KnownErrorFactory} = require("smithy.client.http")
-
---- Routes members to HTTP locations; smithy.binding implements it. The
---- protocol passes its own codec, so body format stays with the protocol.
-export interface HttpBindingFactory
-    serializeRequest: function(self: HttpBindingFactory, operation: schema.ApiOperation, input: schema.SerializableShape, codec: Codec, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
-    deserializeResponse: function(self: HttpBindingFactory, target: schema.Schema, response: http.HttpResponse, codec: Codec, builder: schema.ShapeBuilder<any>?): (any?, ProtocolError?)
-end
+const {HttpBinding} = require("smithy.binding.httpbinding")
+const {type HttpBinding} = require("smithy.binding.httpbinding")
 
 --- An HTTP protocol that routes members with the HTTP binding traits.
 export interface HttpBindingClientProtocol is HttpClientProtocol
-    @readonly bindings: HttpBindingFactory
+    --- The shared HttpBinding, as smithy-java's protected httpBinding(). Nupp
+    --- has no protected member, so it is an interface method.
+    httpBinding: function(self: HttpBindingClientProtocol): HttpBinding
     --- The Content-Type of a request payload. payloadCodec comes from
     --- ClientProtocol.
     payloadMediaType: function(self: HttpBindingClientProtocol): string
@@ -40,45 +37,34 @@ export interface HttpBindingClientProtocol is HttpClientProtocol
         return response.status >= 200 and response.status <= 299
     end
 
-    --- Serializes through the bindings with the payload codec, then sets
-    --- Content-Type to payloadMediaType when a body is present, or when
-    --- omitEmptyPayload is false.
+    --- Serializes through the HttpBinding's RequestSerializer with the
+    --- payload codec, which sets Content-Type to payloadMediaType when a body
+    --- is present, or when omitEmptyPayload is false.
     function createRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
-        const request, problem = self.bindings:serializeRequest(operation, input, self:payloadCodec(), endpoint)
-        if request == nil then
-            return nil, problem
-        end
-        const built = request as http.HttpRequest
-        -- The body kinds are narrowed one by one: a method call on the
-        -- HttpBody union does not type-check when this module is compiled
-        -- from a package whose tests also load smithy.conformance.
-        local size: integer = 0
-        const body = built.body
-        if body is http.ByteBody then
-            size = body:length()
-        elseif body is http.StreamBody then
-            size = body:length()
-        end
-        if (size > 0 or not self:omitEmptyPayload()) and built.headers:get("content-type") == nil then
-            const headers = built.headers:with("Content-Type", self:payloadMediaType())
-            if headers ~= nil then
-                return built:withHeaders(headers), nil
-            end
-        end
-        return built, nil
+        return self:httpBinding():requestSerializer()
+            :operation(operation)
+            :payloadCodec(self:payloadCodec())
+            :payloadMediaType(self:payloadMediaType())
+            :shapeValue(input)
+            :endpoint(endpoint)
+            :omitEmptyPayload(self:omitEmptyPayload())
+            :serializeRequest()
     end
 
-    --- On success, reads the response through the bindings into builder
-    --- (generated client) or a Document (dynamic client); otherwise returns
     --- Reads a 2xx response into operation:outputBuilder() through the
-    --- bindings, as smithy-java's HttpBindingClientProtocol, and any other
-    --- through createError.
+    --- HttpBinding's ResponseDeserializer, as smithy-java's
+    --- HttpBindingClientProtocol, and any other through createError.
     function deserializeResponse(self, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, request: http.HttpRequest, response: http.HttpResponse): (any?, ProtocolFailure?)
         if not self:isSuccess(operation, response) then
             return nil, self:createError(operation, typeRegistry, request, response)
         end
         const builder = operation:outputBuilder()
-        const value, problem = self.bindings:deserializeResponse(operation:outputSchema(), response, self:payloadCodec(), builder)
+        const problem = self:httpBinding():responseDeserializer()
+            :payloadCodec(self:payloadCodec())
+            :payloadMediaType(self:payloadMediaType())
+            :outputShapeBuilder(builder)
+            :response(response)
+            :deserialize()
         if problem ~= nil then
             const requestId = self:errorDeserializer().requestIdHeader
             response:close()
@@ -87,7 +73,7 @@ export interface HttpBindingClientProtocol is HttpClientProtocol
                 requestId = response.headers:get(requestId ?? "x-amzn-requestid"), parseError = problem
             )
         end
-        return value, nil
+        return builder:errorCorrection():build(), nil
     end
 
     --- Turns a non-success response into a ProtocolFailure through the
@@ -97,15 +83,29 @@ export interface HttpBindingClientProtocol is HttpClientProtocol
     end
 end
 
---- The KnownErrorFactory over the HTTP binding code: it reads the error's
---- headers, status and body through bindings with codec, as smithy-java's
---- HttpBindingErrorFactory reads them through HttpBinding. Immutable.
+--- The KnownErrorFactory over an HttpBinding: it reads the error's headers,
+--- status and body with codec through the binding's ResponseDeserializer, as
+--- smithy-java's HttpBindingErrorFactory. Immutable.
 export record HttpBindingErrorFactory is KnownErrorFactory
-    @readonly bindings: HttpBindingFactory
+    @private httpBinding: HttpBinding
 
-    --- Calls bindings:deserializeResponse(builder:schema(), response, codec,
-    --- builder) and returns its value.
+    --- Reads through httpBinding, or through a new HttpBinding when nil, as
+    --- smithy-java's two constructors do.
+    constructor(self, httpBinding: HttpBinding?)
+        self.httpBinding = httpBinding ?? HttpBinding()
+    end
+
+    --- Reads the response into builder with codec, then returns the error
+    --- its error-corrected builder builds.
     function createError(self, codec: Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?)
-        return self.bindings:deserializeResponse(builder:schema(), response, codec, builder)
+        const problem = self.httpBinding:responseDeserializer()
+            :payloadCodec(codec)
+            :errorShapeBuilder(builder)
+            :response(response)
+            :deserialize()
+        if problem ~= nil then
+            return nil, problem
+        end
+        return builder:errorCorrection():build(), nil
     end
 end

@@ -216,63 +216,10 @@ local function text(body: http.HttpBody): string
     return ""
 end
 
--- A stand-in for smithy.binding: body members go to the codec; members with
--- an HTTP location do not. A response is read into the builder when one is
--- given, as a binding fills the output or error builder.
-local record Bindings is binding.HttpBindingFactory
-    function serializeRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, json: codec.Codec, _: endpoints.Endpoint): (http.HttpRequest?, client.ProtocolError?)
-        const value = input as schema.Document
-        const target = operation:inputSchema()
-        const body: {[string]: schema.Document} = {}
-        local present = false
-        for _, name in ipairs(value:getMemberNames()) do
-            const member = target:member(name) as schema.MemberSchema
-            if not member.traits:has("smithy.api#httpHeader") then
-                body[name] = value:getMember(name) as schema.Document
-                present = true
-            end
-        end
-        const builder = http.HttpRequestBuilder("POST", io.URI.of("https://relative.invalid") as io.URI)
-        builder:setPath("/items")
-        if present then
-            const serializer = json:createSerializer()
-            schema.Document.ofStruct(target, body):serializeContents(serializer)
-            builder:setBody(http.ByteBody(serializer:output()))
-        end
-        return builder:build(), nil
-    end
-
-    function deserializeResponse(self, target: schema.Schema, response: http.HttpResponse, json: codec.Codec, builder: schema.ShapeBuilder<any>?): (any?, client.ProtocolError?)
-        const body = text(response.body)
-        if builder ~= nil then
-            const into = builder as schema.ShapeBuilder<any>
-            if body == "" then
-                return into:errorCorrection():build(), nil
-            end
-            const d = json:createDeserializer(body)
-            into:deserialize(d)
-            if d:failure() ~= nil then
-                return nil, client.ProtocolError(reason = "body does not parse", cause = d:failure())
-            end
-            return into:errorCorrection():build(), nil
-        end
-        if body == "" then
-            -- An empty body has no members, as a binding treats it.
-            return schema.Document.ofStruct(target, {}), nil
-        end
-        const d = json:createDeserializer(body)
-        const raw = d:readDocument()
-        if d:failure() ~= nil then
-            return nil, client.ProtocolError(reason = "body does not parse", cause = d:failure())
-        end
-        return schema.Value.construct(target, raw, schema.ValueLimits()), nil
-    end
-end
-
 local function restjson1(): (aws.RestJsonClientProtocol, TestOperation, schema.TypeRegistry)
     const loaded, built = loadModel()
     const operation = loadedOperation(loaded, built)
-    return aws.RestJsonClientProtocol(id(SERVICE), codec.JsonCodec.new(codec.JsonSettings()), Bindings(), nil), operation, operation:errorRegistry()
+    return aws.RestJsonClientProtocol(id(SERVICE), codec.JsonCodec.new(codec.JsonSettings()), nil), operation, operation:errorRegistry()
 end
 
 local function response(status: integer, headers: {{string}}, body: string): http.HttpResponse
@@ -415,7 +362,7 @@ function suite.testLoadedAndGeneratedOperationsAgree(): nil
     end
     test.eq(loadedOp:errorRegistry():contains(id("a#Output")), false)
     -- A service-level error gives the same failure code and schema.
-    const rj = aws.RestJsonClientProtocol(id(SERVICE), codec.JsonCodec.new(codec.JsonSettings()), Bindings(), nil)
+    const rj = aws.RestJsonClientProtocol(id(SERVICE), codec.JsonCodec.new(codec.JsonSettings()), nil)
     local _, fromLoaded = rj:deserializeResponse(loadedOp, loadedOp:errorRegistry(), request(),
         response(503, {{"X-Amzn-Errortype", "Throttled"}}, `{"message":"slow"}`))
     local _, fromGenerated = rj:deserializeResponse(generatedOp, generatedOp:errorRegistry(), request(),

@@ -1,8 +1,8 @@
 --[[
 A test-only OperationInvoker for the oracle: a DynamicClient over the case's
-model, with the landed restJson1 protocol over the body-only binding,
+model, with the landed restJson1 protocol over smithy.binding's HttpBinding,
 sending through a forwarding transport that lends the transport the runner
-owns. smithy.conformance imports no client package, so the binding lives
+owns. smithy.conformance imports no client package, so the invoker lives
 here, and no production code imports it.
 
 Until the SigV4 leaf lands, the segment corpus's aws.auth#sigv4 scheme is a
@@ -22,7 +22,6 @@ const dynamic = require("smithy.dynamic")
 const conformance = require("smithy.conformance")
 const {type ProtocolTestCorpus} = require("smithy.conformance.corpus")
 const {type OperationInvoker, type InvocationRequest, type InvocationOutcome} = require("smithy.conformance.runner")
-const binding = require("oraclehelpers.binding")
 
 const RESTJSON1 = "aws.protocols#restJson1"
 const SIGV4 = "aws.auth#sigv4"
@@ -157,11 +156,66 @@ local function outcomeOf(failure: client.SdkError): InvocationOutcome
     ))
 end
 
+-- A placeholder value for a label of kind, or nil for a kind that has none.
+local function placeholder(kind: model.ShapeKind): schema.Document?
+    if kind == "string" or kind == "enum" then
+        return schema.Document.of("label")
+    elseif kind == "boolean" then
+        return schema.Document.of(true)
+    elseif kind == "byte" or kind == "short" or kind == "integer" or kind == "intEnum" or kind == "long" then
+        return schema.Document.of(1)
+    end
+    return nil
+end
+
+-- The input a case calls with. A response or error case carries no input, so
+-- the runner calls with an empty one, and the HTTP binding refuses a call
+-- whose required label is missing or empty, as smithy-java's PathSerializer
+-- does (PathSerializer.java lines 138-160). This gives each missing required
+-- label a placeholder, so the request the case ignores still serializes.
+-- smithy-java's harness error-corrects the empty input instead
+-- (HttpClientResponseProtocolTestProvider.java line 104), which its own
+-- serializer would refuse for an empty label; a label a case sets is kept as
+-- it is.
+local function withLabels(input: schema.Document): schema.Document
+    const target = input:schema()
+    if target == nil then
+        return input
+    end
+    const added: {[string]: schema.Document} = {}
+    local any = false
+    for _, member in ipairs((target as schema.Schema).members) do
+        if member.required and member.traits:has("smithy.api#httpLabel") and input:getMember(member.name) == nil then
+            const value = placeholder(member.kind)
+            if value ~= nil then
+                added[member.name] = value as schema.Document
+                any = true
+            end
+        end
+    end
+    -- An input that needs no placeholder is passed as it is, so an explicit
+    -- null member keeps its place.
+    if not any then
+        return input
+    end
+    const members: {[string]: schema.Document} = {}
+    for _, name in ipairs(input:getMemberNames()) do
+        const item = input:getMember(name)
+        if item ~= nil then
+            members[name] = item as schema.Document
+        end
+    end
+    for name, value in pairs(added) do
+        members[name] = value
+    end
+    return schema.Document.ofStruct(target as schema.Schema, members)
+end
+
 -- Calls the operation on a created client and closes it, whichever way the
 -- call ends. A refused create raises, as the runner reports as ERROR.
 local function run(takes made: dynamic.DynamicClient?, refused: client.SdkError?, request: InvocationRequest): InvocationOutcome
     if made ~= nil then
-        const output, failure = made:call(request.operation.name, request.input)
+        const output, failure = made:call(request.operation.name, withLabels(request.input))
         made:close()
         if failure ~= nil then
             return outcomeOf(failure as client.SdkError)
@@ -177,7 +231,7 @@ end
 export function invokerFor(corpus: ProtocolTestCorpus): OperationInvoker
     const entries: {[string]: function(service: model.ShapeId): client.ClientProtocol} = {
         [RESTJSON1] = function(service: model.ShapeId): client.ClientProtocol
-            return aws.RestJsonClientProtocol(service, codec.JsonCodec.new(codec.JsonSettings()), binding.BodyOnlyBinding(loaded = corpus.model), nil)
+            return aws.RestJsonClientProtocol(service, codec.JsonCodec.new(codec.JsonSettings()), nil)
         end,
     }
     const protocols = client.ProtocolRegistry(entries)

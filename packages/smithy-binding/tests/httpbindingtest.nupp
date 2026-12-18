@@ -1,0 +1,428 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const endpoints = require("smithy.endpoints")
+const codec = require("smithy.codec")
+const client = require("smithy.client")
+const binding = require("smithy.binding")
+local suite = {}
+
+const SERVICE = "a#Service"
+const SECRET = "SECRET-VALUE-7c1e"
+
+-- The shapes the cases use. a#Get routes a label, a literal and a modeled
+-- query, two headers and the body members; a#Put has a body only. Each of
+-- a#Prefix, a#Params, a#Payload, a#Code, a#Tags and a#Files is a shape with
+-- a binding outside the slice, one member each.
+const MODEL = `{"smithy":"2.0","shapes":{`
+    .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Get"},{"target":"a#Put"},{"target":"a#Prefix"},{"target":"a#Params"},{"target":"a#Payload"},{"target":"a#Code"},{"target":"a#Tags"},{"target":"a#Files"},{"target":"a#Sized"}]},`
+    .. `"a#Get":{"type":"operation","input":{"target":"a#GetInput"},"output":{"target":"a#GetOutput"},"errors":[{"target":"a#Missing"}],"traits":{"smithy.api#http":{"method":"GET","uri":"/things/{id}?fixed=1"}}},`
+    .. `"a#GetInput":{"type":"structure","members":{`
+    .. `"id":{"target":"smithy.api#String","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},`
+    .. `"version":{"target":"smithy.api#Integer","traits":{"smithy.api#httpQuery":"version"}},`
+    .. `"ratio":{"target":"smithy.api#Double","traits":{"smithy.api#httpQuery":"ratio"}},`
+    .. `"filter":{"target":"smithy.api#String","traits":{"smithy.api#httpQuery":"filter"}},`
+    .. `"token":{"target":"smithy.api#String","traits":{"smithy.api#httpHeader":"X-Token"}},`
+    .. `"enabled":{"target":"smithy.api#Boolean","traits":{"smithy.api#httpHeader":"X-Enabled"}},`
+    .. `"name":{"target":"smithy.api#String"},`
+    .. `"count":{"target":"smithy.api#Integer"}}},`
+    .. `"a#GetOutput":{"type":"structure","members":{`
+    .. `"etag":{"target":"smithy.api#String","traits":{"smithy.api#httpHeader":"ETag"}},`
+    .. `"total":{"target":"smithy.api#Long","traits":{"smithy.api#httpHeader":"X-Total"}},`
+    .. `"flag":{"target":"smithy.api#Boolean","traits":{"smithy.api#httpHeader":"X-Flag"}},`
+    .. `"ratio":{"target":"smithy.api#Double","traits":{"smithy.api#httpHeader":"X-Ratio"}},`
+    .. `"result":{"target":"smithy.api#String"}}},`
+    .. `"a#Missing":{"type":"structure","members":{"message":{"target":"smithy.api#String"},"hint":{"target":"smithy.api#String","traits":{"smithy.api#httpHeader":"X-Hint"}}},"traits":{"smithy.api#error":"client"}},`
+    .. `"a#Put":{"type":"operation","input":{"target":"a#PutInput"},"output":{"target":"a#PutInput"},"traits":{"smithy.api#http":{"method":"POST","uri":"/things"}}},`
+    .. `"a#PutInput":{"type":"structure","members":{"name":{"target":"smithy.api#String"}}},`
+    .. `"a#Prefix":{"type":"operation","input":{"target":"a#PrefixShape"},"output":{"target":"a#PrefixShape"},"traits":{"smithy.api#http":{"method":"POST","uri":"/prefix"}}},`
+    .. `"a#PrefixShape":{"type":"structure","members":{"meta":{"target":"a#Strings","traits":{"smithy.api#httpPrefixHeaders":"x-meta-"}}}},`
+    .. `"a#Params":{"type":"operation","input":{"target":"a#ParamsShape"},"output":{"target":"a#ParamsShape"},"traits":{"smithy.api#http":{"method":"GET","uri":"/params"}}},`
+    .. `"a#ParamsShape":{"type":"structure","members":{"extra":{"target":"a#Strings","traits":{"smithy.api#httpQueryParams":{}}}}},`
+    .. `"a#Payload":{"type":"operation","input":{"target":"a#PayloadShape"},"output":{"target":"a#PayloadShape"},"traits":{"smithy.api#http":{"method":"POST","uri":"/payload"}}},`
+    .. `"a#PayloadShape":{"type":"structure","members":{"data":{"target":"smithy.api#String","traits":{"smithy.api#httpPayload":{}}}}},`
+    .. `"a#Code":{"type":"operation","input":{"target":"a#CodeShape"},"output":{"target":"a#CodeShape"},"traits":{"smithy.api#http":{"method":"POST","uri":"/code"}}},`
+    .. `"a#CodeShape":{"type":"structure","members":{"status":{"target":"smithy.api#Integer","traits":{"smithy.api#httpResponseCode":{}}}}},`
+    .. `"a#Tags":{"type":"operation","input":{"target":"a#TagsShape"},"output":{"target":"a#TagsShape"},"traits":{"smithy.api#http":{"method":"POST","uri":"/tags"}}},`
+    .. `"a#TagsShape":{"type":"structure","members":{"tags":{"target":"a#StringList","traits":{"smithy.api#httpHeader":"X-Tags"}}}},`
+    .. `"a#Files":{"type":"operation","input":{"target":"a#FilesShape"},"output":{"target":"a#FilesShape"},"traits":{"smithy.api#http":{"method":"GET","uri":"/files/{path+}"}}},`
+    .. `"a#FilesShape":{"type":"structure","members":{"path":{"target":"smithy.api#String","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}}}},`
+    .. `"a#Sized":{"type":"operation","input":{"target":"a#SizedShape"},"output":{"target":"a#SizedShape"},"traits":{"smithy.api#http":{"method":"POST","uri":"/sized"}}},`
+    .. `"a#SizedShape":{"type":"structure","members":{"length":{"target":"smithy.api#String","traits":{"smithy.api#httpHeader":"Content-Length"}},"name":{"target":"smithy.api#String"}}},`
+    .. `"a#Strings":{"type":"map","key":{"target":"smithy.api#String"},"value":{"target":"smithy.api#String"}},`
+    .. `"a#StringList":{"type":"list","member":{"target":"smithy.api#String"}}}}`
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+local record Service is schema.ApiService
+    @readonly shape: schema.Schema
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+end
+
+-- A test-only ApiOperation over the registry's schemas.
+local record Operation is schema.ApiOperation
+    @readonly operation: schema.OperationSchema
+    @readonly own: schema.Schema
+    @readonly owner: schema.Schema
+
+    function schema(self): schema.Schema
+        return self.own
+    end
+
+    function inputSchema(self): schema.Schema
+        return self.operation.input
+    end
+
+    function outputSchema(self): schema.Schema
+        return self.operation.output
+    end
+
+    function errorSchemas(self): {schema.Schema}
+        return self.operation.errors
+    end
+
+    function errorRegistry(self): schema.TypeRegistry
+        return schema.TypeRegistry.builder():build()
+    end
+
+    function effectiveAuthSchemes(self): {model.ShapeId}
+        return {}
+    end
+
+    function service(self): schema.ApiService
+        return Service(shape = self.owner)
+    end
+
+    function inputBuilder(self): schema.ShapeBuilder<any>
+        return schema.SchemaGuidedDocumentBuilder(self.operation.input, id(SERVICE))
+    end
+
+    function outputBuilder(self): schema.ShapeBuilder<any>
+        return schema.SchemaGuidedDocumentBuilder(self.operation.output, id(SERVICE))
+    end
+end
+
+local registry: schema.SchemaRegistry? = nil
+
+local function registryOf(): schema.SchemaRegistry
+    if registry == nil then
+        const loaded = model.ModelAssembler.create(model.LoadOptions(service = id(SERVICE), declaredRoots = {}, limits = model.LoadLimits.defaults()))
+            :addUnparsedModel("httpbindingtest.json", MODEL):assemble():unwrap()
+        registry = schema.SchemaRegistry.fromModel(loaded) as schema.SchemaRegistry
+    end
+    return registry as schema.SchemaRegistry
+end
+
+local function operation(name: string): Operation
+    const built = registryOf()
+    return Operation(
+        operation = built:operation(id(`a#${name}`)) as schema.OperationSchema, own = built:get(id(`a#${name}`)) as schema.Schema,
+        owner = built:get(id(SERVICE)) as schema.Schema
+    )
+end
+
+local function json(): codec.Codec
+    return codec.JsonCodec.new(codec.JsonSettings())
+end
+
+-- A serializer over the named operation with every setting but the value.
+local function serializer(name: string, omitEmpty: boolean?): binding.RequestSerializer
+    return binding.HttpBinding():requestSerializer()
+        :operation(operation(name))
+        :payloadCodec(json())
+        :payloadMediaType("application/json")
+        :endpoint(endpoints.Endpoint(url = "https://slice.example", headers = {}, properties = {}))
+        :omitEmptyPayload(omitEmpty ?? true)
+end
+
+local function doc(name: string, members: {[string]: schema.Document}): schema.Document
+    const input = operation(name):inputSchema()
+    return schema.Document.ofStruct(input, members)
+end
+
+local function text(body: http.HttpBody): string
+    if body is http.ByteBody then
+        const reader = body:reader()
+        const read = reader:read(body:length()) ?? ""
+        reader:close()
+        return read
+    end
+    return ""
+end
+
+local function request(name: string, members: {[string]: schema.Document}, omitEmpty: boolean?): (http.HttpRequest?, client.ProtocolError?)
+    return serializer(name, omitEmpty):shapeValue(doc(name, members)):serializeRequest()
+end
+
+local function refused(name: string, members: {[string]: schema.Document}): any
+    const built, problem = request(name, members)
+    test.eq(built, nil)
+    return problem
+end
+
+function suite.testRoutesLabelQueryHeadersAndBody(): nil
+    const made, problem = request("Get", {
+        id = schema.Document.of("a b"), version = schema.Document.of(3), ratio = schema.Document.of(0.5),
+        token = schema.Document.of("tok"), enabled = schema.Document.of(true),
+        name = schema.Document.of("n"), count = schema.Document.of(2),
+    })
+    test.eq(problem, nil)
+    const built = made as http.HttpRequest
+    test.eq(built.method, "GET")
+    test.eq(built.uri:path(), "/things/a%20b")
+    test.eq(built.uri:host(), "slice.example")
+    -- The literal query of the pattern, then the members in declaration order.
+    test.eq(built.uri:query(), "fixed=1&version=3&ratio=0.5")
+    test.eq(built.headers:get("x-token"), "tok")
+    test.eq(built.headers:get("x-enabled"), "true")
+    test.eq(built.headers:get("content-type"), "application/json")
+    test.eq(text(built.body), `{"name":"n","count":2}`)
+end
+
+function suite.testEncodesALabelAndAQueryValue(): nil
+    const made = request("Get", {id = schema.Document.of("a/b c?d#\195\169"), filter = schema.Document.of("x&y=z")}) as http.HttpRequest
+    test.eq(made.uri:path(), "/things/a%2Fb%20c%3Fd%23%C3%A9")
+    test.eq(made.uri:query(), "fixed=1&filter=x%26y%3Dz")
+    test.eq(made.headers:get("content-type"), nil)
+end
+
+function suite.testAMissingRequiredLabelNamesTheMember(): nil
+    const problem = refused("Get", {name = schema.Document.of("n")})
+    test.eq(problem.member, "id")
+    test.eq(problem.reason, "a required label is missing")
+end
+
+function suite.testAnEmptyLabelValueIsRefusedLikeAMissingOne(): nil
+    -- smithy-java's PathSerializer emptyLabel refuses an empty string too.
+    const problem = refused("Get", {id = schema.Document.of("")})
+    test.eq(problem.member, "id")
+    test.eq(problem.reason, "a label is empty")
+    -- An empty label with other members written is refused the same way.
+    const withOthers = refused("Get", {name = schema.Document.of("n"), id = schema.Document.of("")})
+    test.eq(withOthers.member, "id")
+    -- A label of one character is not empty.
+    const one = request("Get", {id = schema.Document.of("x")}) as http.HttpRequest
+    test.eq(one.uri:path(), "/things/x")
+end
+
+function suite.testABodyOfKnownLengthSetsContentLength(): nil
+    const body = request("Put", {name = schema.Document.of("n")}) as http.HttpRequest
+    test.eq(text(body.body), `{"name":"n"}`)
+    test.eq(body.headers:get("content-length"), "12")
+    -- No body, no Content-Length.
+    const none = request("Put", {}) as http.HttpRequest
+    test.eq(none.headers:get("content-length"), nil)
+    -- The known length replaces a modeled Content-Length, once.
+    const modeled = request("Sized", {length = schema.Document.of("999"), name = schema.Document.of("n")}) as http.HttpRequest
+    test.eq(#modeled.headers:all("content-length"), 1)
+    test.eq(modeled.headers:all("content-length")[1], "12")
+    -- A modeled Content-Length with no body is kept.
+    const kept = request("Sized", {length = schema.Document.of("7")}) as http.HttpRequest
+    test.eq(#kept.headers:all("content-length"), 1)
+    test.eq(kept.headers:all("content-length")[1], "7")
+end
+
+function suite.testAMemberOutsideTheSliceIsRefusedNotDropped(): nil
+    const prefix = refused("Prefix", {meta = schema.Document.of({a = SECRET})})
+    test.eq(prefix.member, "meta")
+    const params = refused("Params", {extra = schema.Document.of({a = SECRET})})
+    test.eq(params.member, "extra")
+    const payload = refused("Payload", {data = schema.Document.of(SECRET)})
+    test.eq(payload.member, "data")
+    const tags = refused("Tags", {tags = schema.Document.of({SECRET})})
+    test.eq(tags.member, "tags")
+    const greedy = refused("Files", {path = schema.Document.of(SECRET)})
+    test.eq(greedy.member, "path")
+    test.eq(greedy.reason, "a greedy label is outside the slice")
+    -- No reason holds the value the caller gave.
+    for _, problem in ipairs({prefix, params, payload, tags, greedy}) do
+        test.eq((problem.reason as string):find(SECRET, 1, true), nil)
+    end
+end
+
+function suite.testTheContentTypeFollowsTheBodyAndOmitEmptyPayload(): nil
+    -- No body and the payload omitted: no Content-Type and no body.
+    const none = request("Put", {}, true) as http.HttpRequest
+    test.eq(none.headers:get("content-type"), nil)
+    test.eq(text(none.body), "")
+    -- No body and the payload kept: Content-Type, still no body.
+    const empty = request("Put", {}, false) as http.HttpRequest
+    test.eq(empty.headers:get("content-type"), "application/json")
+    test.eq(text(empty.body), "")
+    -- A body always has it.
+    const body = request("Put", {name = schema.Document.of("n")}, true) as http.HttpRequest
+    test.eq(body.headers:get("content-type"), "application/json")
+    test.eq(text(body.body), `{"name":"n"}`)
+end
+
+function suite.testASetterLeavesItsReceiverUnchanged(): nil
+    const base = binding.HttpBinding():requestSerializer():operation(operation("Put")):payloadCodec(json()):shapeValue(doc("Put", {name = schema.Document.of("n")}))
+    const typed = base:payloadMediaType("application/x-test")
+    test.eq((typed:serializeRequest() as http.HttpRequest).headers:get("content-type"), "application/x-test")
+    -- The receiver kept its own settings: it has no media type, so no header.
+    test.eq((base:serializeRequest() as http.HttpRequest).headers:get("content-type"), nil)
+    const other = typed:omitEmptyPayload(true)
+    test.eq(other ~= typed, true)
+    test.eq((typed:serializeRequest() as http.HttpRequest).headers:get("content-type"), "application/x-test")
+end
+
+function suite.testTheEndpointIsJoinedAndAPathOnlyEndpointStaysRelative(): nil
+    const base = serializer("Put"):shapeValue(doc("Put", {}))
+    const joined = base:endpoint(endpoints.Endpoint(url = "https://h.example/base", headers = {}, properties = {})):serializeRequest() as http.HttpRequest
+    test.eq(joined.uri:host(), "h.example")
+    test.eq(joined.uri:path(), "/base/things")
+    -- The pipeline's unresolved endpoint is "/": the path is the operation's.
+    const unresolved = base:endpoint(endpoints.Endpoint(url = "/", headers = {}, properties = {})):serializeRequest() as http.HttpRequest
+    test.eq(unresolved.uri:path(), "/things")
+    const bad = base:endpoint(endpoints.Endpoint(url = "not a url", headers = {}, properties = {})):serializeRequest()
+    test.eq(bad, nil)
+end
+
+function suite.testAnIncompleteSerializerIsAProblem(): nil
+    const empty = binding.HttpBinding():requestSerializer()
+    local _, noOperation = empty:serializeRequest()
+    test.eq(noOperation?.reason, "the serializer has no operation")
+    local _, noCodec = empty:operation(operation("Put")):serializeRequest()
+    test.eq(noCodec?.reason, "the serializer has no payload codec")
+    local _, noValue = empty:operation(operation("Put")):payloadCodec(json()):serializeRequest()
+    test.eq(noValue?.reason, "the serializer has no shape value")
+end
+
+local function response(status: integer, headers: {{string}}, body: string): http.HttpResponse
+    return http.HttpResponse(
+        status = status, headers = http.Headers.of(headers) as http.Headers,
+        body = #body > 0 and http.ByteBody(body) or http.EmptyBody.instance(), transfer = http.TransferState.notSent()
+    )
+end
+
+-- Reads one response into the named operation's output.
+local function readOutput(reply: http.HttpResponse, mediaType: string?): (schema.Document, client.ProtocolError?)
+    const builder = operation("Get"):outputBuilder()
+    local reader = binding.HttpBinding():responseDeserializer():payloadCodec(json())
+    if mediaType ~= nil then
+        reader = reader:payloadMediaType(mediaType as string)
+    end
+    const problem = reader:outputShapeBuilder(builder):response(reply):deserialize()
+    return builder:build() as schema.Document, problem
+end
+
+local function member(value: schema.Document, name: string): schema.Document?
+    return value:getMember(name)
+end
+
+function suite.testReadsHeaderMembersAndBodyMembers(): nil
+    const reply = response(200, {{"Content-Type", "application/json"}, {"ETag", "abc"}, {"X-Total", "9007199254740993"}, {"X-Flag", "true"}, {"X-Ratio", "2.5"}}, `{"result":"ok"}`)
+    const value, problem = readOutput(reply, "application/json")
+    test.eq(problem, nil)
+    test.eq((member(value, "etag") as schema.Document):asString(), "abc")
+    test.eq((member(value, "total") as schema.Document):asLong(), 9007199254740993)
+    test.eq((member(value, "flag") as schema.Document):asBoolean(), true)
+    test.eq((member(value, "ratio") as schema.Document):asDouble(), 2.5)
+    test.eq((member(value, "result") as schema.Document):asString(), "ok")
+    -- The reader leaves the response open.
+    test.eq(reply:isDisposed(), false)
+    reply:close()
+end
+
+function suite.testAnEmptyBodyReadsOnlyTheHeaders(): nil
+    const reply = response(204, {{"ETag", "abc"}}, "")
+    const value, problem = readOutput(reply, "application/json")
+    reply:close()
+    test.eq(problem, nil)
+    test.eq((member(value, "etag") as schema.Document):asString(), "abc")
+    test.eq(member(value, "result"), nil)
+end
+
+function suite.testAHeaderBoundMemberIsNotReadFromTheBody(): nil
+    const reply = response(200, {{"Content-Type", "application/json"}, {"ETag", "from-header"}}, `{"etag":"from-body","result":"ok"}`)
+    const value, problem = readOutput(reply, "application/json")
+    reply:close()
+    test.eq(problem, nil)
+    test.eq((member(value, "etag") as schema.Document):asString(), "from-header")
+    test.eq((member(value, "result") as schema.Document):asString(), "ok")
+end
+
+function suite.testTheMediaTypeIsCheckedWithoutCaseAndAllowsParameters(): nil
+    const wrong = response(200, {{"Content-Type", "text/plain"}}, `{"result":"ok"}`)
+    local _, mismatch = readOutput(wrong, "application/json")
+    wrong:close()
+    test.eq(mismatch?.reason, "the response Content-Type is not the protocol's")
+    test.eq((mismatch?.reason as string):find("text/plain", 1, true), nil)
+    -- A prefix that is not followed by a parameter or a space is a mismatch.
+    const longer = response(200, {{"Content-Type", "application/jsonx"}}, `{"result":"ok"}`)
+    local _, prefix = readOutput(longer, "application/json")
+    longer:close()
+    test.eq(prefix ~= nil, true)
+    const params = response(200, {{"Content-Type", "Application/JSON; charset=utf-8"}}, `{"result":"ok"}`)
+    local _, accepted = readOutput(params, "application/json")
+    params:close()
+    test.eq(accepted, nil)
+    -- No Content-Type is accepted, as is any when no media type is set.
+    const none = response(200, {}, `{"result":"ok"}`)
+    local _, missing = readOutput(none, "application/json")
+    none:close()
+    test.eq(missing, nil)
+    const unchecked = response(200, {{"Content-Type", "text/plain"}}, `{"result":"ok"}`)
+    local _, free = readOutput(unchecked, nil)
+    unchecked:close()
+    test.eq(free, nil)
+end
+
+function suite.testABodyThatDoesNotParseIsAProblem(): nil
+    const reply = response(200, {{"Content-Type", "application/json"}}, `{"result":`)
+    local _, problem = readOutput(reply, "application/json")
+    reply:close()
+    test.eq(problem?.reason, "the response body does not parse")
+    test.eq(problem?.cause ~= nil, true)
+end
+
+function suite.testAHeaderValueThatDoesNotParseNamesTheMemberNotTheValue(): nil
+    const reply = response(200, {{"X-Total", SECRET}}, "")
+    local _, problem = readOutput(reply, nil)
+    reply:close()
+    test.eq(problem?.member, "total")
+    test.eq((problem?.reason as string):find(SECRET, 1, true), nil)
+    const flag = response(200, {{"X-Flag", "yes"}}, "")
+    local _, bad = readOutput(flag, nil)
+    flag:close()
+    test.eq(bad?.member, "flag")
+end
+
+function suite.testAnOutputWithAMemberOutsideTheSliceIsRefused(): nil
+    for _, name in ipairs({"Prefix", "Code", "Payload", "Tags"}) do
+        const builder = operation(name):outputBuilder()
+        const reply = response(200, {{"X-Tags", "a"}}, "")
+        const problem = binding.HttpBinding():responseDeserializer():payloadCodec(json())
+            :outputShapeBuilder(builder):response(reply):deserialize()
+        reply:close()
+        test.eq(problem ~= nil, true, name)
+        test.eq(problem?.reason, name == "Tags" and "the response does not read into the shape" or "the member has a binding outside the slice", name)
+    end
+end
+
+function suite.testReadsAnErrorThroughItsBuilder(): nil
+    const target = registryOf():get(id("a#Missing")) as schema.Schema
+    const builder = schema.SchemaGuidedDocumentBuilder(target, id(SERVICE))
+    const reply = response(404, {{"X-Hint", "try again"}}, `{"message":"gone"}`)
+    const problem = binding.HttpBinding():responseDeserializer():payloadCodec(json()):errorShapeBuilder(builder):response(reply):deserialize()
+    reply:close()
+    test.eq(problem, nil)
+    const value = builder:build() as schema.Document
+    test.eq((member(value, "message") as schema.Document):asString(), "gone")
+    test.eq((member(value, "hint") as schema.Document):asString(), "try again")
+end
+
+function suite.testAnIncompleteDeserializerIsAProblem(): nil
+    const reader = binding.HttpBinding():responseDeserializer()
+    test.eq(reader:deserialize()?.reason, "the deserializer has no output or error builder")
+    const builder = operation("Get"):outputBuilder()
+    test.eq(reader:outputShapeBuilder(builder):deserialize()?.reason, "the deserializer has no response")
+end
+
+return suite

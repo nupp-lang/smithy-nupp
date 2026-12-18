@@ -7,6 +7,13 @@ payload codec. They replace the HttpBindingFactory seam;
 HttpBindingClientProtocol and HttpBindingErrorFactory hold one HttpBinding.
 Each setter returns a new value, so a serializer or deserializer is never
 changed after it is shared.
+
+The slice routes smithy.api#http, httpLabel, httpQuery and httpHeader
+members of scalar types and every other member through the codec. A member
+with httpPrefixHeaders, httpQueryParams, httpPayload or httpResponseCode, a
+list, map, structure, blob, timestamp or document in a label, query or
+header, or a greedy label is outside the slice: it is a ProtocolError naming
+the member, never a silent drop. Every ProtocolError reason is a fixed text.
 ]]
 module smithy.binding.httpbinding
 
@@ -14,7 +21,344 @@ const schema = require("smithy.schema")
 const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
 const {type Codec} = require("smithy.codec")
+const {ProtocolError} = require("smithy.client.protocol")
 const {type ProtocolError} = require("smithy.client.protocol")
+
+const HTTP_TRAIT = "smithy.api#http"
+const LABEL_TRAIT = "smithy.api#httpLabel"
+-- The traits the slice does not route.
+const OUTSIDE_TRAITS: {string} = {
+    "smithy.api#httpPrefixHeaders", "smithy.api#httpQueryParams", "smithy.api#httpPayload", "smithy.api#httpResponseCode",
+}
+-- A response body is read up to this many bytes, the JsonSettings default.
+const MAX_BODY_BYTES = 16777216
+-- The base of a request whose endpoint is only a path, as the pipeline's
+-- unresolved endpoint "/" is: setServiceEndpoint replaces it.
+const PLACEHOLDER_BASE = "https://relative.invalid"
+
+-- How the HTTP binding traits place one member.
+local record Placement
+    @readonly kind: "label" | "query" | "header" | "outside" | "body"
+    -- The wire name of a query or header member; empty otherwise.
+    @readonly wire: string
+end
+
+local function placementOf(member: schema.Schema): Placement
+    const traits = member.traits
+    for _, trait in ipairs(OUTSIDE_TRAITS) do
+        if traits:has(trait) then
+            return Placement(kind = "outside", wire = "")
+        end
+    end
+    if traits:has(LABEL_TRAIT) then
+        return Placement(kind = "label", wire = "")
+    end
+    const query = member:getTrait(schema.TraitKeys.httpQuery)
+    if query ~= nil then
+        return Placement(kind = "query", wire = query as string)
+    end
+    const header = member:getTrait(schema.TraitKeys.httpHeader)
+    if header ~= nil then
+        return Placement(kind = "header", wire = header as string)
+    end
+    return Placement(kind = "body", wire = "")
+end
+
+local function memberName(member: schema.Schema): string
+    if member is schema.MemberSchema then
+        return member.name
+    end
+    return member.id:tostring()
+end
+
+-- RFC 3986: unreserved bytes stay, everything else is percent-encoded.
+local function encode(text: string): string
+    return (text:gsub("[^%w%-%._~]", function(c: string): string
+        return string.format("%%%02X", c:byte())
+    end))
+end
+
+local function joinpath(base: string, path: string): string
+    local prefix = base
+    while prefix:sub(-1) == "/" do
+        prefix = prefix:sub(1, -2)
+    end
+    if path == "" then
+        return prefix == "" and "/" or prefix
+    end
+    return prefix .. (path:sub(1, 1) == "/" and path or "/" .. path)
+end
+
+-- The text of a number: the shortest of 15 to 17 significant digits that
+-- reads back as the same number, with Smithy's NaN and Infinity names.
+local function numberText(value: number): string
+    if value ~= value then
+        return "NaN"
+    elseif value == math.huge then
+        return "Infinity"
+    elseif value == -math.huge then
+        return "-Infinity"
+    end
+    for digits = 15, 17 do
+        const text = string.format(`%.${digits}g`, value)
+        if tonumber(text) == value then
+            return text
+        end
+    end
+    return string.format("%.17g", value)
+end
+
+local function copy(values: {[string]: any}, key: string, value: any): {[string]: any}
+    const out: {[string]: any} = {}
+    for k, v in pairs(values) do
+        out[k] = v
+    end
+    out[key] = value
+    return out
+end
+
+-- The structure the codec writes for the body: the recorded writes of the
+-- members that have no binding, in the order the value made them.
+local record BodyStruct is schema.SerializableStruct
+    @readonly shape: schema.Schema
+    @readonly writes: {function(serializer: schema.ShapeSerializer): nil}
+
+    function schema(self): schema.Schema
+        return self.shape
+    end
+
+    function serializeMembers(self, serializer: schema.ShapeSerializer): nil
+        for _, write in ipairs(self.writes) do
+            write(serializer)
+        end
+        return nil
+    end
+end
+
+-- Receives the members of the input value and places each by its binding
+-- traits: a label, a query pair or a header as text, and every other member
+-- as a recorded write for the body. It keeps the first problem it meets.
+local record Router is schema.ShapeSerializer
+    depth: integer
+    shape: schema.Schema?
+    labels: {[string]: string}
+    query: {{string}}
+    headers: {{string}}
+    body: {function(serializer: schema.ShapeSerializer): nil}
+    problem: ProtocolError?
+
+    function fail(self, reason: string, member: string?): nil
+        if self.problem == nil then
+            self.problem = ProtocolError(reason = reason, member = member)
+        end
+        return nil
+    end
+
+    -- Places one member write: text is the member's value as text, or nil
+    -- when its kind has no text form; replay writes it to a codec.
+    function place(self, member: schema.Schema, text: string?, replay: function(serializer: schema.ShapeSerializer): nil): nil
+        if self.depth == 0 then
+            return self:fail("the value is not a structure", nil)
+        end
+        const name = memberName(member)
+        const placement = placementOf(member)
+        if placement.kind == "outside" then
+            return self:fail("the member has a binding outside the slice", name)
+        elseif placement.kind == "body" then
+            self.body[#self.body + 1] = replay
+            return nil
+        elseif text == nil then
+            return self:fail("the member's type cannot be bound to a label, query or header in the slice", name)
+        elseif placement.kind == "label" then
+            self.labels[name] = text as string
+            return nil
+        elseif placement.kind == "query" then
+            self.query[#self.query + 1] = {placement.wire, text as string}
+            return nil
+        end
+        self.headers[#self.headers + 1] = {placement.wire, text as string, name}
+        return nil
+    end
+
+    function writeStruct(self, member: schema.Schema, struct: schema.SerializableStruct): nil
+        if self.depth == 0 then
+            self.depth = 1
+            self.shape = member
+            struct:serializeMembers(self)
+            return nil
+        end
+        return self:place(member, nil, function(serializer: schema.ShapeSerializer): nil
+            serializer:writeStruct(member, struct)
+            return nil
+        end)
+    end
+
+    function writeList(self, member: schema.Schema, size: integer, write: function(serializer: schema.ShapeSerializer): nil): nil
+        return self:place(member, nil, function(serializer: schema.ShapeSerializer): nil
+            serializer:writeList(member, size, write)
+            return nil
+        end)
+    end
+
+    function writeMap(self, member: schema.Schema, size: integer, write: function(serializer: schema.MapSerializer): nil): nil
+        return self:place(member, nil, function(serializer: schema.ShapeSerializer): nil
+            serializer:writeMap(member, size, write)
+            return nil
+        end)
+    end
+
+    function writeBoolean(self, member: schema.Schema, value: boolean): nil
+        return self:place(member, value and "true" or "false", function(serializer: schema.ShapeSerializer): nil
+            serializer:writeBoolean(member, value)
+            return nil
+        end)
+    end
+
+    function writeByte(self, member: schema.Schema, value: integer): nil
+        return self:place(member, string.format("%d", value), function(serializer: schema.ShapeSerializer): nil
+            serializer:writeByte(member, value)
+            return nil
+        end)
+    end
+
+    function writeShort(self, member: schema.Schema, value: integer): nil
+        return self:place(member, string.format("%d", value), function(serializer: schema.ShapeSerializer): nil
+            serializer:writeShort(member, value)
+            return nil
+        end)
+    end
+
+    function writeInteger(self, member: schema.Schema, value: integer): nil
+        return self:place(member, string.format("%d", value), function(serializer: schema.ShapeSerializer): nil
+            serializer:writeInteger(member, value)
+            return nil
+        end)
+    end
+
+    function writeLong(self, member: schema.Schema, value: integer): nil
+        return self:place(member, string.format("%d", value), function(serializer: schema.ShapeSerializer): nil
+            serializer:writeLong(member, value)
+            return nil
+        end)
+    end
+
+    function writeFloat(self, member: schema.Schema, value: number): nil
+        return self:place(member, numberText(value), function(serializer: schema.ShapeSerializer): nil
+            serializer:writeFloat(member, value)
+            return nil
+        end)
+    end
+
+    function writeDouble(self, member: schema.Schema, value: number): nil
+        return self:place(member, numberText(value), function(serializer: schema.ShapeSerializer): nil
+            serializer:writeDouble(member, value)
+            return nil
+        end)
+    end
+
+    function writeBigInteger(self, member: schema.Schema, value: string): nil
+        return self:place(member, value, function(serializer: schema.ShapeSerializer): nil
+            serializer:writeBigInteger(member, value)
+            return nil
+        end)
+    end
+
+    function writeBigDecimal(self, member: schema.Schema, value: string): nil
+        return self:place(member, value, function(serializer: schema.ShapeSerializer): nil
+            serializer:writeBigDecimal(member, value)
+            return nil
+        end)
+    end
+
+    function writeString(self, member: schema.Schema, value: string): nil
+        return self:place(member, value, function(serializer: schema.ShapeSerializer): nil
+            serializer:writeString(member, value)
+            return nil
+        end)
+    end
+
+    function writeBlob(self, member: schema.Schema, value: string): nil
+        return self:place(member, nil, function(serializer: schema.ShapeSerializer): nil
+            serializer:writeBlob(member, value)
+            return nil
+        end)
+    end
+
+    function writeTimestamp(self, member: schema.Schema, value: number): nil
+        return self:place(member, nil, function(serializer: schema.ShapeSerializer): nil
+            serializer:writeTimestamp(member, value)
+            return nil
+        end)
+    end
+
+    -- A Document value is a structure Document at the top, as a loaded
+    -- operation's input is, and writes itself as a structure.
+    function writeDocument(self, member: schema.Schema, value: schema.Document): nil
+        if self.depth == 0 then
+            value:serializeContents(self)
+            return nil
+        end
+        return self:place(member, nil, function(serializer: schema.ShapeSerializer): nil
+            serializer:writeDocument(member, value)
+            return nil
+        end)
+    end
+
+    function writeNull(self, member: schema.Schema): nil
+        if self.depth == 0 then
+            return self:fail("the value is not a structure", nil)
+        end
+        if placementOf(member).kind == "body" then
+            self.body[#self.body + 1] = function(serializer: schema.ShapeSerializer): nil
+                serializer:writeNull(member)
+                return nil
+            end
+        end
+        return nil
+    end
+end
+
+-- Expands a URI pattern: the label names it holds, each replaced by the
+-- percent-encoded value in labels, and the literal query it ends with. A
+-- greedy label, a label with no value and a label whose value is empty are
+-- each a problem naming it, as smithy-java's PathSerializer emptyLabel.
+local function expand(pattern: string, labels: {[string]: string}): (string?, {string}, ProtocolError?)
+    const mark = pattern:find("?", 1, true)
+    const path = mark ~= nil and pattern:sub(1, (mark as integer) - 1) or pattern
+    const literal: {string} = {}
+    if mark ~= nil then
+        for pair in pattern:sub((mark as integer) + 1):gmatch("[^&]+") do
+            literal[#literal + 1] = pair
+        end
+    end
+    const parts: {string} = {}
+    local at: integer = 1
+    while true do
+        const open = path:find("{", at, true)
+        if open == nil then
+            parts[#parts + 1] = path:sub(at)
+            break
+        end
+        const close = path:find("}", open as integer, true)
+        if close == nil then
+            return nil, literal, ProtocolError(reason = "the URI pattern has an unclosed label")
+        end
+        parts[#parts + 1] = path:sub(at, (open as integer) - 1)
+        const name = path:sub((open as integer) + 1, (close as integer) - 1)
+        if name:sub(-1) == "+" then
+            return nil, literal, ProtocolError(reason = "a greedy label is outside the slice", member = name:sub(1, -2))
+        end
+        const value = labels[name]
+        if value == nil then
+            return nil, literal, ProtocolError(reason = "a required label is missing", member = name)
+        elseif value == "" then
+            return nil, literal, ProtocolError(reason = "a label is empty", member = name)
+        end
+        parts[#parts + 1] = encode(value as string)
+        at = (close as integer) + 1
+    end
+    return table.concat(parts), literal, nil
+end
 
 --- Serializes one request by the HTTP binding traits, as smithy-java's
 --- RequestSerializer.
@@ -22,39 +366,33 @@ export record RequestSerializer
     @private values: {[string]: any}
 
     --- Returns a copy that serializes for operation.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function operation(self, operation: schema.ApiOperation): RequestSerializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        return RequestSerializer(values = copy(self.values, "operation", operation))
     end
 
     --- Returns a copy that writes the body with codec.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function payloadCodec(self, codec: Codec): RequestSerializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        return RequestSerializer(values = copy(self.values, "payloadCodec", codec))
     end
 
     --- Returns a copy that sets this Content-Type on a body.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function payloadMediaType(self, mediaType: string): RequestSerializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        return RequestSerializer(values = copy(self.values, "payloadMediaType", mediaType))
     end
 
     --- Returns a copy that serializes value.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function shapeValue(self, value: schema.SerializableShape): RequestSerializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        return RequestSerializer(values = copy(self.values, "shapeValue", value))
     end
 
     --- Returns a copy whose URI is relative to endpoint.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function endpoint(self, endpoint: endpoints.Endpoint): RequestSerializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        return RequestSerializer(values = copy(self.values, "endpoint", endpoint))
     end
 
     --- Returns a copy that omits Content-Type when there is no body.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function omitEmptyPayload(self, omit: boolean): RequestSerializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        return RequestSerializer(values = copy(self.values, "omitEmptyPayload", omit))
     end
 
     --- Builds the request: method and URI from the operation's
@@ -62,10 +400,453 @@ export record RequestSerializer
     --- and the other members as the body. A missing required label, or a
     --- member with a binding trait outside the segment, is a ProtocolError
     --- naming the member.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function serializeRequest(self): (http.HttpRequest?, ProtocolError?)
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        const operation = self.values.operation as schema.ApiOperation?
+        const codec = self.values.payloadCodec as Codec?
+        const value = self.values.shapeValue as schema.SerializableShape?
+        if operation == nil then
+            return nil, ProtocolError(reason = "the serializer has no operation")
+        elseif codec == nil then
+            return nil, ProtocolError(reason = "the serializer has no payload codec")
+        elseif value == nil then
+            return nil, ProtocolError(reason = "the serializer has no shape value")
+        end
+        const rule = (operation as schema.ApiOperation):schema().traits:get(HTTP_TRAIT) as schema.Document?
+        const method = rule ~= nil and (rule as schema.Document):getMember("method") or nil
+        const uri = rule ~= nil and (rule as schema.Document):getMember("uri") or nil
+        if method == nil or uri == nil then
+            return nil, ProtocolError(reason = "the operation has no http trait")
+        end
+        const router = Router(depth = 0, shape = nil, labels = {}, query = {}, headers = {}, body = {}, problem = nil)
+        const shape = value as schema.SerializableShape
+        shape:serialize(router)
+        if router.problem ~= nil then
+            return nil, router.problem
+        end
+        if router.shape == nil then
+            return nil, ProtocolError(reason = "the value is not a structure")
+        end
+        const path, literal, problem = expand((uri as schema.Document):asString(), router.labels)
+        if path == nil then
+            return nil, problem
+        end
+        local endpoint = self.values.endpoint as endpoints.Endpoint?
+        const text = endpoint ~= nil and (endpoint as endpoints.Endpoint).url or PLACEHOLDER_BASE
+        local base = io.URI.of(text)
+        if base == nil and text:sub(1, 1) == "/" then
+            const placeholder = io.URI.of(PLACEHOLDER_BASE) as io.URI
+            base = placeholder:withpath(text)
+        end
+        if base == nil then
+            return nil, ProtocolError(reason = "endpoint URL does not parse")
+        end
+        const pairs: {string} = {}
+        for _, item in ipairs(literal) do
+            pairs[#pairs + 1] = item
+        end
+        for _, item in ipairs(router.query) do
+            pairs[#pairs + 1] = `${encode(item[1])}=${encode(item[2])}`
+        end
+        local target = (base as io.URI):withpath(joinpath((base as io.URI):path(), path as string))
+        if #pairs > 0 then
+            target = target:withquery(table.concat(pairs, "&"))
+        end
+        const builder = http.HttpRequestBuilder((method as schema.Document):asString(), target)
+        for _, item in ipairs(router.headers) do
+            if builder:addHeader(item[1], item[2]) ~= nil then
+                return nil, ProtocolError(reason = "a header member does not build", member = item[3])
+            end
+        end
+        local hasBody = false
+        if #router.body > 0 then
+            const serializer = (codec as Codec):createSerializer()
+            serializer:writeStruct(router.shape as schema.Schema, BodyStruct(shape = router.shape as schema.Schema, writes = router.body))
+            if serializer:failure() ~= nil then
+                return nil, ProtocolError(reason = "the body does not serialize", cause = serializer:failure())
+            end
+            const body = http.ByteBody(serializer:output())
+            builder:setBody(body)
+            -- A body of known length sets Content-Length, replacing a modeled
+            -- one, as smithy-java's RequestSerializer.serializeRequest.
+            builder.headers = builder.headers:without("Content-Length")
+            if builder:addHeader("Content-Length", tostring(body:length())) ~= nil then
+                return nil, ProtocolError(reason = "the content length is not a header value")
+            end
+            hasBody = true
+        end
+        const mediaType = self.values.payloadMediaType as string?
+        if mediaType ~= nil and (hasBody or self.values.omitEmptyPayload ~= true) and builder.headers:get("content-type") == nil then
+            if builder:addHeader("Content-Type", mediaType as string) ~= nil then
+                return nil, ProtocolError(reason = "the media type is not a header value")
+            end
+        end
+        const built = builder:build()
+        if built == nil then
+            return nil, ProtocolError(reason = "the request does not build")
+        end
+        return built, nil
     end
+end
+
+-- A response body read in full, or nil past the bound.
+local function bodytext(body: http.HttpBody): string?
+    if body is http.ByteBody then
+        if body:length() > MAX_BODY_BYTES then
+            return nil
+        end
+        const reader = body:reader()
+        const text = reader:read(body:length()) ?? ""
+        reader:close()
+        return text
+    elseif body is http.StreamBody then
+        const reader = body:reader()
+        if reader == nil then
+            return ""
+        end
+        const parts: {string} = {}
+        local size: integer = 0
+        while true do
+            const chunk = reader:read(65536)
+            if chunk == nil or #chunk == 0 then
+                break
+            end
+            size += #chunk
+            if size > MAX_BODY_BYTES then
+                reader:close()
+                return nil
+            end
+            parts[#parts + 1] = chunk
+        end
+        reader:close()
+        return table.concat(parts)
+    end
+    return ""
+end
+
+-- Whether actual is expected, or expected followed by parameters, compared
+-- without case, as smithy-java's compareMediaType does.
+local function mediaTypeMatches(actual: string, expected: string): boolean
+    if actual:sub(1, #expected):lower() ~= expected:lower() then
+        return false
+    end
+    if #actual == #expected then
+        return true
+    end
+    const following = actual:sub(#expected + 1, #expected + 1)
+    return following == ";" or following:match("%s") ~= nil
+end
+
+-- Raises a failure of the shape a serde failure has, which deserialize turns
+-- into a ProtocolError naming member.
+local function refuse(member: string, message: string): nil
+    error({path = member, trait = "binding", message = message})
+end
+
+-- Reads one header value as a scalar, as smithy-java's
+-- BasicStringValueDeserializer does; any other type is outside the slice.
+local record HeaderValue is schema.ShapeDeserializer
+    @readonly text: string
+    @readonly member: string
+
+    function whole(self, low: integer, high: integer): integer
+        if self.text:match("^-?%d+$") == nil then
+            refuse(self.member, "the header value is not an integer")
+        end
+        const parsed = math.tointeger(tonumber(self.text))
+        if parsed == nil or parsed < low or parsed > high then
+            refuse(self.member, "the header value is not an integer in range")
+        end
+        return parsed as integer
+    end
+
+    function decimal(self): number
+        if self.text == "NaN" then
+            return 0 / 0
+        elseif self.text == "Infinity" then
+            return math.huge
+        elseif self.text == "-Infinity" then
+            return -math.huge
+        end
+        const parsed = tonumber(self.text)
+        if parsed == nil or self.text:match("^%s") ~= nil or self.text:match("%s$") ~= nil then
+            refuse(self.member, "the header value is not a number")
+        end
+        return parsed as number
+    end
+
+    function outside(self): nil
+        refuse(self.member, "the member's type cannot be read from a header in the slice")
+        return nil
+    end
+
+    function readStruct<S>(self, _: schema.Schema, _: S, _: schema.StructMemberConsumer<S>): nil
+        return self:outside()
+    end
+
+    function readList<S>(self, _: schema.Schema, _: S, _: schema.ListMemberConsumer<S>): nil
+        return self:outside()
+    end
+
+    function readStringMap<S>(self, _: schema.Schema, _: S, _: schema.MapMemberConsumer<S>): nil
+        return self:outside()
+    end
+
+    function readBoolean(self, _: schema.Schema): boolean
+        if self.text == "true" then
+            return true
+        elseif self.text == "false" then
+            return false
+        end
+        refuse(self.member, "the header value is not a boolean")
+        return false
+    end
+
+    function readByte(self, _: schema.Schema): integer
+        return self:whole(-128, 127)
+    end
+
+    function readShort(self, _: schema.Schema): integer
+        return self:whole(-32768, 32767)
+    end
+
+    function readInteger(self, _: schema.Schema): integer
+        return self:whole(-2147483648, 2147483647)
+    end
+
+    function readLong(self, _: schema.Schema): integer
+        return self:whole(math.mininteger, math.maxinteger)
+    end
+
+    function readFloat(self, _: schema.Schema): number
+        return self:decimal()
+    end
+
+    function readDouble(self, _: schema.Schema): number
+        return self:decimal()
+    end
+
+    function readBigInteger(self, _: schema.Schema): string
+        if self.text:match("^-?%d+$") == nil then
+            refuse(self.member, "the header value is not an integer")
+        end
+        return self.text
+    end
+
+    function readBigDecimal(self, _: schema.Schema): string
+        if tonumber(self.text) == nil then
+            refuse(self.member, "the header value is not a number")
+        end
+        return self.text
+    end
+
+    function readString(self, _: schema.Schema): string
+        return self.text
+    end
+
+    function readBlob(self, _: schema.Schema): string
+        self:outside()
+        return ""
+    end
+
+    function readTimestamp(self, _: schema.Schema): number
+        self:outside()
+        return 0
+    end
+
+    function readDocument(self): schema.Document
+        self:outside()
+        return schema.Document.of("")
+    end
+
+    function isNull(self): boolean
+        return false
+    end
+
+    function readNull(self): nil
+        return nil
+    end
+end
+
+-- Forwards only the members that have no binding from a codec's read to the
+-- builder's own consumer. A bound member's wire value is not read.
+local record BodyMembers is schema.StructMemberConsumer<{any}>
+    function accept(self, state: {any}, member: schema.MemberSchema, deserializer: schema.ShapeDeserializer): nil
+        if placementOf(member).kind == "body" then
+            const inner = state[2] as schema.StructMemberConsumer<any>
+            inner:accept(state[1], member, deserializer)
+        end
+        return nil
+    end
+
+    function unknownMember(self, state: {any}, name: string): nil
+        const inner = state[2] as schema.StructMemberConsumer<any>
+        inner:unknownMember(state[1], name)
+        return nil
+    end
+end
+
+const BODY_MEMBERS = BodyMembers()
+
+-- The deserializer a builder reads one response through: header members from
+-- the headers, the other members from the body by the codec. It keeps the
+-- first problem it meets in problem, which deserialize returns.
+local record ResponseReader is schema.ShapeDeserializer
+    @readonly headers: http.Headers
+    @readonly response: http.HttpResponse
+    @readonly codec: Codec?
+    @readonly mediaType: string?
+    problem: ProtocolError?
+
+    function outside(self): nil
+        error({path = "", trait = "binding", message = "the response is not read as a structure"})
+        return nil
+    end
+
+    function readStruct<S>(self, target: schema.Schema, state: S, consumer: schema.StructMemberConsumer<S>): nil
+        local hasBody = false
+        for _, member in ipairs(target.members) do
+            const placement = placementOf(member)
+            if placement.kind == "outside" then
+                self.problem = ProtocolError(reason = "the member has a binding outside the slice", member = member.name)
+                return nil
+            elseif placement.kind == "body" then
+                hasBody = true
+            end
+        end
+        for _, member in ipairs(target.members) do
+            const placement = placementOf(member)
+            if placement.kind == "header" then
+                const value = self.headers:get(placement.wire)
+                if value ~= nil then
+                    consumer:accept(state, member, HeaderValue(text = value as string, member = member.name))
+                end
+            end
+        end
+        if not hasBody then
+            return nil
+        end
+        const wanted = self.mediaType
+        const actual = self.headers:get("content-type")
+        if wanted ~= nil and actual ~= nil and not mediaTypeMatches(actual as string, wanted as string) then
+            self.problem = ProtocolError(reason = "the response Content-Type is not the protocol's")
+            return nil
+        end
+        const text = bodytext(self.response.body)
+        if text == nil then
+            self.problem = ProtocolError(reason = "the response body is too large")
+            return nil
+        end
+        if (text as string) == "" then
+            return nil
+        end
+        const codec = self.codec
+        if codec == nil then
+            self.problem = ProtocolError(reason = "the deserializer has no payload codec")
+            return nil
+        end
+        const reader = (codec as Codec):createDeserializer(text as string)
+        const pair: {any} = {state, consumer}
+        reader:readStruct(target, pair, BODY_MEMBERS)
+        if reader:failure() ~= nil then
+            self.problem = ProtocolError(reason = "the response body does not parse", cause = reader:failure())
+        end
+        return nil
+    end
+
+    function readList<S>(self, _: schema.Schema, _: S, _: schema.ListMemberConsumer<S>): nil
+        return self:outside()
+    end
+
+    function readStringMap<S>(self, _: schema.Schema, _: S, _: schema.MapMemberConsumer<S>): nil
+        return self:outside()
+    end
+
+    function readBoolean(self, _: schema.Schema): boolean
+        self:outside()
+        return false
+    end
+
+    function readByte(self, _: schema.Schema): integer
+        self:outside()
+        return 0
+    end
+
+    function readShort(self, _: schema.Schema): integer
+        self:outside()
+        return 0
+    end
+
+    function readInteger(self, _: schema.Schema): integer
+        self:outside()
+        return 0
+    end
+
+    function readLong(self, _: schema.Schema): integer
+        self:outside()
+        return 0
+    end
+
+    function readFloat(self, _: schema.Schema): number
+        self:outside()
+        return 0
+    end
+
+    function readDouble(self, _: schema.Schema): number
+        self:outside()
+        return 0
+    end
+
+    function readBigInteger(self, _: schema.Schema): string
+        self:outside()
+        return ""
+    end
+
+    function readBigDecimal(self, _: schema.Schema): string
+        self:outside()
+        return ""
+    end
+
+    function readString(self, _: schema.Schema): string
+        self:outside()
+        return ""
+    end
+
+    function readBlob(self, _: schema.Schema): string
+        self:outside()
+        return ""
+    end
+
+    function readTimestamp(self, _: schema.Schema): number
+        self:outside()
+        return 0
+    end
+
+    function readDocument(self): schema.Document
+        self:outside()
+        return schema.Document.of("")
+    end
+
+    function isNull(self): boolean
+        return false
+    end
+
+    function readNull(self): nil
+        return nil
+    end
+end
+
+-- The failure a raise carries when it has the shape of a serde failure, and
+-- nil for anything else, a cancellation included, which the caller raises
+-- again unchanged.
+local function failureOf(raised: any): {[string]: any}?
+    if type(raised) ~= "table" or coroutine.iscancelled(raised) then
+        return nil
+    end
+    const shaped = raised as {[string]: any}
+    if type(shaped.message) == "string" and type(shaped.trait) == "string" and type(shaped.path) == "string" then
+        return shaped
+    end
+    return nil
 end
 
 --- Deserializes one response by the HTTP binding traits, as smithy-java's
@@ -74,41 +855,64 @@ export record ResponseDeserializer
     @private values: {[string]: any}
 
     --- Returns a copy that reads the body with codec.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function payloadCodec(self, codec: Codec): ResponseDeserializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        return ResponseDeserializer(values = copy(self.values, "payloadCodec", codec))
     end
 
     --- Returns a copy that expects this Content-Type.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function payloadMediaType(self, mediaType: string): ResponseDeserializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        return ResponseDeserializer(values = copy(self.values, "payloadMediaType", mediaType))
     end
 
     --- Returns a copy that reads an output into builder.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function outputShapeBuilder(self, builder: schema.ShapeBuilder<any>): ResponseDeserializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        const next = copy(self.values, "outputShapeBuilder", builder)
+        next.errorShapeBuilder = nil
+        return ResponseDeserializer(values = next)
     end
 
     --- Returns a copy that reads an error into builder.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function errorShapeBuilder(self, builder: schema.ShapeBuilder<any>): ResponseDeserializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        const next = copy(self.values, "errorShapeBuilder", builder)
+        next.outputShapeBuilder = nil
+        return ResponseDeserializer(values = next)
     end
 
     --- Returns a copy that reads response.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function response(self, response: http.HttpResponse): ResponseDeserializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        return ResponseDeserializer(values = copy(self.values, "response", response))
     end
 
     --- Reads httpHeader members from the headers and the other members
     --- from the body into the builder. It reads the body once and leaves
     --- the response open.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
+    --- @raises any error the builder raises that is not a serde failure.
     function deserialize(self): ProtocolError?
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        const builder = (self.values.outputShapeBuilder ?? self.values.errorShapeBuilder) as schema.ShapeBuilder<any>?
+        const response = self.values.response as http.HttpResponse?
+        if builder == nil then
+            return ProtocolError(reason = "the deserializer has no output or error builder")
+        elseif response == nil then
+            return ProtocolError(reason = "the deserializer has no response")
+        end
+        const reader = ResponseReader(
+            headers = (response as http.HttpResponse).headers, response = response as http.HttpResponse,
+            codec = self.values.payloadCodec as Codec?, mediaType = self.values.payloadMediaType as string?, problem = nil
+        )
+        const ok, raised = pcall(function(): nil
+            const target = builder as schema.ShapeBuilder<any>
+            target:deserialize(reader)
+            return nil
+        end)
+        if not ok then
+            const failure = failureOf(raised)
+            if failure == nil then
+                error(raised, 0)
+            end
+            const member = (failure as {[string]: any}).path as string
+            return ProtocolError(reason = "the response does not read into the shape", member = member ~= "" and member or nil)
+        end
+        return reader.problem
     end
 end
 
@@ -116,14 +920,12 @@ end
 --- by every call.
 export record HttpBinding
     --- Returns a new RequestSerializer.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function requestSerializer(self): RequestSerializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        return RequestSerializer(values = {})
     end
 
     --- Returns a new ResponseDeserializer.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-http-binding" until that task lands.
     function responseDeserializer(self): ResponseDeserializer
-        error("unimplemented: smithy-nupp-rewrite-segment-http-binding")
+        return ResponseDeserializer(values = {})
     end
 end

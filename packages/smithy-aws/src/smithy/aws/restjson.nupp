@@ -11,29 +11,36 @@ const {type Codec} = require("smithy.codec")
 const {HttpErrorDeserializer, AmznErrorHeaderExtractor} = require("smithy.client.http")
 const {type HttpErrorDeserializer} = require("smithy.client.http")
 const {HttpBindingErrorFactory} = require("smithy.binding.protocol")
-const {type HttpBindingFactory, type HttpBindingClientProtocol} = require("smithy.binding.protocol")
+const {type HttpBindingClientProtocol} = require("smithy.binding.protocol")
+const {HttpBinding} = require("smithy.binding.httpbinding")
+const {type HttpBinding} = require("smithy.binding.httpbinding")
 
 const ID = model.ShapeId.parse("aws.protocols#restJson1") as model.ShapeId
 const HEADER = AmznErrorHeaderExtractor()
+-- The one HttpBinding every restJson1 protocol shares, as smithy-java's
+-- HttpBindingClientProtocol holds its own.
+const BINDING = HttpBinding()
 
---- restJson1 over a codec and a binding factory, for one service. Immutable;
+--- restJson1 over a codec and the shared HttpBinding, for one service. Immutable;
 --- built once per client.
 export record RestJsonClientProtocol is HttpBindingClientProtocol
     @readonly id: model.ShapeId
-    @readonly bindings: HttpBindingFactory
     @private codec: Codec
     @private errors: HttpErrorDeserializer
 
     --- service names relative error codes, as smithy-java's
     --- ProtocolSettings.service gives its HttpErrorDeserializer serviceId.
-    constructor(self, service: model.ShapeId, codec: Codec, bindings: HttpBindingFactory, requestIdHeader: string?)
+    constructor(self, service: model.ShapeId, codec: Codec, requestIdHeader: string?)
         self.id = ID
         self.codec = codec
-        self.bindings = bindings
         self.errors = HttpErrorDeserializer(
-            codec = codec, serviceId = service, knownErrorFactory = HttpBindingErrorFactory(bindings = bindings),
+            codec = codec, serviceId = service, knownErrorFactory = HttpBindingErrorFactory(BINDING),
             headerErrorExtractor = HEADER, requestIdHeader = requestIdHeader ?? "x-amzn-requestid"
         )
+    end
+
+    function httpBinding(self): HttpBinding
+        return BINDING
     end
 
     function payloadCodec(self): Codec
