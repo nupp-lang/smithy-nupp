@@ -15,15 +15,36 @@ permissions:
 # One run per PR: a newer push replaces the older run. A push to main lets the
 # run in progress finish, so landing PRs minutes apart still leaves main an answer.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Read the draft state live. A push and ready event can race, and GitHub
+  # counts a skipped required check as passing when an event's stale draft
+  # value is used directly.
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      draft: ${{ steps.read.outputs.draft }}
+    steps:
+      - id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -n "$PR" ] || exit 0
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .draft) || draft=false
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
+
   # Decides whether the build is needed. A PR that changes only Markdown or .kiro files
   # skips it; the Smithy Nupp job below still reports.
   changes:
     name: Classify the change
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: draft
+    if: ${{ !cancelled() && needs.draft.outputs.draft != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -130,8 +151,8 @@ jobs:
   # The required check. It passes when the build passed or was not needed.
   check:
     name: Smithy Nupp
-    needs: [changes, build]
-    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: [draft, changes, build]
+    if: ${{ always() && needs.draft.outputs.draft != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

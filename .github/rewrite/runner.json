@@ -1,0 +1,23 @@
+{
+  "runners": [
+    "ubuntu-24.04-arm"
+  ],
+  "toolchains": [
+    {
+      "command": "git --version",
+      "expect": "git version"
+    }
+  ],
+  "reach": [
+    {
+      "url": "https://github.com/nupp-lang/nupp",
+      "or_path": null
+    }
+  ],
+  "programs": [
+    "git",
+    "sh",
+    "jq"
+  ],
+  "checkouts": []
+}

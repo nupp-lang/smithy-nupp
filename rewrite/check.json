@@ -1,0 +1,33 @@
+{
+  "env": {"REWRITE_CASES_REQUIRED": "1"},
+  "steps": [
+    {"name": "build", "command": null},
+    {"name": "vet", "command": null},
+    {"name": "unit tests of the changed packages", "command": null},
+    {"name": "depcheck", "command": null},
+    {"name": "level imports", "command": null},
+    {"name": "moved imports", "command": null},
+    {"name": "author checks", "command": "python3 .github/rewrite/author_checks.py {check_json} --fast"}
+  ],
+  "author": {
+    "checks": [
+      {"name": "pr text", "fast": true, "timeout_seconds": 60,
+       "command": "python3 .github/rewrite/check_pr.py --base {base} --specs specs --docs-root {docs} --exclude .github/review.md --exclude 'docs/rewrite-history/**' --exclude specs/todo/sdk-rewrite/smithy-nupp-rewrite.md --exclude specs/todo/sdk-rewrite/smithy-nupp-rewrite-architecture.md --exclude specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-segment.md --exclude specs/done/sdk-rewrite/smithy-nupp-rewrite-design-core.md"},
+      {"name": "rewrite docs", "fast": true, "timeout_seconds": 60,
+       "command": "python3 .github/rewrite/check_rewrite_docs.py {docs} --specs specs"},
+      {"name": "tables", "fast": true, "timeout_seconds": 90,
+       "command": "python3 .github/rewrite/check_tables.py {check_json} --specs specs --docs {docs}"},
+      {"name": "differential", "result": "differential", "timeout_seconds": 660,
+       "command": "python3 .github/rewrite/run_capped.py {check_json} differential --base {base} --seed {head} --out {out}/differential.json"},
+      {"name": "fuzz", "result": "fuzz", "timeout_seconds": 90,
+       "command": "python3 .github/rewrite/run_capped.py {check_json} fuzz --base {base} --seed {head} --out {out}/fuzz.json"},
+      {"name": "test strength", "result": "strength", "timeout_seconds": 180,
+       "command": "python3 .github/rewrite/check_test_strength.py {check_json} --base {base} --out {out}/strength.json"}
+    ],
+    "differential": {"list": null, "run": null, "build": null, "skip": {}, "cap_seconds": 60,
+                     "case_timeout_seconds": 600},
+    "fuzz": {"list": null, "run": null, "floor_seconds": 1, "startup_seconds": 2, "cap_seconds": 60},
+    "tables": {"pass_lists": [], "regenerate": [], "timeout_seconds": 60},
+    "strength": {"names": null, "run": null, "cap_seconds": 120}
+  }
+}

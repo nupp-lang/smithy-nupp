@@ -1,0 +1,120 @@
+name: perf
+
+# Runs only at a rewrite's performance milestones, never on PRs or pushes:
+# a milestone task starts it and commits what it records.
+on:
+  workflow_dispatch:
+    inputs:
+      folder:
+        description: The rewrite's docs folder, rewrite
+        required: true
+      select:
+        description: --all, or --area ROW and --id ID flags, with --baseline for the legacy numbers only
+        required: true
+        default: --all
+      command:
+        description: A design trial's prototype command, instead of the gate's
+        required: false
+        default: ""
+      before:
+        description: A perf-fix PR's before, the failed perf run's ID or a results file in the checkout
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      folder:
+        type: string
+        required: true
+      select:
+        type: string
+        required: true
+      command:
+        type: string
+        required: false
+        default: ""
+      before:
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  # A perf fix downloads its failed run's perf artifact; a calling
+  # workflow grants this too.
+  actions: read
+
+jobs:
+  settings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.read.outputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        env:
+          FOLDER: ${{ inputs.folder }}
+        run: python3 .github/rewrite/check_perf.py "$FOLDER" --settings >> "$GITHUB_OUTPUT"
+
+  perf:
+    needs: settings
+    # The rewrite's own runner labels, from its perf-gate.json.
+    runs-on: ${{ fromJSON(needs.settings.outputs.runner) }}
+    timeout-minutes: 240
+    steps:
+      # The legacy SDK is the checkout's legacy/ folder, at the legacy commit.
+      # New legacy and WIP entries upload below.
+      - uses: actions/checkout@v4
+      # A perf fix's before: a failed perf run's ID, or a results file in the checkout.
+      - id: before
+        env:
+          BEFORE: ${{ inputs.before }}
+        run: |
+          case "$BEFORE" in
+            "") ;;
+            *[!0-9]*) echo "file=$BEFORE" >> "$GITHUB_OUTPUT" ;;
+            *) echo "run=$BEFORE" >> "$GITHUB_OUTPUT"
+               echo "file=perf-before/perf-results.json" >> "$GITHUB_OUTPUT" ;;
+          esac
+      - if: steps.before.outputs.run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: perf
+          run-id: ${{ steps.before.outputs.run }}
+          github-token: ${{ github.token }}
+          path: perf-before
+      - env:
+          FOLDER: ${{ inputs.folder }}
+          SELECT: ${{ inputs.select }}
+          COMMAND: ${{ inputs.command }}
+          BEFORE: ${{ steps.before.outputs.file }}
+        run: |
+          # The per-area table goes on the run's summary page.
+          set -- "$FOLDER" $SELECT --legacy-dir legacy --out perf-results.json
+          # With a WIP SDK, it is the checkout's wip/ folder, at its commit.
+          if [ -d wip ]; then set -- "$@" --wip-dir wip; fi
+          # A design trial on its PR waits at most 10 minutes for a quiet machine;
+          # unmeasured, it says so, and the checkpoint measures the area. A
+          # perf fix's unmeasured run gives no table, so it reruns.
+          if [ -n "$COMMAND" ]; then set -- "$@" --command "$COMMAND" --max-wait 600; fi
+          # A perf fix: the failed run's results are the before, and the
+          # table, also uploaded as perf-fix.md, opens the PR's body.
+          if [ -n "$BEFORE" ]; then
+            set -- "$@" --before "$BEFORE" --summary perf-fix.md
+          else
+            set -- "$@" --summary "$GITHUB_STEP_SUMMARY"
+          fi
+          code=0
+          python3 .github/rewrite/check_perf.py "$@" || code=$?
+          if [ -f perf-fix.md ]; then cat perf-fix.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$code"
+      # New legacy entries and the results, for the milestone task's PR.
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf
+          path: |
+            ${{ inputs.folder }}/reuse/benchmarks/
+            perf-results.json
+            perf-fix.md
+          if-no-files-found: ignore
