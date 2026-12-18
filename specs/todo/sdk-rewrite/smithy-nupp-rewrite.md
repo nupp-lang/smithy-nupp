@@ -106,7 +106,7 @@ graph TD
     - Changes `rewrite/check.json`: removes the six `--exclude` arguments that permit the migration PR to replace the pre-cutover review addendum and specs without rewriting their completed task history.
     - Uses: none
     - The fast author checks and `rewrite-docs` pass with the ordinary `check_pr.py` command.
-- [ ] `smithy-nupp-rewrite-architecture` Write the architecture spec (**PHASE**)
+- [x] `smithy-nupp-rewrite-architecture` Write the architecture spec (**PHASE**)
   - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-architecture.md`
   - The spec has `## Requirements`, every section the stage guide requires for an architecture, and `## Tasks`, and the `rewrite-docs` check passes on it.
   - It names concrete repositories, packages, paths and the public types each component exports, with no placeholder.
