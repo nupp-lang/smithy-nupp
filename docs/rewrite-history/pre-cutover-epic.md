@@ -6,7 +6,7 @@ projected: true
 
 Deliver a Smithy-native Nupp SDK whose runtime and code generator are
 written in Nupp. The [assignment](../../../rewrites/smithy-nupp-rewrite/assignment.md)
-records the scope, platform floor, authorizations and the AwsSdkOmniContext
+records the scope, platform floor, authorizations and the private rewrite
 guide commit. Every task follows the guide's `rewrite-sdk` skill at that
 commit. Its stage guide, `skills/rewrite-sdk/references/stages.md`, says what
 each stage writes, and `.github/review.md` defines the repository's unified

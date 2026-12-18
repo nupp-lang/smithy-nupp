@@ -6,7 +6,7 @@ spec PR; the `rewrite-docs` check fails while one remains.
 
 ## Guide
 
-- Repository: AwsSdkOmniContext
+- Repository: private rewrite guide
 - Commit: `956ea3b41e06e562b56edad8e1673423ca441612`
 - Entry point: `skills/rewrite-sdk/SKILL.md`
 - Avoozl skills: `mtdowling/avoozl` at commit `dc555062eaa9b3b2a8f86c056e5e4fb7151b5c38` (tag `v0.6.0`)
