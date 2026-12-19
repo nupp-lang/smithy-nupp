@@ -48,7 +48,7 @@ The stubs give every signature; this section says what they can't.
 
 - `Node` (`node.nupp`): one immutable value of the six `NodeType` kinds, after Smithy's `Node` and its `ObjectNode`, `ArrayNode`, `StringNode`, `NumberNode`, `BooleanNode` and `NullNode`. Nupp has one record with a kind field instead of six classes. `Node.from` takes the decoded JSON value the assembler keeps for a trait, metadata entry or document, and fails with the RFC 6901 pointer of the first value that is no JSON value; the JSON null is the `serde.json.NULL` sentinel `TraitMap` already uses. An object node keeps its members in source order. Accessors of the wrong kind return nil or an empty list and never raise.
 - `KnowledgeIndex` and `knowledge` (`knowledgeindex.nupp`): Smithy's `Model.getKnowledge(Class, Function)` keys the cache by class; Nupp has no class token, so `knowledge` keys it by an index name and the model. The cache is weak on the model, so it adds nothing to a model's lifetime. A build that raises caches nothing.
-- `OperationIndex` (`knowledgeindex.nupp`): Smithy's `OperationIndex` with the `get` prefix dropped, as `Model:shape` drops it. `errors` lists the operation's own errors, then its service's errors the operation does not list, when `LoadOptions.service` names a service.
+- `OperationIndex` (`knowledgeindex.nupp`): Smithy's `OperationIndex` with the `get` prefix dropped, as `Model:shape` drops it. `errors` with a service ID is Smithy's `getErrors(service, operation)`: the service's errors first, then the operation's that the service does not list.
 - `ModelAssembler`, `ValidatedResult`, `ValidationEvent`, `Validator` and the shape types are landed and keep their signatures. `Validator` is the seam where a later metadata validator would plug in.
 
 ## Contracts
@@ -81,8 +81,9 @@ A node round-trips the value it was built from, and reads by kind.
 | --- | --- |
 | An operation with input `A` and output `B` | `inputShape` is `A`, `outputShape` is `B` |
 | An operation with no output | `outputShape` is nil |
-| An operation with errors `E1`, and a selected service with errors `E2`, `E1` | `errors` is `{E1, E2}` |
-| A shape ID of a structure, not an operation | `inputShape` and `outputShape` nil, `errors` is `{}` |
+| `errors(op)` for an operation with errors `E1`, `E3` | `{E1, E3}` |
+| `errors(op, svc)` with service errors `E2`, `E1` | `{E2, E1, E3}` |
+| A shape ID of a structure, not an operation | `inputShape` and `outputShape` nil; `errors` is `{}` |
 
 ### D4: One loader and its validation files
 The assembler is the one loader, and its structural checks match Smithy's on the validation files. The cases are the oracle's, cited by file: each `<name>.json` of the vendored error files with its `<name>.errors`.

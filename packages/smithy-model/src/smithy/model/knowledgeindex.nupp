@@ -55,11 +55,12 @@ export record OperationIndex is KnowledgeIndex
         error("unimplemented")
     end
 
-    --- Returns the errors of operation in the model's order, followed by
-    --- the errors of its service that the operation does not list, or an
-    --- empty list when operation is no operation of the model.
+    --- Returns the errors operation lists, in its order, or an empty list
+    --- when operation is no operation of the model. With service, as Smithy's
+    --- getErrors(service, operation), returns the service's errors first and
+    --- then each error of operation the service does not list.
     --- @raises string "unimplemented"
-    function errors(self, operation: ShapeId): {Shape}
+    function errors(self, operation: ShapeId, service: ShapeId?): {Shape}
         error("unimplemented")
     end
 end
