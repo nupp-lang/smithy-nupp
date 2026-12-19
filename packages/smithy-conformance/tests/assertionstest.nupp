@@ -89,8 +89,8 @@ local function requestCase(extra: {[string]: any}?): conformance.HttpRequestTest
     )
 end
 
-local function headers(entries: {{string}}): http.Headers
-    return http.Headers.of(entries) as http.Headers
+local function headers(entries: {{string}}): http.HttpHeaders
+    return http.HttpHeaders.of(entries) as http.HttpHeaders
 end
 
 function suite.uriEqualsMatches(): nil

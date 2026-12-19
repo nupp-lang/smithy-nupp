@@ -681,7 +681,7 @@ graph TD
 <!-- /task-graph -->
 ## Tasks
 - [ ] `smithy-nupp-rewrite-design-band-1` Write the design specs that use no stubs a writer adds (**PARALLEL**) (**PHASE**)
-  - [ ] `smithy-nupp-rewrite-design-core-model` Write the core model design spec and its stubs
+  - [x] `smithy-nupp-rewrite-design-core-model` Write the core model design spec and its stubs
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-core-model.md`
     - Implements: AR1.1
     - Adds: `smithy.model`, `packages/smithy-model/`, `scripts/depcheck/rules/smithy-model.txt`
@@ -689,7 +689,7 @@ graph TD
     - Door: one-way: the model library's exports become public API that the schema, the generator and applications import, and cannot change inside a major version.
     - Uses: none
     - The spec places each of the eight parts of the model library in the model package, names the one loader and the model validation files it passes, and the PR lands its stubs, which build.
-  - [ ] `smithy-nupp-rewrite-design-http` Write the HTTP design spec and its stubs
+  - [x] `smithy-nupp-rewrite-design-http` Write the HTTP design spec and its stubs
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-http.md`
     - Implements: AR7.2, AR12.2
     - Adds: `smithy.http`, `packages/smithy-http/`, `scripts/depcheck/rules/smithy-http.txt`, `smithy.transport`, `packages/smithy-transport/`, `scripts/depcheck/rules/smithy-transport.txt`
@@ -779,7 +779,7 @@ graph TD
     - Changes `packages/smithy-client/src/`: audits the pipeline, configuration, errors and protocol contracts.
     - Door: one-way: `Client`, the configuration, protocol and transport contracts, the plugin and interceptor exports and `EndpointRulesPlugin` become public API that every client uses, and cannot change inside a major version; `ClientPipeline` and `ClientCall` become internal.
     - Uses: `smithy.model`, `smithy.auth`, `smithy.retry`, `smithy.endpoints`, `smithy.schema`, `smithy.http`, `smithy.telemetry`, `JsonCodec` in `packages/smithy-codec/src/smithy/codec/json.nupp`
-    - The spec designs configuration precedence, the pipeline with its interceptors, the error type and the protocol contract, and the PR lands their stubs, which build; its contract cases include that a pipeline accepts only an HTTP protocol and an HTTP transport, the check Smithy-Java's `validateProtocolAndTransport` makes, held by the types; it names the probe test `clienttest/staticOwnerProbe`, which CI runs with the package tests to check whether a static function returning the pipeline as an owner with its close compiles at the pinned compiler, and records its result beside D3.
+    - The spec designs configuration precedence, the pipeline with its interceptors, the error type and the protocol contract, and the PR lands their stubs, which build; its contract cases include that a pipeline accepts only an HTTP protocol and an HTTP transport, the check Smithy-Java's `validateProtocolAndTransport` makes, held by the types; it names the probe test `clienttest/staticOwnerProbe`, which CI runs with the package tests to check whether a static function returning the pipeline as an owner with its close compiles at the pinned compiler, and records its result beside D3; its tasks put the flexible checksum, chunky checksum and request compression SEP cases that need an operation on the pass list, through the plugin that reads `httpChecksum` and `requestCompression` and calls the `smithy.http` checksum and compression policies, as Open items 1 of `smithy-nupp-rewrite-design-http` hands off.
   - [ ] `smithy-nupp-rewrite-design-credential-chain` Write the credential chain design spec and its stubs
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-credential-chain.md`
     - Implements: AR6.1

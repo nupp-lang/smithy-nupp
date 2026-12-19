@@ -224,7 +224,7 @@ end
 
 local function response(status: integer, headers: {{string}}, body: string): http.HttpResponse
     return http.HttpResponse(
-        status = status, headers = http.Headers.of(headers) as http.Headers,
+        status = status, headers = http.HttpHeaders.of(headers) as http.HttpHeaders,
         body = #body > 0 and http.ByteBody(body) or http.EmptyBody.instance(), transfer = http.TransferState.notSent()
     )
 end
@@ -237,12 +237,12 @@ local function endpoint(url: string, headers: {[string]: {string}}?): endpoints.
     return endpoints.Endpoint(url = url, headers = headers ?? {}, properties = {})
 end
 
-local function headersOf(values: {[string]: string}): http.Headers
+local function headersOf(values: {[string]: string}): http.HttpHeaders
     const list: {{string}} = {}
     for name, value in pairs(values) do
         list[#list + 1] = {name, value}
     end
-    return http.Headers.of(list) as http.Headers
+    return http.HttpHeaders.of(list) as http.HttpHeaders
 end
 
 -- A registry holding Document builders for these IDs only.
@@ -284,9 +284,9 @@ function suite.testErrorCodeSanitization(): nil
     test.eq(headerCases, 4)
     test.eq(bodyCases, 7)
     -- From the design: the slice values, read by each reader.
-    const sliceHeaders = http.Headers.of({{"X-Amzn-Errortype", "aws.slice#ItemNotFound:http://internal/"}}) as http.Headers
+    const sliceHeaders = http.HttpHeaders.of({{"X-Amzn-Errortype", "aws.slice#ItemNotFound:http://internal/"}}) as http.HttpHeaders
     test.eq(extractor:errorCode(sliceHeaders), "ItemNotFound")
-    test.eq(extractor:errorCode(http.Headers.empty()), nil)
+    test.eq(extractor:errorCode(http.HttpHeaders.empty()), nil)
     const sliceBody = client.DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType(schema.Document.of({__type = "aws.slice#ItemNotFound"}), "aws.slice")
     test.eq((sliceBody as model.ShapeId):tostring(), "aws.slice#ItemNotFound")
     test.eq(client.DEFAULT_ERROR_PAYLOAD_PARSER:extractErrorType(schema.Document.of({other = "x"}), "aws.slice"), nil)
@@ -299,15 +299,15 @@ function suite.testHeaderCodeResolution(): nil
     const onlyLocal = knows(built, {"a#Foo"})
     -- An absolute code resolves to that ID when the registry has it, else in
     -- the service namespace.
-    const absolute = http.Headers.of({{"X-Amzn-Errortype", "other.ns#Foo"}}) as http.Headers
+    const absolute = http.HttpHeaders.of({{"X-Amzn-Errortype", "other.ns#Foo"}}) as http.HttpHeaders
     test.eq((extractor:resolveId(absolute, "a", both) as model.ShapeId):tostring(), "other.ns#Foo")
     test.eq((extractor:resolveId(absolute, "a", onlyLocal) as model.ShapeId):tostring(), "a#Foo")
     -- A bare code resolves in the service namespace.
-    const bare = http.Headers.of({{"X-Amzn-Errortype", "Foo"}}) as http.Headers
+    const bare = http.HttpHeaders.of({{"X-Amzn-Errortype", "Foo"}}) as http.HttpHeaders
     test.eq((extractor:resolveId(bare, "a", both) as model.ShapeId):tostring(), "a#Foo")
     -- No match is nil.
     test.eq(extractor:resolveId(bare, "a", knows(built, {"other.ns#Foo"})), nil)
-    test.eq(extractor:resolveId(http.Headers.empty(), "a", both), nil)
+    test.eq(extractor:resolveId(http.HttpHeaders.empty(), "a", both), nil)
 end
 
 function suite.testBodyCodeResolution(): nil

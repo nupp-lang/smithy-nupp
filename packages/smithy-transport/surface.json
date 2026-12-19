@@ -1,0 +1,15 @@
+{
+  "formatVersion": 1,
+  "package": "smithy.transport",
+  "exports": [
+    { "name": "HttpTransport", "signature": "type = http.HttpTransport" },
+    { "name": "NuppHttpClientTransport", "signature": "record { @readonly options: http.TransportOptions; function send(self, borrows request: http.HttpRequest, options: http.TransportOptions): (http.HttpResponse?, http.TransportError?); function liveResponses(self): integer; function close(takes self): nil }" },
+    { "name": "ProxySettings", "signature": "const = http.ProxySettings" },
+    { "name": "ProxySettings", "signature": "type = http.ProxySettings" },
+    { "name": "TransportError", "signature": "const = http.TransportError" },
+    { "name": "TransportError", "signature": "type = http.TransportError" },
+    { "name": "TransportErrorKind", "signature": "type = http.TransportErrorKind" },
+    { "name": "TransportOptions", "signature": "const = http.TransportOptions" },
+    { "name": "TransportOptions", "signature": "type = http.TransportOptions" }
+  ]
+}

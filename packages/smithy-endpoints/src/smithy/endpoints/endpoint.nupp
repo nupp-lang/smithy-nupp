@@ -61,7 +61,7 @@ export function endpointof(url: any, headers: {[string]: {any}}, properties: any
     if type(url) ~= "string" then
         return nil, EndpointError(kind = "RuleError", message = "endpoint url is not a string")
     end
-    local checked = http.Headers.empty()
+    local checked = http.HttpHeaders.empty()
     const out: {[string]: {string}} = {}
     for name, values in pairs(headers) do
         const list: {string} = {}

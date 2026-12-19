@@ -224,7 +224,7 @@ local record TraceTransport is http.HttpTransport
             return nil, http.TransportError(kind = "Connect", transfer = http.TransferState.notSent(), host = "slice.example", cause = SECRET)
         end
         return http.HttpResponse(
-            status = self.status, headers = http.Headers.empty(), body = http.EmptyBody.instance(),
+            status = self.status, headers = http.HttpHeaders.empty(), body = http.EmptyBody.instance(),
             transfer = http.TransferState.notSent(),
             onDispose = function(): nil
                 trace[#trace + 1] = "response closed"

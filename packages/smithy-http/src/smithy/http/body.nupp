@@ -4,9 +4,10 @@ Each states its exact length and replayability and closes exactly once.
 ]]
 module smithy.http.body
 
---- Why a body read failed. It never carries body bytes.
+--- Why a body read failed. It never carries body bytes. ChecksumMismatch
+--- means a response body's checksum differs from the one its header sent.
 export record BodyError
-    @readonly kind: "Closed" | "AlreadyConsumed" | "LengthMismatch" | "ConcurrentRead"
+    @readonly kind: "Closed" | "AlreadyConsumed" | "LengthMismatch" | "ConcurrentRead" | "ChecksumMismatch"
     @readonly expected: integer?
     @readonly actual: integer?
     metamethod __tostring: function(self): string

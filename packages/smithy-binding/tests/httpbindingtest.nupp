@@ -296,7 +296,7 @@ end
 
 local function response(status: integer, headers: {{string}}, body: string): http.HttpResponse
     return http.HttpResponse(
-        status = status, headers = http.Headers.of(headers) as http.Headers,
+        status = status, headers = http.HttpHeaders.of(headers) as http.HttpHeaders,
         body = #body > 0 and http.ByteBody(body) or http.EmptyBody.instance(), transfer = http.TransferState.notSent()
     )
 end

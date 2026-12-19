@@ -246,23 +246,23 @@ export const DEFAULT_KNOWN_ERROR_FACTORY: KnownErrorFactory = CodecErrorFactory(
 --- HeaderErrorExtractor.
 export interface HeaderErrorExtractor
     --- Returns whether the headers carry this extractor's error header.
-    hasHeader: function(self: HeaderErrorExtractor, headers: http.Headers): boolean
+    hasHeader: function(self: HeaderErrorExtractor, headers: http.HttpHeaders): boolean
     --- Returns the error's shape ID when registry has it, trying an absolute
     --- ID first and then the name in serviceNamespace, or nil.
-    resolveId: function(self: HeaderErrorExtractor, headers: http.Headers, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?
+    resolveId: function(self: HeaderErrorExtractor, headers: http.HttpHeaders, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?
     --- Returns the error code, with any namespace and URI removed, or nil
     --- when the header is absent.
-    errorCode: function(self: HeaderErrorExtractor, headers: http.Headers): string?
+    errorCode: function(self: HeaderErrorExtractor, headers: http.HttpHeaders): string?
 end
 
 --- Reads the X-Amzn-Errortype header, as smithy-java's
 --- AmznErrorHeaderExtractor.
 export record AmznErrorHeaderExtractor is HeaderErrorExtractor
-    function hasHeader(self, headers: http.Headers): boolean
+    function hasHeader(self, headers: http.HttpHeaders): boolean
         return headers:get(ERROR_HEADER) ~= nil
     end
 
-    function errorCode(self, headers: http.Headers): string?
+    function errorCode(self, headers: http.HttpHeaders): string?
         const raw = headers:get(ERROR_HEADER)
         if raw == nil then
             return nil
@@ -270,7 +270,7 @@ export record AmznErrorHeaderExtractor is HeaderErrorExtractor
         return removeNamespaceAndUri(raw as string)
     end
 
-    function resolveId(self, headers: http.Headers, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?
+    function resolveId(self, headers: http.HttpHeaders, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?
         const raw = headers:get(ERROR_HEADER)
         if raw == nil then
             return nil

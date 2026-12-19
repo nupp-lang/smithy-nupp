@@ -84,7 +84,7 @@ function suite.closeIsExactlyOnce(): nil
     -- A response body read after dispose fails with Closed, never stale bytes.
     const responseBody = http.StreamBody(io.Reader.of("stale"), 5, nil)
     const response = http.HttpResponse(
-        status = 200, headers = http.Headers.empty(), body = responseBody, transfer = http.TransferState.notSent()
+        status = 200, headers = http.HttpHeaders.empty(), body = responseBody, transfer = http.TransferState.notSent()
     )
     response:dispose("discard")
     response:close()

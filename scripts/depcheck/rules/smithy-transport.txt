@@ -1,0 +1,3 @@
+# smithy.transport: the rewrite packages it may import, one per line, from
+# the architecture's ## Levels table.
+smithy.http

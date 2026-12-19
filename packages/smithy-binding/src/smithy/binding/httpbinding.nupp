@@ -691,7 +691,7 @@ const BODY_MEMBERS = BodyMembers()
 -- the headers, the other members from the body by the codec. It keeps the
 -- first problem it meets in problem, which deserialize returns.
 local record ResponseReader is schema.ShapeDeserializer
-    @readonly headers: http.Headers
+    @readonly headers: http.HttpHeaders
     @readonly response: http.HttpResponse
     @readonly codec: Codec?
     @readonly mediaType: string?

@@ -1,0 +1,65 @@
+--[[
+smithy.model.knowledgeindex: derived facts about one Model, after Smithy's
+KnowledgeIndex, Model.getKnowledge and OperationIndex. An index is built once
+per model and index name, and the same instance is returned after that.
+]]
+module smithy.model.knowledgeindex
+
+const {type Model} = require("smithy.model.model")
+const {type Shape} = require("smithy.model.shape")
+const {type ShapeId} = require("smithy.model.shapeid")
+
+--- A value computed from one Model and cached for that model, as Smithy's
+--- KnowledgeIndex. An index never changes after it is built.
+export interface KnowledgeIndex
+    model: function(self: KnowledgeIndex): Model
+end
+
+--- Returns the index named name for model, building it with build on the
+--- first call for that model and name and returning the same instance on
+--- every later call. The cache lives as long as the model does. A build
+--- that raises caches nothing, and the error reaches the caller.
+--- @raises string "unimplemented"
+export function knowledge(model: Model, name: string, build: function(Model): KnowledgeIndex): KnowledgeIndex
+    error("unimplemented")
+end
+
+--- The input, output and errors of each operation, as Smithy's
+--- OperationIndex. The names drop Smithy's get prefix, as Model:shape does.
+export record OperationIndex is KnowledgeIndex
+    @readonly source: Model
+
+    --- Returns the cached OperationIndex of model.
+    --- @raises string "unimplemented"
+    function of(model: Model): OperationIndex
+        error("unimplemented")
+    end
+
+    --- Returns the model the index was built from.
+    --- @raises string "unimplemented"
+    function model(self): Model
+        error("unimplemented")
+    end
+
+    --- Returns the input structure of operation, or nil when operation is no
+    --- operation of the model or names no input.
+    --- @raises string "unimplemented"
+    function inputShape(self, operation: ShapeId): Shape?
+        error("unimplemented")
+    end
+
+    --- Returns the output structure of operation, or nil when operation is
+    --- no operation of the model or names no output.
+    --- @raises string "unimplemented"
+    function outputShape(self, operation: ShapeId): Shape?
+        error("unimplemented")
+    end
+
+    --- Returns the errors of operation in the model's order, followed by
+    --- the errors of its service that the operation does not list, or an
+    --- empty list when operation is no operation of the model.
+    --- @raises string "unimplemented"
+    function errors(self, operation: ShapeId): {Shape}
+        error("unimplemented")
+    end
+end
