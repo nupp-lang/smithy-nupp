@@ -1,0 +1,37 @@
+--[[
+smithy.schema.converter: SchemaConverter, after Smithy-Java's dynamic-schemas
+SchemaConverter: the one converter from the shapes of a loaded Model to
+Schemas. It builds a shape's schema on first use, with the schemas it
+reaches, and never the whole model.
+]]
+module smithy.schema.converter
+
+const model = require("smithy.model")
+const {type Schema} = require("smithy.schema.schema")
+const {type RegistryError} = require("smithy.schema.registry")
+
+--- Converts shapes of one Model to Schemas, as Smithy-Java's SchemaConverter.
+--- A converter caches each schema it builds, so the same shape gives the same
+--- Schema for the converter's life, and two converters over one model give
+--- equal but separate schemas.
+export record SchemaConverter
+    @private source: model.Model
+
+    --- Returns a converter over loaded, as Smithy-Java's new
+    --- SchemaConverter(model). It builds nothing until getSchema is called.
+    constructor(self, loaded: model.Model)
+        self.source = loaded
+    end
+
+    --- Returns the Schema of shape, as Smithy-Java's getSchema: built on
+    --- the first call from the shape, its members, traits and every shape it
+    --- targets, a recursive target included, and taken from the cache after.
+    --- A shape the converter has not been asked for, and that no asked-for
+    --- shape reaches, is never built. Returns nil and the RegistryError of the
+    --- first shape that can't be built, such as a member target missing from
+    --- the model, and caches nothing for it.
+    --- @raises string "unimplemented"
+    function getSchema(self, shape: model.Shape): (Schema?, RegistryError?)
+        error("unimplemented")
+    end
+end

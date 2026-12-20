@@ -1,0 +1,51 @@
+--[[
+smithy.schema.bigdecimal: BigDecimal, the one exact decimal type, for the
+bigInteger and bigDecimal values that Smithy-Java holds as java.math
+BigInteger and BigDecimal. Serializers and Documents pass these values as
+their decimal text, which loses no digit; BigDecimal reads that text into a
+sign, digits and an exponent, and compares by value.
+]]
+module smithy.schema.bigdecimal
+
+--- An exact decimal: sign times digits times ten to the exponent. digits
+--- holds no leading zero, and is "0" only when sign is 0. "1.50", "1.5" and
+--- "15E-1" are equal: each reads as sign 1, digits "15", exponent -1.
+export record BigDecimal
+    @readonly sign: integer
+    @readonly digits: string
+    @readonly exponent: integer
+
+    --- Returns the value of text: an optional sign, digits with at most one
+    --- point, and an optional exponent such as "E-12", as Smithy's JSON and
+    --- XML number text. Returns nil and a message naming the first bad
+    --- offset for any other text, for more than maxDigits digits, or for an
+    --- exponent outside -maxDigits * 100 to maxDigits * 100. maxDigits is
+    --- 1000 when nil, so a hostile text can't make the value unbounded.
+    --- @raises string "unimplemented"
+    function parse(text: string, maxDigits: integer?): (BigDecimal?, string?)
+        error("unimplemented")
+    end
+
+    --- Returns the canonical text of the value: plain decimal notation, such
+    --- as "-1.5" or "300", when the exponent is between -20 and 20, and the
+    --- digits with an "E" exponent, such as "15E-30", otherwise. parse of the
+    --- text gives an equal value.
+    --- @raises string "unimplemented"
+    function toString(self): string
+        error("unimplemented")
+    end
+
+    --- Returns -1, 0 or 1 as self is less than, equal to or greater than
+    --- other, by value, as Java's BigDecimal.compareTo.
+    --- @raises string "unimplemented"
+    function compareTo(self, other: BigDecimal): integer
+        error("unimplemented")
+    end
+
+    --- Returns whether the value has no fractional part, as a bigInteger
+    --- value must.
+    --- @raises string "unimplemented"
+    function isInteger(self): boolean
+        error("unimplemented")
+    end
+end

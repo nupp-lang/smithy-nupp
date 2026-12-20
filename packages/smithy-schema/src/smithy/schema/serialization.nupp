@@ -8,6 +8,7 @@ module smithy.schema.serialization
 
 const {type Schema, type MemberSchema} = require("smithy.schema.schema")
 const model = require("smithy.model")
+const {type HttpBody} = require("smithy.http")
 
 --- Writes one shape's data by schema. Members arrive in declaration order with
 --- their member schemas; an absent member is never written and writeNull
@@ -30,6 +31,14 @@ export interface ShapeSerializer
     writeTimestamp: function(self, schema: Schema, value: number): nil
     writeDocument: function(self, schema: Schema, value: Document): nil
     writeNull: function(self, schema: Schema): nil
+
+    --- Writes a smithy.api#streaming member's body, as Smithy-Java's
+    --- writeDataStream. By default it writes nothing, as Smithy-Java's does:
+    --- only a serializer that places a payload, such as HTTP binding's,
+    --- takes the body.
+    function writeDataStream(self, schema: Schema, value: HttpBody): nil
+        return nil
+    end
 end
 
 --- Writes one map entry's key and value. Passed only to the callback of
@@ -77,6 +86,15 @@ export interface ShapeDeserializer
     readDocument: function(self): Document
     isNull: function(self): boolean
     readNull: function(self): nil
+
+    --- Reads a smithy.api#streaming member's body, as Smithy-Java's
+    --- readDataStream. By default it raises, as Smithy-Java's does: only a
+    --- deserializer that holds a response body, such as HTTP binding's, has
+    --- one to give.
+    --- @raises string "cannot read a data stream from this deserializer"
+    function readDataStream(self, schema: Schema): HttpBody
+        error("cannot read a data stream from this deserializer")
+    end
 end
 
 --- A value that writes itself through any ShapeSerializer.

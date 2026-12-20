@@ -18,16 +18,16 @@ set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
 # Fixed dependency order, shared with check-all.sh.
-PACKAGES="smithy-model smithy-compat smithy-schema smithy-http smithy-codec smithy-endpoints smithy-client smithy-binding smithy-dynamic smithy-transport smithy-aws smithy-endpoint-compiler smithy-codegen smithy-conformance"
+PACKAGES="smithy-model smithy-retry smithy-compat smithy-schema smithy-http smithy-codec smithy-endpoints smithy-client smithy-binding smithy-dynamic smithy-transport smithy-aws smithy-endpoint-compiler smithy-codegen smithy-conformance"
 
 # The src roots of a package's transitive architecture dependencies, in
 # dependency order.
 src_roots() {
     case "$1" in
-        smithy-schema) echo "../smithy-model/src" ;;
+        smithy-schema) echo "../smithy-model/src ../smithy-http/src" ;;
         smithy-transport) echo "../smithy-http/src" ;;
         smithy-endpoints) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src" ;;
-        smithy-codec) echo "../smithy-model/src ../smithy-schema/src" ;;
+        smithy-codec) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src" ;;
         smithy-client) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src ../smithy-codec/src" ;;
         smithy-binding) echo "$(src_roots smithy-client) ../smithy-client/src" ;;
         smithy-dynamic) echo "$(src_roots smithy-client) ../smithy-client/src" ;;

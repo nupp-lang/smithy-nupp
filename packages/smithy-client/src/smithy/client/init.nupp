@@ -9,7 +9,6 @@ module smithy.client
 
 const protocol = require("smithy.client.protocol")
 const http = require("smithy.client.http")
-const context = require("smithy.client.context")
 const auth = require("smithy.client.auth")
 const pipeline = require("smithy.client.pipeline")
 
@@ -30,9 +29,6 @@ export type AmznErrorHeaderExtractor = http.AmznErrorHeaderExtractor
 export const AmznErrorHeaderExtractor = http.AmznErrorHeaderExtractor
 export type ErrorPayloadParser = http.ErrorPayloadParser
 export const DEFAULT_ERROR_PAYLOAD_PARSER = http.DEFAULT_ERROR_PAYLOAD_PARSER
-export type Context = context.Context
-export const Context = context.Context
-export type ContextKey<T> = context.ContextKey<T>
 export type Identity = auth.Identity
 export type IdentityResult = auth.IdentityResult
 export const IdentityResult = auth.IdentityResult

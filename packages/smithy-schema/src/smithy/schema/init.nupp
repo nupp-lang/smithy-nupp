@@ -2,7 +2,8 @@
 smithy.schema: interned runtime schemas built from a Model or from generated
 descriptors, trait keys, typed extensions, Smithy-Java's serializer stack and
 Document, per-client type registries, and schema-backed values. It imports
-smithy.model and the standard library only.
+smithy.model, smithy.http for data stream bodies, and the standard library
+only.
 ]]
 module smithy.schema
 
@@ -17,6 +18,10 @@ const document = require("smithy.schema.document")
 const traits = require("smithy.schema.traits")
 const apioperation = require("smithy.schema.apioperation")
 const documentbuilder = require("smithy.schema.documentbuilder")
+const context = require("smithy.schema.context")
+const converter = require("smithy.schema.converter")
+const errors = require("smithy.schema.errors")
+const bigdecimal = require("smithy.schema.bigdecimal")
 
 export type Schema = schema.Schema
 export type MemberSchema = schema.MemberSchema
@@ -64,3 +69,13 @@ export type ValueLimits = value.ValueLimits
 export const ValueLimits = value.ValueLimits
 export type ValidationError = value.ValidationError
 export const ValidationError = value.ValidationError
+export type Context = context.Context
+export const Context = context.Context
+export type ContextKey<T> = context.ContextKey<T>
+export type SchemaConverter = converter.SchemaConverter
+export const SchemaConverter = converter.SchemaConverter
+export type ErrorFault = errors.ErrorFault
+export const errorFault = errors.errorFault
+export const httpStatusCode = errors.httpStatusCode
+export type BigDecimal = bigdecimal.BigDecimal
+export const BigDecimal = bigdecimal.BigDecimal

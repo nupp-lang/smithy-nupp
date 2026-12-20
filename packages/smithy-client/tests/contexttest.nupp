@@ -1,5 +1,6 @@
 local test = require("assert")
 const client = require("smithy.client")
+const schema = require("smithy.schema")
 local suite = {}
 
 local record FixedIdentity is client.Identity
@@ -7,9 +8,9 @@ local record FixedIdentity is client.Identity
 end
 
 function suite.putAndGetKeepOtherContextsUnchanged(): nil
-    const region = client.Context.key<string>("Region")
-    const first = client.Context.create()
-    const second = client.Context.create()
+    const region = schema.Context.key<string>("Region")
+    const first = schema.Context.create()
+    const second = schema.Context.create()
     test.eq(first:put(region, "us-east-1"), first)
     test.eq(first:get(region), "us-east-1")
     test.eq(second:get(region), nil)
@@ -18,9 +19,9 @@ function suite.putAndGetKeepOtherContextsUnchanged(): nil
 end
 
 function suite.twoKeysWithOneNameAreDifferentKeys(): nil
-    const first = client.Context.key<string>("Signing name")
-    const second = client.Context.key<string>("Signing name")
-    const context = client.Context.create():put(first, "slice")
+    const first = schema.Context.key<string>("Signing name")
+    const second = schema.Context.key<string>("Signing name")
+    const context = schema.Context.create():put(first, "slice")
     test.eq(context:get(first), "slice")
     test.eq(context:get(second), nil)
 end
@@ -29,7 +30,7 @@ function suite.staticIdentityResolverReturnsItsIdentityAndType(): nil
     const identity = FixedIdentity(name = "fixture")
     const resolver = client.StaticIdentityResolver("aws.credentials", identity)
     test.eq(resolver:identityType(), "aws.credentials")
-    const result = resolver:resolveIdentity(client.Context.create())
+    const result = resolver:resolveIdentity(schema.Context.create())
     test.eq(result.identity, identity)
     test.eq(result.error, nil)
 end

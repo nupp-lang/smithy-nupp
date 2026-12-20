@@ -1,10 +1,10 @@
 --[[
-smithy.client.context: Context and its typed keys, as smithy-java's context
+smithy.schema.context: Context and its typed keys, as smithy-java's context
 module Context and Context.Key: the property bag auth schemes, identity
 resolvers and signers read. Nupp has no nested type, so Context.Key is
 ContextKey, and Context.key makes one.
 ]]
-module smithy.client.context
+module smithy.schema.context
 
 --- A typed key into a Context, as smithy-java's Context.Key. Keys compare by
 --- identity, so each is made once with Context.key and shared; its name is

@@ -152,7 +152,7 @@ local record TestIdentityResolver is client.IdentityResolver
         return self.type
     end
 
-    function resolveIdentity(self, _: client.Context): client.IdentityResult
+    function resolveIdentity(self, _: schema.Context): client.IdentityResult
         trace[#trace + 1] = `identity ${self.type}`
         if self.fails then
             return client.IdentityResult(error = `no credentials for ${SECRET}`)
@@ -164,7 +164,7 @@ end
 local record TestSigner is client.Signer
     @readonly mode: string = "ok"
 
-    function sign(self, request: http.HttpRequest, _: client.Identity, _: client.Context): (client.SignResult?, client.AuthException?)
+    function sign(self, request: http.HttpRequest, _: client.Identity, _: schema.Context): (client.SignResult?, client.AuthException?)
         trace[#trace + 1] = "sign"
         if self.mode == "fail" then
             return nil, client.AuthException(message = "signing failed")
@@ -198,11 +198,11 @@ local record TestScheme is client.AuthScheme
         return self.signs
     end
 
-    function getSignerProperties(self, context: client.Context): client.Context
+    function getSignerProperties(self, context: schema.Context): schema.Context
         return context
     end
 
-    function getIdentityProperties(self, context: client.Context): client.Context
+    function getIdentityProperties(self, context: schema.Context): schema.Context
         return context
     end
 end
@@ -269,7 +269,7 @@ local function run(case: Case, registry: schema.SchemaRegistry): (any?, client.S
     const pipeline = client.ClientPipeline(protocol = protocol, transport = TraceTransport(case.status, case.transportFails))
     const call = client.ClientCall(
         operation, nil as any, TestResolver(fails = case.resolverFails), {}, {["SDK::Endpoint"] = "https://slice.example"},
-        case.schemes, case.resolvers, client.Context.create(), schema.TypeRegistry.builder():build()
+        case.schemes, case.resolvers, schema.Context.create(), schema.TypeRegistry.builder():build()
     )
     const value, problem = pipeline:execute(call)
     pipeline:close()
@@ -455,7 +455,7 @@ end
 
 local function config(): affine(ClientConfig, ClientConfig.close)
     return client.ClientConfig(
-        transport = TraceTransport(200, false), context = client.Context.create(),
+        transport = TraceTransport(200, false), context = schema.Context.create(),
         typeRegistry = schema.TypeRegistry.builder():build()
     )
 end

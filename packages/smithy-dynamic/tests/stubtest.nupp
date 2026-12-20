@@ -104,7 +104,7 @@ local record TestIdentity is client.Identity
 end
 
 local record TestSigner is client.Signer
-    function sign(self, request: http.HttpRequest, _: client.Identity, _: client.Context): (client.SignResult?, client.AuthException?)
+    function sign(self, request: http.HttpRequest, _: client.Identity, _: schema.Context): (client.SignResult?, client.AuthException?)
         trace[#trace + 1] = "sign"
         return client.SignResult(signedRequest = request, signature = "SIG"), nil
     end
@@ -123,11 +123,11 @@ local record TestScheme is client.AuthScheme
         return TestSigner()
     end
 
-    function getSignerProperties(self, context: client.Context): client.Context
+    function getSignerProperties(self, context: schema.Context): schema.Context
         return context
     end
 
-    function getIdentityProperties(self, context: client.Context): client.Context
+    function getIdentityProperties(self, context: schema.Context): schema.Context
         return context
     end
 end
@@ -173,7 +173,7 @@ local function attempt(loaded: model.Model, service: string, registry: client.Pr
         transport = TraceTransport(),
         endpointBuiltIns = builtIns ?? {["SDK::Endpoint"] = "https://slice.example"},
         supportedAuthSchemes = {TestScheme()}, identityResolvers = {client.StaticIdentityResolver("aws.credentials", TestIdentity())},
-        context = client.Context.create(), typeRegistry = schema.TypeRegistry.builder():build()
+        context = schema.Context.create(), typeRegistry = schema.TypeRegistry.builder():build()
     ))
 end
 
