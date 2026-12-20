@@ -3,7 +3,7 @@
   "package": "smithy.http",
   "exports": [
     { "name": "BodyError", "signature": "const = body.BodyError" },
-    { "name": "BodyError", "signature": "type = record { @readonly kind: \"Closed\" | \"AlreadyConsumed\" | \"LengthMismatch\" | \"ConcurrentRead\" | \"ChecksumMismatch\" | \"UnknownLength\"; @readonly expected: integer?; @readonly actual: integer? }" },
+    { "name": "BodyError", "signature": "type = record { @readonly kind: \"Closed\" | \"AlreadyConsumed\" | \"LengthMismatch\" | \"ConcurrentRead\" | \"ChecksumMismatch\" | \"UnknownLength\" | \"ReadFailed\" | \"Cancelled\"; @readonly expected: integer?; @readonly actual: integer?; @readonly cause: string? = nil }" },
     { "name": "ByteBody", "signature": "const = body.ByteBody" },
     { "name": "ByteBody", "signature": "type = record { @readonly bytes: bytes.SharedBytes | string; function length(self): integer; function replayable(self): boolean; function hasKnownLength(self): boolean; function reader(self): io.Reader; function close(self): nil }" },
     { "name": "ChecksumAlgorithm", "signature": "type = \"crc32\" | \"crc32c\" | \"crc64nvme\" | \"sha1\" | \"sha256\"" },
@@ -35,7 +35,7 @@
     { "name": "RequestCompressionPolicy", "signature": "const = compression.RequestCompressionPolicy" },
     { "name": "RequestCompressionPolicy", "signature": "type = record { @readonly disabled: boolean = false; @readonly minCompressionSizeBytes: integer = 10240; function validate(policy: RequestCompressionPolicy): string?; function apply(self, request: HttpRequest, encodings: {string}, algorithms: {CompressionAlgorithm}): (HttpRequest?, BodyError?) }" },
     { "name": "ResponseChecksumPolicy", "signature": "const = checksum.ResponseChecksumPolicy" },
-    { "name": "ResponseChecksumPolicy", "signature": "type = record { @readonly when: \"required\" | \"supported\"; @readonly algorithms: {ChecksumAlgorithm}; function select(self, response: HttpResponse, requested: boolean): (ChecksumAlgorithm?, string?); function validate(self, response: HttpResponse, requested: boolean, limitBytes: integer): (HttpResponse?, BodyError?) }" },
+    { "name": "ResponseChecksumPolicy", "signature": "type = record { @readonly when: \"required\" | \"supported\"; @readonly algorithms: {ChecksumAlgorithm}; function select(self, response: HttpResponse, requested: boolean): (ChecksumAlgorithm?, string?); function validate(self, response: HttpResponse, requested: boolean, limitBytes: integer): (HttpResponse?, ChecksumAlgorithm?, BodyError?) }" },
     { "name": "ResponseDisposal", "signature": "type = \"close\" | \"drain\" | \"discard\"" },
     { "name": "StreamBody", "signature": "const = body.StreamBody" },
     { "name": "StreamBody", "signature": "type = record { source: any; @readonly size: integer; @readonly contentType: string?; handed: boolean; closed: boolean; function length(self): integer; function hasKnownLength(self): boolean; function replayable(self): boolean; function reader(exclusive self): (io.Reader?, BodyError?); function close(self): nil }" },

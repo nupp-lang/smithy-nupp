@@ -6,11 +6,15 @@ module smithy.http.body
 
 --- Why a body read failed. It never carries body bytes. ChecksumMismatch
 --- means a response body's checksum differs from the one its header sent;
---- UnknownLength means an operation needs a length the body doesn't know.
+--- UnknownLength means an operation needs a length the body doesn't know;
+--- ReadFailed means the body's reader failed, with the reader's error text,
+--- never body bytes, as cause; Cancelled means the caller's task scope was
+--- cancelled while the body was read.
 export record BodyError
-    @readonly kind: "Closed" | "AlreadyConsumed" | "LengthMismatch" | "ConcurrentRead" | "ChecksumMismatch" | "UnknownLength"
+    @readonly kind: "Closed" | "AlreadyConsumed" | "LengthMismatch" | "ConcurrentRead" | "ChecksumMismatch" | "UnknownLength" | "ReadFailed" | "Cancelled"
     @readonly expected: integer?
     @readonly actual: integer?
+    @readonly cause: string? = nil
     metamethod __tostring: function(self): string
 end
 

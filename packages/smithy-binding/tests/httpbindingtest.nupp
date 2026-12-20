@@ -330,6 +330,18 @@ function suite.testReadsHeaderMembersAndBodyMembers(): nil
     reply:close()
 end
 
+function suite.testAStreamBodyOfUnknownLengthIsReadToItsEnd(): nil
+    const reply = http.HttpResponse(
+        status = 200, headers = http.HttpHeaders.of({{"Content-Type", "application/json"}}) as http.HttpHeaders,
+        body = http.StreamBody(io.Reader.of(`{"result":"ok"}`), nil, nil), transfer = http.TransferState.notSent()
+    )
+    test.eq(reply.body:length(), -1)
+    const value, problem = readOutput(reply, "application/json")
+    test.eq(problem, nil)
+    test.eq((member(value, "result") as schema.Document):asString(), "ok")
+    reply:close()
+end
+
 function suite.testAnEmptyBodyReadsOnlyTheHeaders(): nil
     const reply = response(204, {{"ETag", "abc"}}, "")
     const value, problem = readOutput(reply, "application/json")

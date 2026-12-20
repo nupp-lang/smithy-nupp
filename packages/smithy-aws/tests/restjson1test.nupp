@@ -461,6 +461,18 @@ function suite.testErrorBodyParseFailure(): nil
     test.eq(((byCodec.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
     const byDocument = plain:createError(operation, errors, response(404, {}, `{"__type":"ItemNotFound","message":"gone"}`))
     test.eq(((byDocument.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
+    -- A stream body of unknown length (length -1) is read to its end, under
+    -- the same bound, never as read(-1).
+    local function streamed(text: string): http.HttpResponse
+        return http.HttpResponse(
+            status = 404, headers = http.HttpHeaders.of({{"X-Amzn-Errortype", "ItemNotFound"}}) as http.HttpHeaders,
+            body = http.StreamBody(io.Reader.of(text), nil, nil), transfer = http.TransferState.notSent()
+        )
+    end
+    const byStream = plain:createError(operation, errors, streamed(`{"message":"gone"}`))
+    test.eq(((byStream.document as schema.Document):getMember("message") as schema.Document):asString(), "gone")
+    const bigStream = small:createError(operation, errors, streamed(`{"message":"gone"}`))
+    test.eq(bigStream.parseError?.reason, "error body exceeds maxBodyBytes")
 end
 
 -- A KnownErrorFactory that records each call and reads with the codec. With

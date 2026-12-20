@@ -3,14 +3,9 @@
 The model library in `smithy.model`: the one loader, shapes and traits, nodes, validation events and the structural checks, and knowledge indexes. It answers AR1.1 of `smithy-nupp-rewrite-architecture`.
 
 ## Requirements
-### Requirement M1: One loader
-1. `ModelAssembler` SHALL be the only reader of Smithy models in the SDK, with one source shape whose first kind is the Smithy 2.0 JSON AST, and the generator and the dynamic client SHALL read models only through it (AR1.1).
-2. The assembler SHALL bound each load by `LoadLimits` and SHALL report every refusal as a `ValidationEvent`, never as a raised error (AR1.1).
-### Requirement M2: Model library parts
+### Requirement M1: Model library parts
 1. `smithy.model` SHALL export `Node` for trait, metadata and document values, and a shape's traits SHALL stay readable as `Node` values for traits the SDK does not know (AR1.1).
 2. `smithy.model` SHALL export `KnowledgeIndex` with a per-model cache and `OperationIndex`, as Smithy's `Model.getKnowledge` and `OperationIndex` (AR1.1).
-### Requirement M3: Model validation oracle
-1. The assembler's structural checks SHALL pass the JSON AST cases of Smithy's model validation files at `smithy-lang/smithy@981f95a2cae567752b70749c1f04502c076a7a63`, compared on event ID, severity and shape ID, with each case the model package's test skips named with its reason (AR1.1).
 
 ## Scope
 This design owns the `model-ingestion` area of the architecture's `## Major component contracts` and the `Model library` row of `## Components`: `smithy.model` at level 0, which imports no other rewrite package. It places the eight parts of the model library that the guide's `SMITHY_JAVA.md` "Smithy Model Library" names:
@@ -28,6 +23,8 @@ This design owns the `model-ingestion` area of the architecture's `## Major comp
 
 Out of scope: the IDL parser, selectors, `ValidatorFactory` and value validation, which Smithy runs before the generator sees a model; a model's IDL file is converted with `smithy ast` first.
 
+The one loader is the landed `ModelAssembler`: the generator and the dynamic client read models only through it, each load is bounded by `LoadLimits`, and every refusal is a `ValidationEvent`, never a raised error. Its structural checks are judged by Smithy's model validation files, which the oracle runner runs, as Open items 1 says.
+
 Not designed here: the shape-to-schema converter, which `smithy-nupp-rewrite-design-core-schema` designs.
 
 ## Files
@@ -38,7 +35,6 @@ Package: `smithy.model` at `packages/smithy-model/`. The landed files keep their
 | `packages/smithy-model/src/smithy/model/node.nupp` | stub | spec |
 | `packages/smithy-model/src/smithy/model/knowledgeindex.nupp` | stub | spec |
 | `scripts/depcheck/rules/smithy-model.txt` | build | spec |
-| `packages/smithy-model/tests/errorfiles/smithy/manifest.json` | oracle | `smithy-nupp-rewrite-core-model-validation-files` |
 
 - `packages/smithy-model/src/smithy/model/init.nupp` exports `Node`, `NodeType`, `KnowledgeIndex`, `knowledge` and `OperationIndex` beside the landed exports, and `packages/smithy-model/surface.json` records them.
 - `scripts/depcheck/rules/smithy-model.txt` lists the imports `## Levels` gives `smithy.model`: none.
@@ -63,6 +59,8 @@ A node round-trips the value it was built from, lists object members sorted by n
 | `Node.from` of `[]` decoded | An empty `array` node; `toValue()` is still an array for `serde.json.isarray` |
 | `Node.from` of `{}` decoded, and of a plain `{}` | An empty `object` node each; `memberNames()` is `{}` |
 | `Node.from` of an array whose second element is a function | nil and `/1` |
+| `Node.from` of `{[true] = 1}` | nil and `""`, the root pointer, since its key is not a string |
+| `Node.from` of a table `t` with `t.self = t` | nil and `/self`, where `t` is met again |
 | `member("missing")` on an object node | nil |
 | `elements()` on a string node | `{}` |
 
@@ -90,13 +88,11 @@ A node round-trips the value it was built from, lists object members sorted by n
 | An operation listing an error ID that is not in the model | That error is left out |
 | An operation listing an error ID that names a string shape | That error is left out |
 
-### D4: One loader and its validation files
-The assembler is the one loader, and its structural checks match Smithy's on the validation files. The cases are the oracle's, cited by file: each `<name>.json` of the vendored error files with its `<name>.errors`. The model package's own test runs them, as the landed `malformedtest` runs the loader cases, because `smithy.model` at level 0 cannot import the oracle runner in `smithy.conformance` at level 2.
+### D4: One loader
+The landed assembler is the one loader, and it refuses with events, never with an error. Its structural checks against Smithy's validation files are the oracle runner's, as `## Oracles` says.
 
 | Input | Expected |
 | --- | --- |
-| Each vendored `<name>.json` the test doesn't skip | Its events equal the `<name>.errors` lines on event ID, severity and shape ID |
-| A case whose events come only from validators the SDK doesn't run | Skipped, with the reason `validator not run` |
 | A source over `LoadLimits.maxFileBytes` | A broken result with one ERROR event; no raised error |
 | A source whose text is not JSON | A broken result with one `Model.MalformedJson` ERROR event |
 
@@ -112,12 +108,11 @@ A `Model` and its shapes, traits and nodes are immutable after `assemble` return
 - `modeltest/nodeKinds`: the cases of D1, and a property test that `Node.from(v):toValue()` is deeply equal to `v` and `memberNames()` is sorted for generated JSON values.
 - `modeltest/knowledgeCache`: the cases of D2, and that the cache holds no model alive after the model is dropped.
 - `modeltest/operationIndex`: the cases of D3 over `tests/fixtures/valid`.
-- `modeltest/validationFiles`: the cases of D4, in the model package.
-- The landed `malformedtest`, `loadertest`, `closuretest`, `determinismtest` and `shapeidtest` keep passing.
-- Covers `A1`: `smithy-nupp-rewrite-core-model-validation-files`, `modeltest/validationFiles`
+- The landed `malformedtest`, `loadertest`, `closuretest`, `determinismtest` and `shapeidtest` keep passing; `malformedtest` holds the cases of D4.
+- Covers `A1`: `smithy-nupp-rewrite-build-oracle-runner`, `conformancetest/modelValidationFiles`
 
 ## Oracles
-- Model validation files: the `.json` cases with their `.errors` files under `smithy-model/src/test/resources/software/amazon/smithy/model/errorfiles/` of `smithy-lang/smithy` at `981f95a2cae567752b70749c1f04502c076a7a63`, the `loader` cases as they are and the `validators` cases of structural checks converted with `smithy ast`. The case IDs are `errorfiles/loader/*` and `errorfiles/validators/*`, by file name. `smithy-nupp-rewrite-core-model-validation-files` runs them in `modeltest/validationFiles`, with each skipped case's reason beside it.
+- Model validation files: the `.json` cases with their `.errors` files under `smithy-model/src/test/resources/software/amazon/smithy/model/errorfiles/` of `smithy-lang/smithy` at `981f95a2cae567752b70749c1f04502c076a7a63`, the `loader` cases as they are and the `validators` cases of structural checks converted with `smithy ast`. The case IDs are `errorfiles/loader/*` and `errorfiles/validators/*`, by file name. The oracle runner puts them on its pass list through the `ModelAssembler` the dynamic client loads with, after the runner lands, as the guide's oracle rule requires (`rules.md` "Oracles"); this design's tasks put none on a pass list.
 - Nodes and knowledge indexes: no oracle covers them; `## Tests` carries them.
 
 ## Commands
@@ -131,40 +126,35 @@ A `Model` and its shapes, traits and nodes are immutable after `assemble` return
 - The architecture's `## Runtime schemas`: the eight parts, and unknown traits kept as `Node` values.
 
 ## Task order
-Nodes, the knowledge indexes and the validation files change different files of one level 0 package, so they land side by side in one phase. None of them needs the oracle runner: the validation files run in the model package's own test.
+Nodes and the knowledge indexes change different files of one level 0 package, so they land side by side in one phase. Neither needs the oracle runner; the validation files wait for it, in the runner's own task.
 
 ## Breaking changes from previous version
 None.
 
+## Open items
+1. Vendoring Smithy's model validation files at `981f95a2cae567752b70749c1f04502c076a7a63` with a manifest, and running their structural cases on the pass list through the `ModelAssembler`: `smithy-nupp-rewrite-build-oracle-runner`.
+
 <!-- task-graph -->
 ```mermaid
 graph TD
-  subgraph phase_smithy_nupp_rewrite_core_model_parts["smithy-nupp-rewrite-core-model-parts Fill the model stubs and pass the validation files"]
+  subgraph phase_smithy_nupp_rewrite_core_model_parts["smithy-nupp-rewrite-core-model-parts Fill the model stubs"]
     smithy_nupp_rewrite_core_model_nodes["smithy-nupp-rewrite-core-model-nodes Implement nodes behind their stub"]
     smithy_nupp_rewrite_core_model_knowledge["smithy-nupp-rewrite-core-model-knowledge Implement the knowledge cache and the operation index"]
-    smithy_nupp_rewrite_core_model_validation_files["smithy-nupp-rewrite-core-model-validation-files Vendor the validation files and pass their structural cases"]
   end
 ```
 <!-- /task-graph -->
 
 ## Tasks
-- [ ] `smithy-nupp-rewrite-core-model-parts` Fill the model stubs and pass the validation files (**PARALLEL**) (**PHASE**)
+- [ ] `smithy-nupp-rewrite-core-model-parts` Fill the model stubs (**PARALLEL**) (**PHASE**)
   - [ ] `smithy-nupp-rewrite-core-model-nodes` Implement nodes behind their stub
-    - Implements: M2.1, AR1.1, §D1
+    - Implements: M1.1, AR1.1, §D1
     - Replaces every stub body in `packages/smithy-model/src/smithy/model/node.nupp`, keeping each stub signature.
     - Uses: `smithy.model`
     - `modeltest/nodeKinds` proves the cases of D1 and the round-trip property; the pre-ready checks pass.
     - Rollback: revert the PR; the stubs stay and still build.
   - [ ] `smithy-nupp-rewrite-core-model-knowledge` Implement the knowledge cache and the operation index
-    - Implements: M2.2, AR1.1, §D2, §D3
+    - Implements: M1.2, AR1.1, §D2, §D3
     - Replaces every stub body in `packages/smithy-model/src/smithy/model/knowledgeindex.nupp`, keeping each stub signature.
     - Uses: `smithy.model`
     - `modeltest/knowledgeCache` and `modeltest/operationIndex` prove the cases of D2 and D3; the pre-ready checks pass.
     - Rollback: revert the PR; the stubs stay and still build.
-  - [ ] `smithy-nupp-rewrite-core-model-validation-files` Vendor the validation files and pass their structural cases
-    - Implements: M1.1, M1.2, M3.1, AR1.1, §D4
-    - Adds `packages/smithy-model/tests/errorfiles/smithy/manifest.json`: each vendored file's source path and SHA-256 at `981f95a2cae567752b70749c1f04502c076a7a63`, with the upstream `NOTICE`.
-    - Changes `packages/smithy-model/tests/errorfiles/smithy/`: replaces the copy at `7e21b5cb08d8a139c7f6d800d784e91c93529c2c` with the pinned one, and adds the structural `validators` cases.
-    - Uses: `smithy.model`
-    - `modeltest/validationFiles` runs each vendored case in the model package; every case it doesn't skip passes, and each skipped case names its reason.
-    - Rollback: revert the PR; the earlier copy and `malformedtest` stay.

@@ -10,21 +10,29 @@ const {type BodyError} = require("smithy.http.body")
 const {type ChecksumAlgorithm} = require("smithy.http.checksum")
 const {type HttpRequest} = require("smithy.http.request")
 
---- The chunk size used when a caller names none: 64 KiB of decoded bytes.
+--- The chunk size used for a stream body when a caller names none: 64 KiB
+--- of decoded bytes.
 export const DEFAULT_CHUNK_SIZE: integer = 65536
 
---- Returns request with its body framed as aws-chunked, chunkSize decoded
---- bytes to a chunk (DEFAULT_CHUNK_SIZE when nil), ending in the zero-length
---- chunk and one trailer line that carries algorithm's checksum of the decoded
---- bytes. The returned request appends aws-chunked to any content-encoding
---- value, so "gzip" becomes "gzip, aws-chunked"; sets x-amz-trailer to the
---- checksum header's name, x-amz-decoded-content-length to the body's length
---- and content-length to the framed length; and keeps every other header.
+--- Returns request with its body framed as aws-chunked, as Smithy-Java's
+--- AwsChunkedDataStream writes it: each chunk is its size in lowercase hex,
+--- CRLF, its bytes and CRLF; then "0" CRLF, one trailer line
+--- "x-amz-checksum-<algorithm>:<base64>" CRLF, and a last CRLF. The first
+--- chunk is always written, so an empty body is
+--- "0\r\n\r\n0\r\nx-amz-checksum-crc32:AAAAAA==\r\n\r\n" for crc32
+--- (AwsChunkedDataStreamTest.java:150).
 ---
---- A byte body is framed at once into a byte body, so the result replays. A
---- stream body becomes a stream body whose reader frames the source as it is
---- read and writes the trailer after the last chunk; it is read once, as its
---- source is. An empty body is framed as the zero-length chunk and trailer.
+--- A byte or empty body is one chunk, as Smithy-Java frames it, and the
+--- result is a byte body, so it replays. A stream body of known length,
+--- which Smithy-Java refuses, becomes a stream body whose reader frames the
+--- source in chunks of chunkSize decoded bytes (DEFAULT_CHUNK_SIZE when nil)
+--- as it is read, in bounded memory, and writes the trailer after the last
+--- chunk; it is read once, as its source is.
+---
+--- The returned request appends aws-chunked to any content-encoding value,
+--- so "gzip" becomes "gzip, aws-chunked"; sets x-amz-trailer to the checksum
+--- header's name, x-amz-decoded-content-length to the body's length and
+--- content-length to the framed length; and keeps every other header.
 ---
 --- Returns nil and UnknownLength for a stream body whose length is unknown,
 --- because x-amz-decoded-content-length needs it; nil and AlreadyConsumed
@@ -34,14 +42,5 @@ export const DEFAULT_CHUNK_SIZE: integer = 65536
 --- @raises string "unimplemented"
 --- @raises string when chunkSize is less than 1
 export function frame(request: HttpRequest, algorithm: ChecksumAlgorithm, chunkSize: integer?): (HttpRequest?, BodyError?)
-    error("unimplemented")
-end
-
---- Returns the byte length of the aws-chunked framing of decodedLength bytes
---- with algorithm's trailer, the content-length frame sets. Internal to
---- smithy.http: the package does not export it.
---- @raises string "unimplemented"
---- @raises string when decodedLength is negative or chunkSize is less than 1
-export function framedLength(decodedLength: integer, algorithm: ChecksumAlgorithm, chunkSize: integer?): integer
     error("unimplemented")
 end

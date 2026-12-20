@@ -21,7 +21,9 @@ export record Node
     --- table that serde.json.isarray reports is an array, so a decoded "[]"
     --- is an empty array; any other table is an object, so a plain {} is an
     --- empty object. Returns nil and the RFC 6901 pointer of the first value
-    --- that is none of these.
+    --- that is none of these: a function, a userdata, an object table with a
+    --- key that is not a string, or a table met again inside itself (a
+    --- cycle), at the pointer where it is met again.
     --- @raises string "unimplemented"
     function from(value: any): (Node?, string?)
         error("unimplemented")

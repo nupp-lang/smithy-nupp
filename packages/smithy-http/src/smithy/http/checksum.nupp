@@ -151,10 +151,13 @@ export record RequestChecksumPolicy
 
     --- Returns the request with algorithm's checksum: in its header, computed
     --- in one pass, for a byte or empty body; in an aws-chunked trailer, through
-    --- awsChunked, for a stream body. A request that already has an
-    --- x-amz-checksum-* header comes back unchanged, so a checksum the caller
-    --- set is sent as it is. A stream body whose reader was handed out returns
-    --- AlreadyConsumed, and one of unknown length returns UnknownLength.
+    --- awsChunked, for a stream body of known length. A request that already
+    --- has an x-amz-checksum-* header comes back unchanged, so a checksum the
+    --- caller set is sent as it is. A stream body of unknown length, such as a
+    --- compressed stream, comes back unchanged with no checksum, as
+    --- Smithy-Java's S3ExpressChecksumInterceptor lets a streaming body fall
+    --- through. A stream body whose reader was handed out returns
+    --- AlreadyConsumed.
     function apply(self, request: HttpRequest): (HttpRequest?, BodyError?)
         const body = request.body
         if body is StreamBody then
@@ -195,18 +198,25 @@ export record ResponseChecksumPolicy
         error("unimplemented")
     end
 
-    --- Returns response with its body checked against the selected checksum
-    --- before any byte of it reaches the caller. A byte body is checked at
-    --- once. A stream body is read whole before it is returned: up to
-    --- limitBytes into memory, and past limitBytes into a temporary file that
-    --- the returned body reads from and removes when it closes, so memory
-    --- stays bounded by limitBytes for a body of any size. A mismatch returns
-    --- nil and ChecksumMismatch, removes any temporary file and disposes the
-    --- response, and the caller has seen no byte. A response with nothing to
-    --- validate comes back unchanged. The status, headers and transfer state
-    --- never change.
+    --- Returns response, the algorithm that validated it, or nil when none
+    --- did, and nil; or nil, nil and the error. Only a bounded body is
+    --- validated, read and checked in memory before it is returned, so no
+    --- byte reaches the caller first: a byte body of any length, which is in
+    --- memory already, and a stream body of known length at most limitBytes,
+    --- which is read into a byte body. A stream body of unknown length or
+    --- longer than limitBytes is not read and comes back unchanged with nil:
+    --- validating it before delivery is smithy-nupp-rewrite-design-streaming's.
+    --- An empty body is not validated, because a HEAD answer carries the
+    --- object's checksum with no body; nor is a response select gives nothing
+    --- for. On a mismatch, a short read (LengthMismatch), a reader failure
+    --- (ReadFailed, with the reader's error text as cause) or a cancellation of
+    --- the caller's task scope (Cancelled), validate disposes the response and
+    --- returns the error, and the caller has no byte of the body. On success
+    --- the returned response keeps the status, headers and transfer state and
+    --- takes over the original's dispose hook, so it runs once.
     --- @raises string "unimplemented"
-    function validate(self, response: HttpResponse, requested: boolean, limitBytes: integer): (HttpResponse?, BodyError?)
+    --- @raises string when limitBytes is negative
+    function validate(self, response: HttpResponse, requested: boolean, limitBytes: integer): (HttpResponse?, ChecksumAlgorithm?, BodyError?)
         error("unimplemented")
     end
 end

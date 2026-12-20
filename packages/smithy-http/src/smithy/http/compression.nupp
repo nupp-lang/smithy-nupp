@@ -26,11 +26,13 @@ export record Gzip is CompressionAlgorithm
         error("unimplemented")
     end
 
-    --- Returns body compressed as one gzip member, as Smithy-Java's Gzip: a
-    --- byte body becomes a byte body; a stream body becomes a stream body of
-    --- unknown length whose reader compresses the source as it is read, in
-    --- bounded memory; an empty body becomes the gzip of no bytes. The
-    --- content type is kept.
+    --- Returns body compressed as one gzip member, as Smithy-Java's Gzip does
+    --- (Gzip.java:22-34): a stream body of unknown length becomes a stream
+    --- body of unknown length whose reader compresses the source as it is
+    --- read, in bounded memory; any other body, a stream of known length
+    --- included, is read whole and becomes a byte body of the compressed
+    --- bytes, whose length is known. An empty body becomes the gzip of no
+    --- bytes. The content type is kept.
     --- @raises string "unimplemented"
     function compress(self, body: HttpBody): (HttpBody?, BodyError?)
         error("unimplemented")
