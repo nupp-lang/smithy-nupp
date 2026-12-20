@@ -1,0 +1,269 @@
+local test = require("assert")
+const model = require("smithy.model")
+local suite = {}
+
+-- Returns whether two decoded JSON values are deeply equal, with arrays and
+-- objects told apart as serde.json tells them apart.
+local function same(a: any, b: any): boolean
+    if type(a) ~= "table" or type(b) ~= "table" or a == serde.json.NULL or b == serde.json.NULL then
+        return rawequal(a, b) or a == b
+    end
+    if serde.json.isarray(a) ~= serde.json.isarray(b) then
+        return false
+    end
+    for key, value in pairs(a as {[any]: any}) do
+        if not same(value, (b as {[any]: any})[key]) then
+            return false
+        end
+    end
+    for key, _ in pairs(b as {[any]: any}) do
+        if (a as {[any]: any})[key] == nil then
+            return false
+        end
+    end
+    return true
+end
+
+local function decode(text: string): any
+    return (serde.json.decodevalue(text, serde.json.NULL))
+end
+
+local function node(value: any): model.Node
+    const built, pointer = model.Node.from(value)
+    test.eq(pointer, nil)
+    return built as model.Node
+end
+
+function suite.nodeKinds(): nil
+    const object = node(decode([[{"b":1,"a":"x"}]]))
+    test.eq(object.nodeType, "object")
+    test.eq(table.concat(object:memberNames(), ","), "a,b")
+    test.eq(same(object:toValue(), decode([[{"b":1,"a":"x"}]])), true)
+    test.eq((object:member("a") as model.Node):stringValue(), "x")
+    test.eq((object:member("b") as model.Node):numberValue(), 1)
+    test.eq(object:member("missing"), nil)
+
+    const null = node(serde.json.NULL)
+    test.eq(null.nodeType, "null")
+    test.eq(null:isNull(), true)
+    test.eq(null:stringValue(), nil)
+
+    const array = node(decode("[1,2]"))
+    test.eq(array.nodeType, "array")
+    const items = array:elements()
+    test.eq(#items, 2)
+    test.eq(items[1].nodeType, "number")
+    test.eq(items[2]:numberValue(), 2)
+
+    const emptyArray = node(decode("[]"))
+    test.eq(emptyArray.nodeType, "array")
+    test.eq(serde.json.isarray(emptyArray:toValue()), true)
+
+    test.eq(node(decode("{}")).nodeType, "object")
+    test.eq(#node(decode("{}")):memberNames(), 0)
+    test.eq(node({}).nodeType, "object")
+
+    const text = node("hi")
+    test.eq(#text:elements(), 0)
+    test.eq(#text:memberNames(), 0)
+    test.eq(text:numberValue(), nil)
+    test.eq(node(true):booleanValue(), true)
+
+    -- The node is a copy: changing the input or the returned value leaves
+    -- the node unchanged.
+    const input = decode([[{"k":[1]}]])
+    const held = node(input)
+    input.k[1] = 9
+    const out = held:toValue()
+    out.k[1] = 7
+    test.eq(((held:member("k") as model.Node):elements()[1]):numberValue(), 1)
+end
+
+function suite.nodeFromRefusesWhatIsNoJsonValue(): nil
+    local built, pointer = model.Node.from(serde.json.asarray({1, function(): nil end}))
+    test.eq(built, nil)
+    test.eq(pointer, "/1")
+    built, pointer = model.Node.from({[true] = 1})
+    test.eq(built, nil)
+    test.eq(pointer, "")
+    const loop: {[string]: any} = {}
+    loop.self = loop
+    built, pointer = model.Node.from(loop)
+    test.eq(built, nil)
+    test.eq(pointer, "/self")
+    built, pointer = model.Node.from({["a/b"] = {["c~d"] = function(): nil end}})
+    test.eq(pointer, "/a~1b/c~0d")
+    -- A table shared by two branches is no cycle.
+    const shared = {1}
+    const both = node({left = shared, right = shared})
+    test.eq(#both:memberNames(), 2)
+end
+
+-- Builds a random JSON value from a seeded generator.
+local function generate(depth: integer): any
+    const pick = math.random(1, depth > 0 and 7 or 5)
+    if pick == 1 then
+        return `s${math.random(1, 1000)}`
+    elseif pick == 2 then
+        return math.random(-1000, 1000)
+    elseif pick == 3 then
+        return math.random() * 1000
+    elseif pick == 4 then
+        return math.random(1, 2) == 1
+    elseif pick == 5 then
+        return serde.json.NULL
+    elseif pick == 6 then
+        const out: {any} = {}
+        for index = 1, math.random(0, 4) do
+            out[index] = generate(depth - 1)
+        end
+        return serde.json.asarray(out)
+    end
+    const out: {[string]: any} = {}
+    for _ = 1, math.random(0, 4) do
+        out[`k${math.random(1, 20)}`] = generate(depth - 1)
+    end
+    return serde.json.asobject(out)
+end
+
+-- Returns whether every object node below n lists its members sorted.
+local function sorted(n: model.Node): boolean
+    const names = n:memberNames()
+    for index = 2, #names do
+        if names[index - 1] >= names[index] then
+            return false
+        end
+    end
+    for _, name in ipairs(names) do
+        if not sorted(n:member(name) as model.Node) then
+            return false
+        end
+    end
+    for _, item in ipairs(n:elements()) do
+        if not sorted(item) then
+            return false
+        end
+    end
+    return true
+end
+
+function suite.nodeRoundTripsGeneratedValues(): nil
+    math.randomseed(20261220)
+    for _ = 1, 300 do
+        const value = generate(3)
+        const built = node(value)
+        test.eq(same(built:toValue(), value), true)
+        test.eq(sorted(built), true)
+    end
+end
+
+local function assemble(text: string): model.Model
+    const assembler = model.ModelAssembler.create(model.LoadOptions(declaredRoots = {}, limits = model.LoadLimits.defaults()))
+    assembler:addUnparsedModel("index.json", text)
+    const result = assembler:assemble()
+    test.eq(result:isBroken(), false)
+    return result:unwrap()
+end
+
+const SERVICE_MODEL = [[{"smithy":"2.0","shapes":{
+  "a#Svc":{"type":"service","version":"1","operations":[{"target":"a#Op"}],"errors":[{"target":"a#E2"},{"target":"a#E1"}]},
+  "a#Op":{"type":"operation","input":{"target":"a#A"},"output":{"target":"a#B"},"errors":[{"target":"a#E1"},{"target":"a#E3"}]},
+  "a#NoOut":{"type":"operation","input":{"target":"a#A"}},
+  "a#A":{"type":"structure"},
+  "a#B":{"type":"structure"},
+  "a#E1":{"type":"structure","traits":{"smithy.api#error":"client"}},
+  "a#E2":{"type":"structure","traits":{"smithy.api#error":"server"}},
+  "a#E3":{"type":"structure","traits":{"smithy.api#error":"client"}},
+  "a#Str":{"type":"string"}
+}}]]
+
+local function id(text: string): model.ShapeId
+    return model.ShapeId.parse(text) as model.ShapeId
+end
+
+local function names(shapes: {model.Shape}): string
+    const out: {string} = {}
+    for index, shape in ipairs(shapes) do
+        out[index] = shape.id.name
+    end
+    return table.concat(out, ",")
+end
+
+function suite.knowledgeCache(): nil
+    const m = assemble(SERVICE_MODEL)
+    local builds = 0
+    local function build(_: model.Model): model.KnowledgeIndex
+        builds += 1
+        return model.OperationIndex.of(assemble(SERVICE_MODEL))
+    end
+    const first = model.knowledge(m, "test#Index", build)
+    const second = model.knowledge(m, "test#Index", build)
+    test.eq(rawequal(first, second), true)
+    test.eq(builds, 1)
+    test.eq(rawequal(model.OperationIndex.of(m), model.OperationIndex.of(m)), true)
+
+    -- Two models give two indexes, each reading its own model.
+    const other = assemble([[{"smithy":"2.0","shapes":{"b#Op2":{"type":"operation","input":{"target":"b#In"}},"b#In":{"type":"structure"}}}]])
+    test.eq(rawequal(model.OperationIndex.of(m), model.OperationIndex.of(other)), false)
+    test.eq(model.OperationIndex.of(m):inputShape(id("b#Op2")), nil)
+    test.eq((model.OperationIndex.of(other):inputShape(id("b#Op2")) as model.Shape).id.name, "In")
+
+    -- A build that raises caches nothing.
+    test.raises(function(): nil
+        model.knowledge(m, "test#Failing", function(_: model.Model): model.KnowledgeIndex
+            error("index build failed")
+        end)
+    end, "index build failed")
+    const later = model.knowledge(m, "test#Failing", build)
+    test.eq(later ~= nil, true)
+end
+
+function suite.knowledgeCacheKeepsNoModelAlive(): nil
+    local m: model.Model? = assemble(SERVICE_MODEL)
+    model.OperationIndex.of(m as model.Model)
+    const weak = setmetatable({m}, {__mode = "v"}) as {any}
+    m = nil
+    collectgarbage("collect")
+    collectgarbage("collect")
+    test.eq(weak[1], nil)
+end
+
+function suite.operationIndex(): nil
+    const m = assemble(SERVICE_MODEL)
+    const index = model.OperationIndex.of(m)
+    test.eq((index:inputShape(id("a#Op")) as model.Shape).id.name, "A")
+    test.eq((index:outputShape(id("a#Op")) as model.Shape).id.name, "B")
+    test.eq(index:outputShape(id("a#NoOut")), nil)
+    test.eq(names(index:errors(id("a#Op"))), "E1,E3")
+    test.eq(names(index:errors(id("a#Op"), id("a#Svc"))), "E2,E1,E3")
+    test.eq(index:inputShape(id("a#A")), nil)
+    test.eq(#index:errors(id("a#A")), 0)
+    test.eq(index:inputShape(id("a#Missing")), nil)
+    test.eq(#index:errors(id("a#Missing")), 0)
+
+    -- An error ID not in the model, or one naming a string, is left out.
+    const shapes: {[string]: model.Shape} = {}
+    for key, shape in pairs(m.shapes) do
+        shapes[key] = shape
+    end
+    shapes["a#Bad"] = model.Shape(
+        id = id("a#Bad"), kind = "operation", traits = model.TraitMap(order = {}, values = {}), members = {}, mixins = {},
+        properties = {errors = {{target = "a#Gone"}, {target = "a#Str"}, {target = "a#E1"}}}, raw = nil
+    )
+    const edited = model.Model(shapes = shapes, order = m.order, closure = m.closure, metadata = {}, provenance = m.provenance)
+    test.eq(names(model.OperationIndex.of(edited):errors(id("a#Bad"))), "E1")
+end
+
+-- The slice fixture's one operation, read through the index.
+function suite.operationIndexReadsTheSlice(): nil
+    const assembler = model.ModelAssembler.create(model.LoadOptions(declaredRoots = {"tests/fixtures"}, limits = model.LoadLimits.defaults()))
+    assembler:addSource(model.ModelSource(label = "slice.json", path = "tests/fixtures/valid/slice.json"))
+    const loaded = assembler:assemble():unwrap()
+    const index = model.OperationIndex.of(loaded)
+    const op = id("example.slice#GetItem")
+    test.eq((index:inputShape(op) as model.Shape).id.name, "GetItemInput")
+    test.eq((index:outputShape(op) as model.Shape).id.name, "GetItemOutput")
+    test.eq(names(index:errors(op, id("example.slice#Slice"))), "ItemNotFound")
+end
+
+return suite
