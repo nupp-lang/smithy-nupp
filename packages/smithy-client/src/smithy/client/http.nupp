@@ -259,11 +259,11 @@ end
 --- AmznErrorHeaderExtractor.
 export record AmznErrorHeaderExtractor is HeaderErrorExtractor
     function hasHeader(self, headers: http.HttpHeaders): boolean
-        return headers:get(ERROR_HEADER) ~= nil
+        return headers:firstValue(ERROR_HEADER) ~= nil
     end
 
     function errorCode(self, headers: http.HttpHeaders): string?
-        const raw = headers:get(ERROR_HEADER)
+        const raw = headers:firstValue(ERROR_HEADER)
         if raw == nil then
             return nil
         end
@@ -271,7 +271,7 @@ export record AmznErrorHeaderExtractor is HeaderErrorExtractor
     end
 
     function resolveId(self, headers: http.HttpHeaders, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?
-        const raw = headers:get(ERROR_HEADER)
+        const raw = headers:firstValue(ERROR_HEADER)
         if raw == nil then
             return nil
         end
@@ -449,7 +449,7 @@ export record HttpErrorDeserializer
     --- failure, a cancellation included, as smithy-java lets it propagate.
     function createError(self, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, response: http.HttpResponse): ProtocolFailure
         const status = response.status
-        const requestId = response.headers:get(self.requestIdHeader ?? DEFAULT_REQUEST_ID_HEADER)
+        const requestId = response.headers:firstValue(self.requestIdHeader ?? DEFAULT_REQUEST_ID_HEADER)
         const extractor = self.headerErrorExtractor
         const hasHeader = extractor ~= nil and extractor:hasHeader(response.headers)
         local headerCode: string? = nil

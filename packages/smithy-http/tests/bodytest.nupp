@@ -61,6 +61,16 @@ function suite.streamBodyIsSingleUse(): nil
     end, "non%-negative")
 end
 
+function suite.streamBodyMayHaveAnUnknownLength(): nil
+    const unknown = http.StreamBody(io.Reader.of("abc"), nil, nil)
+    test.eq(unknown:length(), -1)
+    test.eq(unknown:hasKnownLength(), false)
+    test.eq(http.StreamBody(io.Reader.of("abc"), 3, nil):hasKnownLength(), true)
+    test.eq(http.ByteBody("abc"):hasKnownLength(), true)
+    test.eq(http.EmptyBody.instance():hasKnownLength(), true)
+    unknown:close()
+end
+
 function suite.closeIsExactlyOnce(): nil
     const closes: {integer} = {0}
     const body = http.StreamBody(CountingReader(closes = closes), 0, nil)

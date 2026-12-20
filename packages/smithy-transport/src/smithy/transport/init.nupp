@@ -40,7 +40,10 @@ export record NuppHttpClientTransport is http.HttpTransport
     --- HTTP status, or a TransportError of the kind and transfer stage where
     --- the attempt stopped. A cancelled task scope stops the attempt at its
     --- current stage with Cancelled and releases its capacity. The error's
-    --- host carries no path, query or credentials.
+    --- host carries no path, query or credentials. A stream body of unknown
+    --- length, such as a compressed stream, goes to nupp.io.http's reader body
+    --- with no length, which sends it with chunked transfer encoding on
+    --- HTTP/1.1; every other body is sent with its content-length.
     --- @raises string "unimplemented"
     function send(self, borrows request: http.HttpRequest, options: http.TransportOptions): (http.HttpResponse?, http.TransportError?)
         error("unimplemented")

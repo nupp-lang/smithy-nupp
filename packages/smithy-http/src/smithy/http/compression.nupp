@@ -26,9 +26,11 @@ export record Gzip is CompressionAlgorithm
         error("unimplemented")
     end
 
-    --- Returns a byte body holding the gzip member of body's bytes. A stream
-    --- body comes back unchanged, because a compressed stream has no length
-    --- to send before it is read.
+    --- Returns body compressed as one gzip member, as Smithy-Java's Gzip: a
+    --- byte body becomes a byte body; a stream body becomes a stream body of
+    --- unknown length whose reader compresses the source as it is read, in
+    --- bounded memory; an empty body becomes the gzip of no bytes. The
+    --- content type is kept.
     --- @raises string "unimplemented"
     function compress(self, body: HttpBody): (HttpBody?, BodyError?)
         error("unimplemented")
@@ -43,17 +45,21 @@ export record RequestCompressionPolicy
     @readonly minCompressionSizeBytes: integer = 10240
 
     --- Returns an error message naming minCompressionSizeBytes when it is
-    --- outside 0 to 10485760, or nil.
+    --- outside 0 to 10485760, the cap Smithy-Java's plugin uses, or nil.
     --- @raises string "unimplemented"
     function validate(policy: RequestCompressionPolicy): string?
         error("unimplemented")
     end
 
     --- Returns request with its body compressed by the first of encodings
-    --- that algorithms supports, and that encoding appended to any
-    --- content-encoding header, when the policy is enabled and the body has
-    --- at least minCompressionSizeBytes bytes. Otherwise returns request
+    --- that algorithms supports, as Smithy-Java's RequestCompressionPlugin
+    --- does, when the policy is enabled and either the body is a stream of
+    --- unknown length, which is always compressed, or its length is at least
+    --- minCompressionSizeBytes. The encoding is appended to any
+    --- content-encoding value; content-length is set to the compressed length
+    --- when it is known and removed when it is not. Otherwise returns request
     --- unchanged. encodings is the trait's list in its order.
+    --- @raises string when minCompressionSizeBytes fails validate
     --- @raises string "unimplemented"
     function apply(self, request: HttpRequest, encodings: {string}, algorithms: {CompressionAlgorithm}): (HttpRequest?, BodyError?)
         error("unimplemented")

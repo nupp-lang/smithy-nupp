@@ -73,8 +73,13 @@ export record HttpHeaders
     @readonly values: {[string]: {string}}
     metamethod __tostring: function(self): string
 
-    --- Returns the first value of name, or nil.
-    function get(self, name: string): string?
+    --- Returns whether name has a value, as Smithy-Java's hasHeader.
+    function hasHeader(self, name: string): boolean
+        return self.values[name:lower()] ~= nil
+    end
+
+    --- Returns the first value of name, or nil, as Smithy-Java's firstValue.
+    function firstValue(self, name: string): string?
         const list = self.values[name:lower()]
         if list == nil then
             return nil
@@ -82,8 +87,9 @@ export record HttpHeaders
         return list[1]
     end
 
-    --- Returns every value of name in order, or an empty list.
-    function all(self, name: string): {string}
+    --- Returns every value of name in order, or an empty list, as
+    --- Smithy-Java's allValues.
+    function allValues(self, name: string): {string}
         const list = self.values[name:lower()]
         if list == nil then
             return {}

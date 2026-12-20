@@ -1,30 +1,34 @@
 --[[
 smithy.model.node: Smithy node values, after Smithy's Node, ObjectNode,
 ArrayNode, StringNode, NumberNode, BooleanNode and NullNode. A node holds one
-JSON-shaped value of a trait, of model metadata or of a document in the model,
-and keeps object member order as the source gave it.
+JSON-shaped value of a trait, of model metadata or of a document in the model.
+A decoded Lua table keeps no key order, so an object node lists its members
+sorted by name.
 ]]
 module smithy.model.node
 
 --- The six node kinds, as Smithy's NodeType.
 export type NodeType = "object" | "array" | "string" | "number" | "boolean" | "null"
 
---- One immutable node value. nodeType names its kind; value holds the
---- decoded JSON value the kind reads.
+--- One immutable node value. nodeType names its kind, as Smithy's
+--- Node.getType; the value it holds is read through the kind accessors.
 export record Node
     @readonly nodeType: NodeType
-    @readonly value: any
+    @private value: any
 
     --- Returns the node for a decoded JSON value: an object, an array, a
-    --- string, a number, a boolean or the JSON null. Returns nil and the
-    --- RFC 6901 pointer of the first value that is none of these.
+    --- string, a number, a boolean or the JSON null (serde.json.NULL). A
+    --- table that serde.json.isarray reports is an array, so a decoded "[]"
+    --- is an empty array; any other table is an object, so a plain {} is an
+    --- empty object. Returns nil and the RFC 6901 pointer of the first value
+    --- that is none of these.
     --- @raises string "unimplemented"
     function from(value: any): (Node?, string?)
         error("unimplemented")
     end
 
-    --- Returns the decoded JSON value the node was built from, equal to the
-    --- input of from, member order included.
+    --- Returns the decoded JSON value the node was built from, deeply equal to
+    --- the input of from, with an empty array still marked as an array.
     --- @raises string "unimplemented"
     function toValue(self): any
         error("unimplemented")
@@ -37,7 +41,7 @@ export record Node
         error("unimplemented")
     end
 
-    --- Returns the member names of an object node in source order, or an
+    --- Returns the member names of an object node sorted by name, or an
     --- empty list for any other kind.
     --- @raises string "unimplemented"
     function memberNames(self): {string}

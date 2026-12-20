@@ -133,7 +133,7 @@ end
 -- smithy-java quotes each x-stringlist value that holds a delimiter or
 -- whitespace, escaping each whitespace character and quote with a backslash.
 local function headertext(name: string, headers: http.HttpHeaders): string?
-    const values = headers:all(name)
+    const values = headers:allValues(name)
     if #values == 0 then
         return nil
     end

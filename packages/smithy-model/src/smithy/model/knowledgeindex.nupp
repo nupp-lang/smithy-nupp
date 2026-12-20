@@ -10,15 +10,17 @@ const {type Shape} = require("smithy.model.shape")
 const {type ShapeId} = require("smithy.model.shapeid")
 
 --- A value computed from one Model and cached for that model, as Smithy's
---- KnowledgeIndex. An index never changes after it is built.
+--- KnowledgeIndex, an empty marker interface. An index never changes after it
+--- is built.
 export interface KnowledgeIndex
-    model: function(self: KnowledgeIndex): Model
 end
 
 --- Returns the index named name for model, building it with build on the
 --- first call for that model and name and returning the same instance on
 --- every later call. The cache lives as long as the model does. A build
---- that raises caches nothing, and the error reaches the caller.
+--- that raises caches nothing, and the error reaches the caller. Each index
+--- kind uses its own name, such as "smithy.model#OperationIndex": two builds
+--- under one name share the first one's index.
 --- @raises string "unimplemented"
 export function knowledge(model: Model, name: string, build: function(Model): KnowledgeIndex): KnowledgeIndex
     error("unimplemented")
@@ -26,18 +28,12 @@ end
 
 --- The input, output and errors of each operation, as Smithy's
 --- OperationIndex. The names drop Smithy's get prefix, as Model:shape does.
+--- An operation or error ID that names no shape of the model, or an error
+--- that names no structure, is left out, as Smithy's OperationIndex does.
 export record OperationIndex is KnowledgeIndex
-    @readonly source: Model
-
     --- Returns the cached OperationIndex of model.
     --- @raises string "unimplemented"
     function of(model: Model): OperationIndex
-        error("unimplemented")
-    end
-
-    --- Returns the model the index was built from.
-    --- @raises string "unimplemented"
-    function model(self): Model
         error("unimplemented")
     end
 

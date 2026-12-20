@@ -475,7 +475,7 @@ export record RequestSerializer
             hasBody = true
         end
         const mediaType = self.values.payloadMediaType as string?
-        if mediaType ~= nil and (hasBody or self.values.omitEmptyPayload ~= true) and builder.headers:get("content-type") == nil then
+        if mediaType ~= nil and (hasBody or self.values.omitEmptyPayload ~= true) and builder.headers:firstValue("content-type") == nil then
             if builder:addHeader("Content-Type", mediaType as string) ~= nil then
                 return nil, ProtocolError(reason = "the media type is not a header value")
             end
@@ -716,7 +716,7 @@ local record ResponseReader is schema.ShapeDeserializer
         for _, member in ipairs(target.members) do
             const placement = placementOf(member)
             if placement.kind == "header" then
-                const value = self.headers:get(placement.wire)
+                const value = self.headers:firstValue(placement.wire)
                 if value ~= nil then
                     consumer:accept(state, member, HeaderValue(text = value as string, member = member.name))
                 end
@@ -726,7 +726,7 @@ local record ResponseReader is schema.ShapeDeserializer
             return nil
         end
         const wanted = self.mediaType
-        const actual = self.headers:get("content-type")
+        const actual = self.headers:firstValue("content-type")
         if wanted ~= nil and actual ~= nil and not mediaTypeMatches(actual as string, wanted as string) then
             self.problem = ProtocolError(reason = "the response Content-Type is not the protocol's")
             return nil

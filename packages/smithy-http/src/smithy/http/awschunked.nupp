@@ -16,19 +16,21 @@ export const DEFAULT_CHUNK_SIZE: integer = 65536
 --- Returns request with its body framed as aws-chunked, chunkSize decoded
 --- bytes to a chunk (DEFAULT_CHUNK_SIZE when nil), ending in the zero-length
 --- chunk and one trailer line that carries algorithm's checksum of the decoded
---- bytes. The returned request
---- has content-encoding aws-chunked, x-amz-trailer naming the checksum header,
---- x-amz-decoded-content-length holding the body's length and content-length
---- holding the framed length, and keeps every other header.
+--- bytes. The returned request appends aws-chunked to any content-encoding
+--- value, so "gzip" becomes "gzip, aws-chunked"; sets x-amz-trailer to the
+--- checksum header's name, x-amz-decoded-content-length to the body's length
+--- and content-length to the framed length; and keeps every other header.
 ---
 --- A byte body is framed at once into a byte body, so the result replays. A
 --- stream body becomes a stream body whose reader frames the source as it is
 --- read and writes the trailer after the last chunk; it is read once, as its
 --- source is. An empty body is framed as the zero-length chunk and trailer.
 ---
---- Returns nil and AlreadyConsumed when the stream body's reader was already
---- handed out, and LengthMismatch from the framed reader when the source
---- produces more or fewer bytes than its length.
+--- Returns nil and UnknownLength for a stream body whose length is unknown,
+--- because x-amz-decoded-content-length needs it; nil and AlreadyConsumed
+--- when the stream body's reader was already handed out; and LengthMismatch
+--- from the framed reader when the source produces more or fewer bytes than
+--- its length, with no trailer written.
 --- @raises string "unimplemented"
 --- @raises string when chunkSize is less than 1
 export function frame(request: HttpRequest, algorithm: ChecksumAlgorithm, chunkSize: integer?): (HttpRequest?, BodyError?)
@@ -36,7 +38,8 @@ export function frame(request: HttpRequest, algorithm: ChecksumAlgorithm, chunkS
 end
 
 --- Returns the byte length of the aws-chunked framing of decodedLength bytes
---- with algorithm's trailer, the content-length frame sets.
+--- with algorithm's trailer, the content-length frame sets. Internal to
+--- smithy.http: the package does not export it.
 --- @raises string "unimplemented"
 --- @raises string when decodedLength is negative or chunkSize is less than 1
 export function framedLength(decodedLength: integer, algorithm: ChecksumAlgorithm, chunkSize: integer?): integer

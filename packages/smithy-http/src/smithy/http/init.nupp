@@ -56,7 +56,6 @@ export const RequestChecksumPolicy = checksum.RequestChecksumPolicy
 export type ResponseChecksumPolicy = checksum.ResponseChecksumPolicy
 export const ResponseChecksumPolicy = checksum.ResponseChecksumPolicy
 export const awsChunked = awschunked.frame
-export const awsChunkedLength = awschunked.framedLength
 export type CompressionAlgorithm = compression.CompressionAlgorithm
 export type Gzip = compression.Gzip
 export const Gzip = compression.Gzip

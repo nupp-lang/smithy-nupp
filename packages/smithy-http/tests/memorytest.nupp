@@ -26,12 +26,12 @@ function suite.returnsScriptInOrderAndRecordsRequests(): nil
     first:close()
     const second = transport:send(request("/b", "2"), OPTIONS) as http.HttpResponse
     test.eq(second.status, 503)
-    test.eq(second.headers:get("retry-after"), "1")
+    test.eq(second.headers:firstValue("retry-after"), "1")
     second:dispose("drain")
     const sent = transport:sent()
     test.eq(#sent, 2)
     test.eq(sent[1].uri:path(), "/a")
-    test.eq(sent[2].headers:get("x-test"), "2")
+    test.eq(sent[2].headers:firstValue("x-test"), "2")
 
     const none, failure = transport:send(request("/c", "3"), OPTIONS)
     test.eq(none, nil)

@@ -70,7 +70,7 @@ export interface HttpBindingClientProtocol is HttpClientProtocol
             response:close()
             return nil, ProtocolFailure(
                 httpStatus = response.status, code = nil, schema = nil, document = nil,
-                requestId = response.headers:get(requestId ?? "x-amzn-requestid"), parseError = problem
+                requestId = response.headers:firstValue(requestId ?? "x-amzn-requestid"), parseError = problem
             )
         end
         return builder:errorCorrection():build(), nil
