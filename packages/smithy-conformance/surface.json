@@ -5,7 +5,7 @@
     { "name": "Assertions", "signature": "module smithy.conformance.assertions" },
     { "name": "Assertions.assertBodyEquals", "signature": "function(mediaType: string?, expected: string?, actual: string): {Mismatch}" },
     { "name": "Assertions.assertDocumentEquals", "signature": "function(target: schema.Schema, expected: schema.Document, actual: schema.Document): {Mismatch}" },
-    { "name": "Assertions.assertHeadersEqual", "signature": "function(expected: {[string]: string}, forbid: {string}, require: {string}, headers: http.Headers): {Mismatch}" },
+    { "name": "Assertions.assertHeadersEqual", "signature": "function(expected: {[string]: string}, forbid: {string}, require: {string}, headers: http.HttpHeaders): {Mismatch}" },
     { "name": "Assertions.assertHostEquals", "signature": "function(case: HttpRequestTestCase, request: http.HttpRequest): {Mismatch}" },
     { "name": "Assertions.assertRequestMatches", "signature": "function(case: HttpRequestTestCase, request: http.HttpRequest, body: string): {Mismatch}" },
     { "name": "Assertions.assertResponseMatches", "signature": "function(case: HttpResponseTestCase, target: schema.Schema, errorShape: string?, actual: schema.Document?): {Mismatch}" },

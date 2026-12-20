@@ -246,32 +246,32 @@ export const DEFAULT_KNOWN_ERROR_FACTORY: KnownErrorFactory = CodecErrorFactory(
 --- HeaderErrorExtractor.
 export interface HeaderErrorExtractor
     --- Returns whether the headers carry this extractor's error header.
-    hasHeader: function(self: HeaderErrorExtractor, headers: http.Headers): boolean
+    hasHeader: function(self: HeaderErrorExtractor, headers: http.HttpHeaders): boolean
     --- Returns the error's shape ID when registry has it, trying an absolute
     --- ID first and then the name in serviceNamespace, or nil.
-    resolveId: function(self: HeaderErrorExtractor, headers: http.Headers, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?
+    resolveId: function(self: HeaderErrorExtractor, headers: http.HttpHeaders, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?
     --- Returns the error code, with any namespace and URI removed, or nil
     --- when the header is absent.
-    errorCode: function(self: HeaderErrorExtractor, headers: http.Headers): string?
+    errorCode: function(self: HeaderErrorExtractor, headers: http.HttpHeaders): string?
 end
 
 --- Reads the X-Amzn-Errortype header, as smithy-java's
 --- AmznErrorHeaderExtractor.
 export record AmznErrorHeaderExtractor is HeaderErrorExtractor
-    function hasHeader(self, headers: http.Headers): boolean
-        return headers:get(ERROR_HEADER) ~= nil
+    function hasHeader(self, headers: http.HttpHeaders): boolean
+        return headers:firstValue(ERROR_HEADER) ~= nil
     end
 
-    function errorCode(self, headers: http.Headers): string?
-        const raw = headers:get(ERROR_HEADER)
+    function errorCode(self, headers: http.HttpHeaders): string?
+        const raw = headers:firstValue(ERROR_HEADER)
         if raw == nil then
             return nil
         end
         return removeNamespaceAndUri(raw as string)
     end
 
-    function resolveId(self, headers: http.Headers, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?
-        const raw = headers:get(ERROR_HEADER)
+    function resolveId(self, headers: http.HttpHeaders, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId?
+        const raw = headers:firstValue(ERROR_HEADER)
         if raw == nil then
             return nil
         end
@@ -449,7 +449,7 @@ export record HttpErrorDeserializer
     --- failure, a cancellation included, as smithy-java lets it propagate.
     function createError(self, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, response: http.HttpResponse): ProtocolFailure
         const status = response.status
-        const requestId = response.headers:get(self.requestIdHeader ?? DEFAULT_REQUEST_ID_HEADER)
+        const requestId = response.headers:firstValue(self.requestIdHeader ?? DEFAULT_REQUEST_ID_HEADER)
         const extractor = self.headerErrorExtractor
         const hasHeader = extractor ~= nil and extractor:hasHeader(response.headers)
         local headerCode: string? = nil

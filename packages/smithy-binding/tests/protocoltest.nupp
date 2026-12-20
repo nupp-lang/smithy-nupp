@@ -23,7 +23,7 @@ end
 
 local function response(body: string): http.HttpResponse
     return http.HttpResponse(
-        status = 404, headers = http.Headers.of({{"Content-Type", "application/json"}}) as http.Headers,
+        status = 404, headers = http.HttpHeaders.of({{"Content-Type", "application/json"}}) as http.HttpHeaders,
         body = http.ByteBody(body), transfer = http.TransferState.notSent()
     )
 end

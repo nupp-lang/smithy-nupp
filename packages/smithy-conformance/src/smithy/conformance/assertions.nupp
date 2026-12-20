@@ -132,8 +132,8 @@ end
 -- The text a header's values compare as: values joined with ", ", except that
 -- smithy-java quotes each x-stringlist value that holds a delimiter or
 -- whitespace, escaping each whitespace character and quote with a backslash.
-local function headertext(name: string, headers: http.Headers): string?
-    const values = headers:all(name)
+local function headertext(name: string, headers: http.HttpHeaders): string?
+    const values = headers:allValues(name)
     if #values == 0 then
         return nil
     end
@@ -155,7 +155,7 @@ end
 --- Every expected header present with the comma-joined value smithy-java's
 --- assertHeadersEqual compares; forbidHeaders absent and requireHeaders
 --- present. Header names compare case-insensitively.
-export function assertHeadersEqual(expected: {[string]: string}, forbid: {string}, require: {string}, headers: http.Headers): {Mismatch}
+export function assertHeadersEqual(expected: {[string]: string}, forbid: {string}, require: {string}, headers: http.HttpHeaders): {Mismatch}
     const out: {Mismatch} = {}
     const names: {string} = {}
     for name in pairs(expected) do

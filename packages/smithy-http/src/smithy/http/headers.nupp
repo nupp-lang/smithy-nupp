@@ -61,20 +61,25 @@ local function copylist(list: {string}): {string}
     return out
 end
 
--- The one empty Headers value, shared by every message without headers. It is
--- declared before Headers so its methods capture an initialized binding, and
--- set once Headers exists.
+-- The one empty HttpHeaders value, shared by every message without headers. It is
+-- declared before HttpHeaders so its methods capture an initialized binding, and
+-- set once HttpHeaders exists.
 local EMPTY: any = nil
 
 --- An immutable header map. Names are lowercase in first-insertion order and
 --- each name keeps its values in insertion order.
-export record Headers
+export record HttpHeaders
     @readonly names: {string}
     @readonly values: {[string]: {string}}
     metamethod __tostring: function(self): string
 
-    --- Returns the first value of name, or nil.
-    function get(self, name: string): string?
+    --- Returns whether name has a value, as Smithy-Java's hasHeader.
+    function hasHeader(self, name: string): boolean
+        return self.values[name:lower()] ~= nil
+    end
+
+    --- Returns the first value of name, or nil, as Smithy-Java's firstValue.
+    function firstValue(self, name: string): string?
         const list = self.values[name:lower()]
         if list == nil then
             return nil
@@ -82,8 +87,9 @@ export record Headers
         return list[1]
     end
 
-    --- Returns every value of name in order, or an empty list.
-    function all(self, name: string): {string}
+    --- Returns every value of name in order, or an empty list, as
+    --- Smithy-Java's allValues.
+    function allValues(self, name: string): {string}
         const list = self.values[name:lower()]
         if list == nil then
             return {}
@@ -100,9 +106,9 @@ export record Headers
         return table.concat(list, ", ")
     end
 
-    --- Returns a new Headers with value appended to name; the receiver is
+    --- Returns a new HttpHeaders with value appended to name; the receiver is
     --- unchanged.
-    function with(self, name: string, value: string): (Headers?, HeaderError?)
+    function with(self, name: string, value: string): (HttpHeaders?, HeaderError?)
         const badName = invalidtoken(name)
         if badName ~= nil then
             return nil, refuse("InvalidName", name, badName)
@@ -126,11 +132,11 @@ export record Headers
             grown[#grown + 1] = value
             values[key] = grown
         end
-        return Headers(names = names, values = values), nil
+        return HttpHeaders(names = names, values = values), nil
     end
 
-    --- Returns a new Headers without name; the receiver is unchanged.
-    function without(self, name: string): Headers
+    --- Returns a new HttpHeaders without name; the receiver is unchanged.
+    function without(self, name: string): HttpHeaders
         const key = name:lower()
         const names: {string} = {}
         const values: {[string]: {string}} = {}
@@ -140,18 +146,18 @@ export record Headers
                 values[existing] = self.values[existing] as {string}
             end
         end
-        return Headers(names = names, values = values)
+        return HttpHeaders(names = names, values = values)
     end
 
-    --- Returns the shared empty Headers value.
-    function empty(): Headers
-        return EMPTY as Headers
+    --- Returns the shared empty HttpHeaders value.
+    function empty(): HttpHeaders
+        return EMPTY as HttpHeaders
     end
 
-    --- Builds Headers from ordered name-value pairs with the validation of
-    --- with; returns the first error in list order and no Headers.
-    function of(entries: {{string}}): (Headers?, HeaderError?)
-        local built: Headers = EMPTY as Headers
+    --- Builds HttpHeaders from ordered name-value pairs with the validation of
+    --- with; returns the first error in list order and no HttpHeaders.
+    function of(entries: {{string}}): (HttpHeaders?, HeaderError?)
+        local built: HttpHeaders = EMPTY as HttpHeaders
         for _, entry in ipairs(entries) do
             const next, problem = built:with(entry[1] ?? "", entry[2] ?? "")
             if next == nil then
@@ -163,16 +169,16 @@ export record Headers
     end
 end
 
-Headers.__tostring = function(self: Headers): string
+HttpHeaders.__tostring = function(self: HttpHeaders): string
     const parts: {string} = {}
     for _, name in ipairs(self.names) do
         const shown = SENSITIVE[name] and "***" or table.concat(self.values[name] as {string}, ", ")
         parts[#parts + 1] = `${name}: ${shown}`
     end
-    return `Headers{${table.concat(parts, "; ")}}`
+    return `HttpHeaders{${table.concat(parts, "; ")}}`
 end
 
-EMPTY = Headers(names = {}, values = {})
+EMPTY = HttpHeaders(names = {}, values = {})
 
 --- Returns whether name is one whose values are redacted.
 export function sensitive(name: string): boolean

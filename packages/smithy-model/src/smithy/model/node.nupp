@@ -1,0 +1,83 @@
+--[[
+smithy.model.node: Smithy node values, after Smithy's Node, ObjectNode,
+ArrayNode, StringNode, NumberNode, BooleanNode and NullNode. A node holds one
+JSON-shaped value of a trait, of model metadata or of a document in the model.
+A decoded Lua table keeps no key order, so an object node lists its members
+sorted by name.
+]]
+module smithy.model.node
+
+--- The six node kinds, as Smithy's NodeType.
+export type NodeType = "object" | "array" | "string" | "number" | "boolean" | "null"
+
+--- One immutable node value. nodeType names its kind, as Smithy's
+--- Node.getType; the value it holds is read through the kind accessors.
+export record Node
+    @readonly nodeType: NodeType
+    @private value: any
+
+    --- Returns the node for a decoded JSON value: an object, an array, a
+    --- string, a number, a boolean or the JSON null (serde.json.NULL). A
+    --- table that serde.json.isarray reports is an array, so a decoded "[]"
+    --- is an empty array; any other table is an object, so a plain {} is an
+    --- empty object. Returns nil and the RFC 6901 pointer of the first value
+    --- that is none of these: a function, a userdata, an object table with a
+    --- key that is not a string, or a table met again inside itself (a
+    --- cycle), at the pointer where it is met again.
+    --- @raises string "unimplemented"
+    function from(value: any): (Node?, string?)
+        error("unimplemented")
+    end
+
+    --- Returns the decoded JSON value the node was built from, deeply equal to
+    --- the input of from, with an empty array still marked as an array.
+    --- @raises string "unimplemented"
+    function toValue(self): any
+        error("unimplemented")
+    end
+
+    --- Returns the member named name of an object node, or nil when the
+    --- node is no object or has no such member.
+    --- @raises string "unimplemented"
+    function member(self, name: string): Node?
+        error("unimplemented")
+    end
+
+    --- Returns the member names of an object node sorted by name, or an
+    --- empty list for any other kind.
+    --- @raises string "unimplemented"
+    function memberNames(self): {string}
+        error("unimplemented")
+    end
+
+    --- Returns the elements of an array node in order, or an empty list for
+    --- any other kind.
+    --- @raises string "unimplemented"
+    function elements(self): {Node}
+        error("unimplemented")
+    end
+
+    --- Returns the text of a string node, or nil for any other kind.
+    --- @raises string "unimplemented"
+    function stringValue(self): string?
+        error("unimplemented")
+    end
+
+    --- Returns the number of a number node, or nil for any other kind.
+    --- @raises string "unimplemented"
+    function numberValue(self): number?
+        error("unimplemented")
+    end
+
+    --- Returns the value of a boolean node, or nil for any other kind.
+    --- @raises string "unimplemented"
+    function booleanValue(self): boolean?
+        error("unimplemented")
+    end
+
+    --- Returns whether the node is the JSON null.
+    --- @raises string "unimplemented"
+    function isNull(self): boolean
+        error("unimplemented")
+    end
+end

@@ -179,9 +179,9 @@ function suite.testRoutesLabelQueryHeadersAndBody(): nil
     test.eq(built.uri:host(), "slice.example")
     -- The literal query of the pattern, then the members in declaration order.
     test.eq(built.uri:query(), "fixed=1&version=3&ratio=0.5")
-    test.eq(built.headers:get("x-token"), "tok")
-    test.eq(built.headers:get("x-enabled"), "true")
-    test.eq(built.headers:get("content-type"), "application/json")
+    test.eq(built.headers:firstValue("x-token"), "tok")
+    test.eq(built.headers:firstValue("x-enabled"), "true")
+    test.eq(built.headers:firstValue("content-type"), "application/json")
     test.eq(text(built.body), `{"name":"n","count":2}`)
 end
 
@@ -189,7 +189,7 @@ function suite.testEncodesALabelAndAQueryValue(): nil
     const made = request("Get", {id = schema.Document.of("a/b c?d#\195\169"), filter = schema.Document.of("x&y=z")}) as http.HttpRequest
     test.eq(made.uri:path(), "/things/a%2Fb%20c%3Fd%23%C3%A9")
     test.eq(made.uri:query(), "fixed=1&filter=x%26y%3Dz")
-    test.eq(made.headers:get("content-type"), nil)
+    test.eq(made.headers:firstValue("content-type"), nil)
 end
 
 function suite.testAMissingRequiredLabelNamesTheMember(): nil
@@ -214,18 +214,18 @@ end
 function suite.testABodyOfKnownLengthSetsContentLength(): nil
     const body = request("Put", {name = schema.Document.of("n")}) as http.HttpRequest
     test.eq(text(body.body), `{"name":"n"}`)
-    test.eq(body.headers:get("content-length"), "12")
+    test.eq(body.headers:firstValue("content-length"), "12")
     -- No body, no Content-Length.
     const none = request("Put", {}) as http.HttpRequest
-    test.eq(none.headers:get("content-length"), nil)
+    test.eq(none.headers:firstValue("content-length"), nil)
     -- The known length replaces a modeled Content-Length, once.
     const modeled = request("Sized", {length = schema.Document.of("999"), name = schema.Document.of("n")}) as http.HttpRequest
-    test.eq(#modeled.headers:all("content-length"), 1)
-    test.eq(modeled.headers:all("content-length")[1], "12")
+    test.eq(#modeled.headers:allValues("content-length"), 1)
+    test.eq(modeled.headers:allValues("content-length")[1], "12")
     -- A modeled Content-Length with no body is kept.
     const kept = request("Sized", {length = schema.Document.of("7")}) as http.HttpRequest
-    test.eq(#kept.headers:all("content-length"), 1)
-    test.eq(kept.headers:all("content-length")[1], "7")
+    test.eq(#kept.headers:allValues("content-length"), 1)
+    test.eq(kept.headers:allValues("content-length")[1], "7")
 end
 
 function suite.testAMemberOutsideTheSliceIsRefusedNotDropped(): nil
@@ -249,27 +249,27 @@ end
 function suite.testTheContentTypeFollowsTheBodyAndOmitEmptyPayload(): nil
     -- No body and the payload omitted: no Content-Type and no body.
     const none = request("Put", {}, true) as http.HttpRequest
-    test.eq(none.headers:get("content-type"), nil)
+    test.eq(none.headers:firstValue("content-type"), nil)
     test.eq(text(none.body), "")
     -- No body and the payload kept: Content-Type, still no body.
     const empty = request("Put", {}, false) as http.HttpRequest
-    test.eq(empty.headers:get("content-type"), "application/json")
+    test.eq(empty.headers:firstValue("content-type"), "application/json")
     test.eq(text(empty.body), "")
     -- A body always has it.
     const body = request("Put", {name = schema.Document.of("n")}, true) as http.HttpRequest
-    test.eq(body.headers:get("content-type"), "application/json")
+    test.eq(body.headers:firstValue("content-type"), "application/json")
     test.eq(text(body.body), `{"name":"n"}`)
 end
 
 function suite.testASetterLeavesItsReceiverUnchanged(): nil
     const base = binding.HttpBinding():requestSerializer():operation(operation("Put")):payloadCodec(json()):shapeValue(doc("Put", {name = schema.Document.of("n")}))
     const typed = base:payloadMediaType("application/x-test")
-    test.eq((typed:serializeRequest() as http.HttpRequest).headers:get("content-type"), "application/x-test")
+    test.eq((typed:serializeRequest() as http.HttpRequest).headers:firstValue("content-type"), "application/x-test")
     -- The receiver kept its own settings: it has no media type, so no header.
-    test.eq((base:serializeRequest() as http.HttpRequest).headers:get("content-type"), nil)
+    test.eq((base:serializeRequest() as http.HttpRequest).headers:firstValue("content-type"), nil)
     const other = typed:omitEmptyPayload(true)
     test.eq(other ~= typed, true)
-    test.eq((typed:serializeRequest() as http.HttpRequest).headers:get("content-type"), "application/x-test")
+    test.eq((typed:serializeRequest() as http.HttpRequest).headers:firstValue("content-type"), "application/x-test")
 end
 
 function suite.testTheEndpointIsJoinedAndAPathOnlyEndpointStaysRelative(): nil
@@ -296,7 +296,7 @@ end
 
 local function response(status: integer, headers: {{string}}, body: string): http.HttpResponse
     return http.HttpResponse(
-        status = status, headers = http.Headers.of(headers) as http.Headers,
+        status = status, headers = http.HttpHeaders.of(headers) as http.HttpHeaders,
         body = #body > 0 and http.ByteBody(body) or http.EmptyBody.instance(), transfer = http.TransferState.notSent()
     )
 end
@@ -327,6 +327,18 @@ function suite.testReadsHeaderMembersAndBodyMembers(): nil
     test.eq((member(value, "result") as schema.Document):asString(), "ok")
     -- The reader leaves the response open.
     test.eq(reply:isDisposed(), false)
+    reply:close()
+end
+
+function suite.testAStreamBodyOfUnknownLengthIsReadToItsEnd(): nil
+    const reply = http.HttpResponse(
+        status = 200, headers = http.HttpHeaders.of({{"Content-Type", "application/json"}}) as http.HttpHeaders,
+        body = http.StreamBody(io.Reader.of(`{"result":"ok"}`), nil, nil), transfer = http.TransferState.notSent()
+    )
+    test.eq(reply.body:length(), -1)
+    const value, problem = readOutput(reply, "application/json")
+    test.eq(problem, nil)
+    test.eq((member(value, "result") as schema.Document):asString(), "ok")
     reply:close()
 end
 

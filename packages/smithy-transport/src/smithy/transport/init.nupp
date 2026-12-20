@@ -1,0 +1,65 @@
+--[[
+smithy.transport: the native HttpTransport over nupp.io.http, the counterpart
+of Smithy-Java's JavaHttpClientTransport. It re-exports the transport contract
+smithy.http holds, so a client builds a transport from this package alone. It
+never retries and never follows a redirect.
+]]
+module smithy.transport
+
+const http = require("smithy.http")
+
+export type HttpTransport = http.HttpTransport
+export type TransportOptions = http.TransportOptions
+export const TransportOptions = http.TransportOptions
+export type ProxySettings = http.ProxySettings
+export const ProxySettings = http.ProxySettings
+export type TransportError = http.TransportError
+export const TransportError = http.TransportError
+export type TransportErrorKind = http.TransportErrorKind
+
+--- Sends HTTP requests through one nupp.io.http client and the connection
+--- pool it owns, as Smithy-Java's JavaHttpClientTransport sends through one
+--- java.net.http.HttpClient. The transport owns admission: at most
+--- maxConnections requests in flight and maxConnectionsPerHost to one origin,
+--- with a caller that waits longer than acquireTimeoutMs failing with
+--- AcquireTimeout. A response it returns owns its body; disposing the
+--- response releases its capacity.
+export record NuppHttpClientTransport is http.HttpTransport
+    @readonly options: http.TransportOptions
+
+    --- Opens the client and its pool with options, the defaults for each
+    --- send that names none of its own.
+    --- @raises string "unimplemented"
+    --- @raises string "InvalidOptions: <field>" when TransportOptions.validate
+    ---     refuses options, or the standard library client cannot carry a field
+    constructor(self, options: http.TransportOptions): affine(NuppHttpClientTransport, NuppHttpClientTransport.close)
+        error("unimplemented")
+    end
+
+    --- Sends request once under options and returns the response for every
+    --- HTTP status, or a TransportError of the kind and transfer stage where
+    --- the attempt stopped. A cancelled task scope stops the attempt at its
+    --- current stage with Cancelled and releases its capacity. The error's
+    --- host carries no path, query or credentials. A stream body of unknown
+    --- length, such as a compressed stream, goes to nupp.io.http's reader body
+    --- with no length, which sends it with chunked transfer encoding on
+    --- HTTP/1.1; every other body is sent with its length() as
+    --- content-length, which replaces a content-length header that differs.
+    --- @raises string "unimplemented"
+    function send(self, borrows request: http.HttpRequest, options: http.TransportOptions): (http.HttpResponse?, http.TransportError?)
+        error("unimplemented")
+    end
+
+    --- Returns the number of responses handed out and not yet disposed.
+    --- @raises string "unimplemented"
+    function liveResponses(self): integer
+        error("unimplemented")
+    end
+
+    --- Closes every live response, then the client and its pool. A send after
+    --- close fails with Closed; a second close is a no-op.
+    --- @raises string "unimplemented"
+    function close(takes self): nil
+        error("unimplemented")
+    end
+end

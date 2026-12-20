@@ -6,6 +6,7 @@ const VECTORS: {{algorithm: http.ChecksumAlgorithm, value: string}} = {
     {algorithm = "crc32", value = "i9aeUg=="},
     {algorithm = "crc32c", value = "crUfeA=="},
     {algorithm = "crc64nvme", value = "OOJZ0D8xKts="},
+    {algorithm = "sha1", value = "e1AsOh9IyGCa4hLN+2Od7jlnP14="},
     {algorithm = "sha256", value = "ZOyIygCyaOW6GjVnihtTFtIS9PNmskdyMlNKiuyjfzw="},
 }
 
@@ -77,9 +78,14 @@ function suite.streamBodyRejectsRequestChecksum(): nil
     const request = builder:build() as http.HttpRequest
     const signed, none = policy:apply(request)
     test.eq(none, nil)
-    test.eq((signed as http.HttpRequest).headers:get("x-amz-checksum-crc32"), "i9aeUg==")
+    test.eq((signed as http.HttpRequest).headers:firstValue("x-amz-checksum-crc32"), "i9aeUg==")
     test.eq(rawequal((signed as http.HttpRequest).body, body), true)
-    test.eq(request.headers:get("x-amz-checksum-crc32"), nil)
+    test.eq(request.headers:firstValue("x-amz-checksum-crc32"), nil)
+end
+
+function suite.checksumMismatchPrintsItsKind(): nil
+    test.eq(tostring(http.BodyError(kind = "ChecksumMismatch")), "ChecksumMismatch")
+    test.eq(tostring(http.BodyError(kind = "UnknownLength")), "UnknownLength")
 end
 
 return suite

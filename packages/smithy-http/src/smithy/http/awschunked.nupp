@@ -1,0 +1,46 @@
+--[[
+smithy.http.awschunked: the aws-chunked content encoding with a trailing
+checksum, after Smithy-Java's AwsChunkedDataStream. The trailer is part of the
+body bytes, not an HTTP/1.1 transfer-encoding trailer, so a transport sends the
+framed body as it sends any other body.
+]]
+module smithy.http.awschunked
+
+const {type BodyError} = require("smithy.http.body")
+const {type ChecksumAlgorithm} = require("smithy.http.checksum")
+const {type HttpRequest} = require("smithy.http.request")
+
+--- The chunk size used for a stream body when a caller names none: 64 KiB
+--- of decoded bytes.
+export const DEFAULT_CHUNK_SIZE: integer = 65536
+
+--- Returns request with its body framed as aws-chunked, as Smithy-Java's
+--- AwsChunkedDataStream writes it: each chunk is its size in lowercase hex,
+--- CRLF, its bytes and CRLF; then "0" CRLF, one trailer line
+--- "x-amz-checksum-<algorithm>:<base64>" CRLF, and a last CRLF. The first
+--- chunk is always written, so an empty body is
+--- "0\r\n\r\n0\r\nx-amz-checksum-crc32:AAAAAA==\r\n\r\n" for crc32
+--- (AwsChunkedDataStreamTest.java:150).
+---
+--- A byte or empty body is one chunk, as Smithy-Java frames it, and the
+--- result is a byte body, so it replays. A stream body of known length,
+--- which Smithy-Java refuses, becomes a stream body whose reader frames the
+--- source in chunks of chunkSize decoded bytes (DEFAULT_CHUNK_SIZE when nil)
+--- as it is read, in bounded memory, and writes the trailer after the last
+--- chunk; it is read once, as its source is.
+---
+--- The returned request appends aws-chunked to any content-encoding value,
+--- so "gzip" becomes "gzip, aws-chunked"; sets x-amz-trailer to the checksum
+--- header's name, x-amz-decoded-content-length to the body's length and
+--- content-length to the framed length; and keeps every other header.
+---
+--- Returns nil and UnknownLength for a stream body whose length is unknown,
+--- because x-amz-decoded-content-length needs it; nil and AlreadyConsumed
+--- when the stream body's reader was already handed out; and LengthMismatch
+--- from the framed reader when the source produces more or fewer bytes than
+--- its length, with no trailer written.
+--- @raises string "unimplemented"
+--- @raises string when chunkSize is less than 1
+export function frame(request: HttpRequest, algorithm: ChecksumAlgorithm, chunkSize: integer?): (HttpRequest?, BodyError?)
+    error("unimplemented")
+end

@@ -5,7 +5,7 @@ mutable builder binding wrappers and signers write.
 module smithy.http.request
 
 const headers = require("smithy.http.headers")
-const {type Headers, type HeaderError} = require("smithy.http.headers")
+const {type HttpHeaders, type HeaderError} = require("smithy.http.headers")
 const {type HttpBody, EmptyBody} = require("smithy.http.body")
 
 --- One attempt's request. withHeaders and withUri return new values that
@@ -13,11 +13,11 @@ const {type HttpBody, EmptyBody} = require("smithy.http.body")
 export record HttpRequest
     @readonly method: string
     @readonly uri: io.URI
-    @readonly headers: Headers
+    @readonly headers: HttpHeaders
     @readonly body: HttpBody
     metamethod __tostring: function(self): string
 
-    function withHeaders(self, replacement: Headers): HttpRequest
+    function withHeaders(self, replacement: HttpHeaders): HttpRequest
         return HttpRequest(method = self.method, uri = self.uri, headers = replacement, body = self.body)
     end
 
@@ -47,7 +47,7 @@ export record HttpRequestBuilder
     @readonly base: io.URI
     path: string?
     query: {string}
-    headers: Headers
+    headers: HttpHeaders
     body: HttpBody
     problem: HeaderError?
     spent: boolean
@@ -61,7 +61,7 @@ export record HttpRequestBuilder
         self.base = base
         self.path = nil
         self.query = {}
-        self.headers = headers.Headers.empty()
+        self.headers = headers.HttpHeaders.empty()
         self.body = EmptyBody.instance()
         self.problem = nil
         self.spent = false

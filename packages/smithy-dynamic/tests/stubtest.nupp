@@ -140,7 +140,7 @@ local record TraceTransport is http.HttpTransport
     function send(self, borrows _: http.HttpRequest, _: http.TransportOptions): (http.HttpResponse?, http.TransportError?)
         trace[#trace + 1] = "send"
         return http.HttpResponse(
-            status = 200, headers = http.Headers.empty(), body = http.EmptyBody.instance(),
+            status = 200, headers = http.HttpHeaders.empty(), body = http.EmptyBody.instance(),
             transfer = http.TransferState.notSent(),
             onDispose = function(): nil
                 trace[#trace + 1] = "response closed"

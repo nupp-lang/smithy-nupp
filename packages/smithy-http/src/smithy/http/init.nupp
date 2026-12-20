@@ -1,7 +1,8 @@
 --[[
 smithy.http: HTTP messages, bodies, transfer state, the HttpTransport
-contract, checksums and the event-stream exclusion. Other packages import
-smithy.http and never a file below it. It imports only the standard library.
+contract, checksums with aws-chunked framing, request compression and the
+event-stream exclusion. Other packages import smithy.http and never a file
+below it. It imports only the standard library.
 ]]
 module smithy.http
 
@@ -13,6 +14,8 @@ const transfer = require("smithy.http.transfer")
 const transport = require("smithy.http.transport")
 const checksum = require("smithy.http.checksum")
 const eventstream = require("smithy.http.eventstream")
+const awschunked = require("smithy.http.awschunked")
+const compression = require("smithy.http.compression")
 
 export type HttpRequest = request.HttpRequest
 export const HttpRequest = request.HttpRequest
@@ -20,8 +23,8 @@ export type HttpRequestBuilder = request.HttpRequestBuilder
 export const HttpRequestBuilder = request.HttpRequestBuilder
 export type HttpResponse = response.HttpResponse
 export const HttpResponse = response.HttpResponse
-export type Headers = headers.Headers
-export const Headers = headers.Headers
+export type HttpHeaders = headers.HttpHeaders
+export const HttpHeaders = headers.HttpHeaders
 export type HeaderError = headers.HeaderError
 export const HeaderError = headers.HeaderError
 export type HttpBody = body.HttpBody
@@ -50,5 +53,13 @@ export type ChecksumStream = checksum.ChecksumStream
 export const ChecksumStream = checksum.ChecksumStream
 export type RequestChecksumPolicy = checksum.RequestChecksumPolicy
 export const RequestChecksumPolicy = checksum.RequestChecksumPolicy
+export type ResponseChecksumPolicy = checksum.ResponseChecksumPolicy
+export const ResponseChecksumPolicy = checksum.ResponseChecksumPolicy
+export const awsChunked = awschunked.frame
+export type CompressionAlgorithm = compression.CompressionAlgorithm
+export type Gzip = compression.Gzip
+export const Gzip = compression.Gzip
+export type RequestCompressionPolicy = compression.RequestCompressionPolicy
+export const RequestCompressionPolicy = compression.RequestCompressionPolicy
 export type EventStreamUnsupported = eventstream.EventStreamUnsupported
 export const EventStreamUnsupported = eventstream.EventStreamUnsupported

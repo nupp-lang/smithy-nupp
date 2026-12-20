@@ -4,11 +4,17 @@ Each states its exact length and replayability and closes exactly once.
 ]]
 module smithy.http.body
 
---- Why a body read failed. It never carries body bytes.
+--- Why a body read failed. It never carries body bytes. ChecksumMismatch
+--- means a response body's checksum differs from the one its header sent;
+--- UnknownLength means an operation needs a length the body doesn't know;
+--- ReadFailed means the body's reader failed, with the reader's error text,
+--- never body bytes, as cause; Cancelled means the caller's task scope was
+--- cancelled while the body was read.
 export record BodyError
-    @readonly kind: "Closed" | "AlreadyConsumed" | "LengthMismatch" | "ConcurrentRead"
+    @readonly kind: "Closed" | "AlreadyConsumed" | "LengthMismatch" | "ConcurrentRead" | "ChecksumMismatch" | "UnknownLength" | "ReadFailed" | "Cancelled"
     @readonly expected: integer?
     @readonly actual: integer?
+    @readonly cause: string? = nil
     metamethod __tostring: function(self): string
 end
 
@@ -41,6 +47,11 @@ export record ByteBody
         return true
     end
 
+    --- Returns true: the length is always known.
+    function hasKnownLength(self): boolean
+        return true
+    end
+
     --- Returns a fresh reader over the same bytes.
     function reader(self): io.Reader
         const held = self.bytes
@@ -56,30 +67,41 @@ export record ByteBody
     end
 end
 
---- A body read once from an owned reader, with an exact length.
+--- A body read once from an owned reader, with an exact length, or with an
+--- unknown length when the constructor's length is nil, as Smithy-Java's
+--- DataStream with hasKnownLength false. A compressed stream has an unknown
+--- length.
 export record StreamBody
     -- The owned reader, released from static tracking: the body hands it out
     -- once or closes it once, which this record checks at run time.
     source: any
+    --- The exact length, or -1 when it is unknown.
     @readonly size: integer
     @readonly contentType: string?
     handed: boolean
     closed: boolean
 
     --- @raises string when length is negative or not an integer
-    constructor(self, takes reader: io.Reader, length: integer, contentType: string?)
-        if math.type(length) ~= "integer" or length < 0 then
-            error("StreamBody length must be a non-negative integer")
+    constructor(self, takes reader: io.Reader, length: integer?, contentType: string?)
+        if length ~= nil and (math.type(length) ~= "integer" or length < 0) then
+            error("StreamBody length must be a non-negative integer or nil")
         end
         self.source = @unsafe own.release(reader)
-        self.size = length
+        self.size = length ?? -1
         self.contentType = contentType
         self.handed = false
         self.closed = false
     end
 
+    --- Returns the exact length, or -1 when it is unknown, as Smithy-Java's
+    --- contentLength.
     function length(self): integer
         return self.size
+    end
+
+    --- Returns whether the length is known.
+    function hasKnownLength(self): boolean
+        return self.size >= 0
     end
 
     function replayable(self): boolean
@@ -126,6 +148,11 @@ export record EmptyBody
     end
 
     function replayable(self): boolean
+        return true
+    end
+
+    --- Returns true: the length is always known.
+    function hasKnownLength(self): boolean
         return true
     end
 

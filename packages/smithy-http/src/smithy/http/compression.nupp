@@ -1,0 +1,69 @@
+--[[
+smithy.http.compression: request body compression for the requestCompression
+trait, after Smithy-Java's CompressionAlgorithm, Gzip and the policy its
+RequestCompressionPlugin applies. The client reads the trait and its
+configuration and calls RequestCompressionPolicy.apply.
+]]
+module smithy.http.compression
+
+const {type BodyError, type HttpBody} = require("smithy.http.body")
+const {type HttpRequest} = require("smithy.http.request")
+
+--- One content encoding a request body can be compressed with, as
+--- Smithy-Java's CompressionAlgorithm.
+export interface CompressionAlgorithm
+    --- The encoding name the requestCompression trait lists, such as "gzip".
+    algorithmId: function(self: CompressionAlgorithm): string
+    --- Returns body compressed, or nil and the error that stopped it.
+    compress: function(self: CompressionAlgorithm, body: HttpBody): (HttpBody?, BodyError?)
+end
+
+--- RFC 1952 gzip over the standard library's bytes.compress("gzip").
+export record Gzip is CompressionAlgorithm
+    --- Returns "gzip".
+    --- @raises string "unimplemented"
+    function algorithmId(self): string
+        error("unimplemented")
+    end
+
+    --- Returns body compressed as one gzip member, as Smithy-Java's Gzip does
+    --- (Gzip.java:22-34): a stream body of unknown length becomes a stream
+    --- body of unknown length whose reader compresses the source as it is
+    --- read, in bounded memory; any other body, a stream of known length
+    --- included, is read whole and becomes a byte body of the compressed
+    --- bytes, whose length is known. An empty body becomes the gzip of no
+    --- bytes. The content type is kept.
+    --- @raises string "unimplemented"
+    function compress(self, body: HttpBody): (HttpBody?, BodyError?)
+        error("unimplemented")
+    end
+end
+
+--- Whether and from what size request bodies are compressed: the
+--- disableRequestCompression and requestMinCompressionSizeBytes settings of
+--- the request compression SEP.
+export record RequestCompressionPolicy
+    @readonly disabled: boolean = false
+    @readonly minCompressionSizeBytes: integer = 10240
+
+    --- Returns an error message naming minCompressionSizeBytes when it is
+    --- outside 0 to 10485760, the cap Smithy-Java's plugin uses, or nil.
+    --- @raises string "unimplemented"
+    function validate(policy: RequestCompressionPolicy): string?
+        error("unimplemented")
+    end
+
+    --- Returns request with its body compressed by the first of encodings
+    --- that algorithms supports, as Smithy-Java's RequestCompressionPlugin
+    --- does, when the policy is enabled and either the body is a stream of
+    --- unknown length, which is always compressed, or its length is at least
+    --- minCompressionSizeBytes. The encoding is appended to any
+    --- content-encoding value; content-length is set to the compressed length
+    --- when it is known and removed when it is not. Otherwise returns request
+    --- unchanged. encodings is the trait's list in its order.
+    --- @raises string when minCompressionSizeBytes fails validate
+    --- @raises string "unimplemented"
+    function apply(self, request: HttpRequest, encodings: {string}, algorithms: {CompressionAlgorithm}): (HttpRequest?, BodyError?)
+        error("unimplemented")
+    end
+end

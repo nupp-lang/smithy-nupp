@@ -4,6 +4,7 @@
   "exports": [
     { "name": "InputDigest", "signature": "const = model.InputDigest" },
     { "name": "InputDigest", "signature": "type = record { @readonly label: string; @readonly sha256: string; @readonly bytes: integer }" },
+    { "name": "KnowledgeIndex", "signature": "type = record {}" },
     { "name": "LoadLimits", "signature": "const = limits.LoadLimits" },
     { "name": "LoadLimits", "signature": "type = record { @readonly maxFileBytes: integer; @readonly maxDepth: integer; @readonly maxShapes: integer; function defaults(): LoadLimits }" },
     { "name": "LoadOptions", "signature": "const = source.LoadOptions" },
@@ -18,6 +19,11 @@
     { "name": "ModelProvenance", "signature": "type = record { @readonly inputs: {InputDigest}; @readonly loaderVersion: string; @readonly service: ShapeId?; @readonly formatVersion: integer }" },
     { "name": "ModelSource", "signature": "const = source.ModelSource" },
     { "name": "ModelSource", "signature": "type = record { @readonly label: string; @readonly path: string?; @readonly text: string? }" },
+    { "name": "Node", "signature": "const = node.Node" },
+    { "name": "Node", "signature": "type = record { @readonly nodeType: NodeType; @private value: any; function from(value: any): (Node?, string?); function toValue(self): any; function member(self, name: string): Node?; function memberNames(self): {string}; function elements(self): {Node}; function stringValue(self): string?; function numberValue(self): number?; function booleanValue(self): boolean?; function isNull(self): boolean }" },
+    { "name": "NodeType", "signature": "type = \"object\" | \"array\" | \"string\" | \"number\" | \"boolean\" | \"null\"" },
+    { "name": "OperationIndex", "signature": "const = knowledgeindex.OperationIndex" },
+    { "name": "OperationIndex", "signature": "type = record { function of(model: Model): OperationIndex; function inputShape(self, operation: ShapeId): Shape?; function outputShape(self, operation: ShapeId): Shape?; function errors(self, operation: ShapeId, service: ShapeId?): {Shape} }" },
     { "name": "Severity", "signature": "type = \"SUPPRESSED\" | \"NOTE\" | \"WARNING\" | \"DANGER\" | \"ERROR\"" },
     { "name": "Shape", "signature": "const = shape.Shape" },
     { "name": "Shape", "signature": "type = record { @readonly id: ShapeId; @readonly kind: ShapeKind; @readonly traits: TraitMap; @readonly members: {Member}; @readonly mixins: {ShapeId}; @readonly properties: {[string]: any}; @readonly raw: any? }" },
@@ -32,6 +38,7 @@
     { "name": "ValidatedResult", "signature": "type = record { @readonly result: Model?; @readonly events: {ValidationEvent}; function isBroken(self): boolean; function eventsOf(self, severity: Severity): {ValidationEvent}; function unwrap(self): Model }" },
     { "name": "ValidationEvent", "signature": "const = validation.ValidationEvent" },
     { "name": "ValidationEvent", "signature": "type = record { @readonly id: string; @readonly severity: Severity; @readonly shapeId: ShapeId?; @readonly message: string; @readonly sourceLocation: SourceLocation; function containsId(self, id: string): boolean }" },
-    { "name": "Validator", "signature": "type = record { validate: function(self: Validator, model: Model): {ValidationEvent} }" }
+    { "name": "Validator", "signature": "type = record { validate: function(self: Validator, model: Model): {ValidationEvent} }" },
+    { "name": "knowledge", "signature": "const = knowledgeindex.knowledge" }
   ]
 }

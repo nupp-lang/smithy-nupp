@@ -7,10 +7,12 @@ module smithy.http.checksum
 const {BodyError} = require("smithy.http.body")
 const {type BodyError, type ByteBody, type StreamBody} = require("smithy.http.body")
 const {type HttpRequest} = require("smithy.http.request")
+const {type HttpResponse} = require("smithy.http.response")
 
---- The milestone algorithms, named as Smithy httpChecksum and the Nupp bytes
---- catalogs name them.
-export type ChecksumAlgorithm = "crc32" | "crc32c" | "crc64nvme" | "sha256"
+--- The flexible checksum algorithms, named as Smithy httpChecksum and the
+--- Nupp bytes catalogs name them. sha1 and sha256 are digests; the others are
+--- CRCs.
+export type ChecksumAlgorithm = "crc32" | "crc32c" | "crc64nvme" | "sha1" | "sha256"
 
 -- Bytes of the big-endian value of each CRC.
 const WIDTH: {[string]: integer} = {crc32 = 4, crc32c = 4, crc64nvme = 8}
@@ -64,10 +66,10 @@ export record ChecksumStream is io.Writer
         self.expectedLength = expectedLength
         -- The digest or checksum state, released from static tracking: this
         -- stream finishes or drops it exactly once.
-        -- shortcut: sha256 keeps its chunks and digests them once at finish,
+        -- shortcut: sha1 and sha256 keep their chunks and digest them once at finish,
         -- because a released digest context loses its methods on this runtime;
         -- stream it through bytes.digest when bodies outgrow memory.
-        if algorithm == "sha256" then
+        if algorithm == "sha256" or algorithm == "sha1" then
             self.state = nil
         else
             self.state = @unsafe own.release(bytes.checksum(algorithm):create())
@@ -119,8 +121,8 @@ export record ChecksumStream is io.Writer
             return nil, BodyError(kind = "LengthMismatch", expected = expected, actual = self.written)
         end
         local raw: string = ""
-        if self.algorithm == "sha256" then
-            raw = bytes.digest("sha256"):compute(table.concat(self.chunks))
+        if self.algorithm == "sha256" or self.algorithm == "sha1" then
+            raw = bytes.digest(self.algorithm):compute(table.concat(self.chunks))
         else
             raw = bigendian(self.state:value(), WIDTH[self.algorithm] as integer)
         end
@@ -147,9 +149,15 @@ export record RequestChecksumPolicy
     @readonly when: "required" | "supported"
     @readonly algorithm: ChecksumAlgorithm
 
-    --- Returns the request with the checksum header added, computed in one
-    --- pass over a byte body. A stream body is refused with AlreadyConsumed:
-    --- trailer checksums are outside the milestone and it cannot be read twice.
+    --- Returns the request with algorithm's checksum: in its header, computed
+    --- in one pass, for a byte or empty body; in an aws-chunked trailer, through
+    --- awsChunked, for a stream body of known length. A request that already
+    --- has an x-amz-checksum-* header comes back unchanged, so a checksum the
+    --- caller set is sent as it is. A stream body of unknown length, such as a
+    --- compressed stream, comes back unchanged with no checksum, as
+    --- Smithy-Java's S3ExpressChecksumInterceptor lets a streaming body fall
+    --- through. A stream body whose reader was handed out returns
+    --- AlreadyConsumed.
     function apply(self, request: HttpRequest): (HttpRequest?, BodyError?)
         const body = request.body
         if body is StreamBody then
@@ -166,5 +174,49 @@ export record RequestChecksumPolicy
         end
         const updated = request.headers:with(headerName(self.algorithm), value as string)
         return request:withHeaders(updated ?? request.headers), nil
+    end
+end
+
+--- When a response checksum is validated and against which algorithms, as
+--- the flexible checksums SEP's response validation and the operation's
+--- httpChecksum responseAlgorithms give them.
+export record ResponseChecksumPolicy
+    @readonly when: "required" | "supported"
+    @readonly algorithms: {ChecksumAlgorithm}
+
+    --- Returns the one algorithm the response is validated against, fastest
+    --- first as SEP7 says (crc64nvme, crc32c, crc32, sha1, sha256), and its
+    --- header value: the first that is in algorithms and has an
+    --- x-amz-checksum-* header in response. Returns nil when no header is
+    --- there, when every header's algorithm is outside algorithms, when when
+    --- is "required" and requested is false, or when the value ends in a part
+    --- count such as "-3", a composite multipart checksum, which is never
+    --- validated. The caller records the returned algorithm as the one that
+    --- validated.
+    --- @raises string "unimplemented"
+    function select(self, response: HttpResponse, requested: boolean): (ChecksumAlgorithm?, string?)
+        error("unimplemented")
+    end
+
+    --- Returns response, the algorithm that validated it, or nil when none
+    --- did, and nil; or nil, nil and the error. Only a bounded body is
+    --- validated, read and checked in memory before it is returned, so no
+    --- byte reaches the caller first: a byte body of any length, which is in
+    --- memory already, and a stream body of known length at most limitBytes,
+    --- which is read into a byte body. A stream body of unknown length or
+    --- longer than limitBytes is not read and comes back unchanged with nil:
+    --- validating it before delivery is smithy-nupp-rewrite-design-streaming's.
+    --- An empty body is not validated, because a HEAD answer carries the
+    --- object's checksum with no body; nor is a response select gives nothing
+    --- for. On a mismatch, a short read (LengthMismatch), a reader failure
+    --- (ReadFailed, with the reader's error text as cause) or a cancellation of
+    --- the caller's task scope (Cancelled), validate disposes the response and
+    --- returns the error, and the caller has no byte of the body. On success
+    --- the returned response keeps the status, headers and transfer state and
+    --- takes over the original's dispose hook, so it runs once.
+    --- @raises string "unimplemented"
+    --- @raises string when limitBytes is negative
+    function validate(self, response: HttpResponse, requested: boolean, limitBytes: integer): (HttpResponse?, ChecksumAlgorithm?, BodyError?)
+        error("unimplemented")
     end
 end

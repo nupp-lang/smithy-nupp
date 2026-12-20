@@ -1,0 +1,23 @@
+local test = require("assert")
+const http = require("smithy.http")
+const transport = require("smithy.transport")
+local suite = {}
+
+-- smithy.transport re-exports the contract values smithy.http holds, so a
+-- caller that imports only smithy.transport builds the same options.
+function suite.reexportsTheHttpContractValues(): nil
+    test.eq(transport.TransportOptions == http.TransportOptions, true)
+    test.eq(transport.ProxySettings == http.ProxySettings, true)
+    test.eq(transport.TransportError == http.TransportError, true)
+end
+
+function suite.optionsBuiltThroughTheReexportValidateAsHttpOnes(): nil
+    const options = transport.TransportOptions(connectTimeoutMs = -1)
+    const problem = http.TransportOptions.validate(options)
+    test.eq(problem ~= nil, true)
+    test.eq((problem as http.TransportError).kind, "InvalidOptions")
+    test.eq((problem as http.TransportError).cause, "connectTimeoutMs")
+    test.eq(http.TransportOptions.validate(transport.TransportOptions()), nil)
+end
+
+return suite

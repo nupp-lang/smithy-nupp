@@ -4,7 +4,7 @@ conformance tests use in place of the network.
 ]]
 module smithy.http.testing.memory
 
-const {Headers} = require("smithy.http.headers")
+const {HttpHeaders} = require("smithy.http.headers")
 const {ByteBody, EmptyBody} = require("smithy.http.body")
 const {type HttpBody, type ByteBody, type StreamBody, type EmptyBody} = require("smithy.http.body")
 const {type HttpRequest} = require("smithy.http.request")
@@ -69,7 +69,7 @@ export record InMemoryTransport is HttpTransport
         if kind ~= nil then
             return nil, TransportError(kind = kind, transfer = TransferState.at(exchange.stage, replayable), host = host, cause = nil)
         end
-        const headers = Headers.of(exchange.headers) ?? Headers.empty()
+        const headers = HttpHeaders.of(exchange.headers) ?? HttpHeaders.empty()
         local body: HttpBody = EmptyBody.instance()
         if #exchange.body > 0 then
             body = ByteBody(exchange.body)
