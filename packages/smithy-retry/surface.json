@@ -14,6 +14,7 @@
     { "name": "RetryStrategy", "signature": "record { acquireInitialToken: function(self: RetryStrategy, request: AcquireInitialTokenRequest): (AcquireInitialTokenResponse?, TokenAcquisitionFailed?); refreshRetryToken: function(self: RetryStrategy, request: RefreshRetryTokenRequest): (RefreshRetryTokenResponse?, TokenAcquisitionFailed?); recordSuccess: function(self: RetryStrategy, request: RecordSuccessRequest): RecordSuccessResponse; maxAttempts: function(self: RetryStrategy): integer }" },
     { "name": "RetryToken", "signature": "record {}" },
     { "name": "TokenAcquisitionFailed", "signature": "record { @readonly message: string; @readonly token: RetryToken? = nil; @readonly cause: any = nil; @readonly delayMs: integer = 0 }" },
+    { "name": "isLongPolling", "signature": "function(flags: integer): boolean" },
     { "name": "noRetries", "signature": "function(): RetryStrategy" }
   ]
 }
