@@ -10,8 +10,20 @@ const {type Schema, type MemberSchema} = require("smithy.schema.schema")
 const document = require("smithy.schema.document")
 const {type Document} = require("smithy.schema.document")
 const {TraitKeys} = require("smithy.schema.traits")
+const {type BigDecimal} = require("smithy.schema.bigdecimal")
 
 const Documents = document.Documents
+
+-- The text of a scalar Document's raw value: a string quoted, a BigDecimal
+-- by its canonical text and anything else by tostring.
+local function scalartext(raw: any): string
+    if type(raw) == "string" then
+        return string.format("%q", raw)
+    elseif raw is BigDecimal then
+        return (raw as BigDecimal):toString()
+    end
+    return tostring(raw)
+end
 const UNKNOWN = document.UNKNOWN
 
 --- One violation: the member path (for example Item.tags[2]), the failing
@@ -144,8 +156,7 @@ local function fingerprint(value: Document?): string
         end
         return `{${table.concat(parts, ",")}}`
     end
-    const raw = Documents.scalar(value)
-    return type(raw) == "string" ? string.format("%q", raw) : tostring(raw)
+    return scalartext(Documents.scalar(value))
 end
 
 local function constraints(walk: Walk, member: MemberSchema?, schema: Schema, value: Document, path: string): nil
@@ -304,7 +315,8 @@ local function check(walk: Walk, schema: Schema, member: MemberSchema?, value: D
             return nil
         end
     elseif kind == "bigInteger" or kind == "bigDecimal" or kind == "timestamp" then
-        if type(raw) ~= "number" and type(raw) ~= "string" then
+        const exact = kind ~= "timestamp" and raw is BigDecimal
+        if type(raw) ~= "number" and type(raw) ~= "string" and not exact then
             report(walk, path, "type", `Expected a ${kind}`)
             return nil
         end
@@ -453,8 +465,7 @@ local function render(schema: Schema, member: MemberSchema?, value: Document?, o
         end
         out[#out + 1] = "}"
     elseif f == "scalar" then
-        const raw = Documents.scalar(value)
-        out[#out + 1] = type(raw) == "string" ? string.format("%q", raw) : tostring(raw)
+        out[#out + 1] = scalartext(Documents.scalar(value))
     else
         out[#out + 1] = "{...}"
     end

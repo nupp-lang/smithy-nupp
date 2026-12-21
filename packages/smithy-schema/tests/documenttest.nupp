@@ -306,6 +306,17 @@ function suite.documentHoldsSchemaAndAccessors(): nil
         long:asInteger()
     end).message, "out of range for a integer")
     test.eq(D.of(100):asByte(), 100)
+    -- A big number's asLong reads every digit, past 2^53 too.
+    test.eq(typed("9007199254740993", "smithy.api#BigInteger"):asLong(), 9007199254740993)
+    test.eq(typed("9223372036854775807", "smithy.api#BigInteger"):asLong(), math.maxinteger)
+    test.eq(typed("-9223372036854775808", "smithy.api#BigInteger"):asLong(), math.mininteger)
+    test.eq(typed("-12.9", "smithy.api#BigDecimal"):asLong(), -12)
+    test.contains(test.raises(function(): nil
+        typed("9223372036854775808", "smithy.api#BigInteger"):asLong()
+    end).message, "out of range for a long")
+    test.raises(function(): nil
+        typed("-9223372036854775809", "smithy.api#BigInteger"):asLong()
+    end)
     test.raises(function(): nil
         D.of(300):asByte()
     end)

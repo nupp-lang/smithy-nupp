@@ -49,6 +49,8 @@ const FLOAT_SCHEMA: Schema = prelude("Float", "float")
 const DOUBLE_SCHEMA: Schema = prelude("Double", "double")
 const BIG_INTEGER_SCHEMA: Schema = prelude("BigInteger", "bigInteger")
 const BIG_DECIMAL_SCHEMA: Schema = prelude("BigDecimal", "bigDecimal")
+const LONG_MIN: BigDecimal = BigDecimal.valueOf(math.mininteger) as BigDecimal
+const LONG_MAX: BigDecimal = BigDecimal.valueOf(math.maxinteger) as BigDecimal
 const BLOB_SCHEMA: Schema = prelude("Blob", "blob")
 const TIMESTAMP_SCHEMA: Schema = prelude("Timestamp", "timestamp")
 
@@ -497,6 +499,18 @@ export record BigNumberDocument is NumberDocument
     @override
     function asNumber(self): number
         return self.value:doubleValue()
+    end
+
+    --- Returns the value with its fraction dropped toward zero, from every
+    --- digit, so a value past 2^53 is exact. A value outside the long range
+    --- fails.
+    @override
+    function asLong(self): integer
+        const whole = self.value:toBigInteger()
+        if whole:compareTo(LONG_MIN) < 0 or whole:compareTo(LONG_MAX) > 0 then
+            return invalid("The value is out of range for a long")
+        end
+        return math.tointeger(tonumber(whole:toString())) as integer
     end
 
     @override

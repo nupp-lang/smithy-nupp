@@ -42,6 +42,7 @@ local function item(): schema.Schema
         descriptor("a#Int", "integer", {}),
         descriptor("a#Dbl", "double", {}),
         descriptor("a#Blob", "blob", {}),
+        descriptor("a#Big", "bigDecimal", {}),
         descriptor("a#Tags", "list", {member("member", "a#Str")}),
         descriptor("a#Notes", "map", {member("key", "a#Str"), member("value", "a#Str")}),
         descriptor("a#Nested", "structure", {member("label", "a#Str")}),
@@ -54,6 +55,7 @@ local function item(): schema.Schema
             member("notes", "a#Notes"),
             member("nested", "a#Nested"),
             member("payload", "a#Blob"),
+            member("amount", "a#Big"),
         }),
     }) as schema.SchemaRegistry
     return built:get(id("a#Item")) as schema.Schema
@@ -230,6 +232,19 @@ function suite.documentEqualsMatches(): nil
     test.eq(#A.assertDocumentEquals(target, document(target, {ratio = NAN}), document(target, {ratio = NAN})), 0)
     test.eq(#A.assertDocumentEquals(target, document(target, {ratio = 2}), document(target, {ratio = 2.0})), 0)
     test.eq(#A.assertDocumentEquals(target, document(target, {payload = "abc"}), document(target, {payload = "abc"})), 0)
+end
+
+function suite.documentEqualsComparesBigNumbersByValue(): nil
+    const target = item()
+    local function amount(text: string): schema.Document
+        return document(target, {amount = schema.BigDecimal.parse(text)})
+    end
+    test.eq(#A.assertDocumentEquals(target, amount("12345678901234567890.5"), amount("1234567890123456789050E-2")), 0)
+    const found = A.assertDocumentEquals(target, amount("12345678901234567890.5"), amount("12345678901234567890.6"))
+    test.eq(#found, 1)
+    test.eq(found[1].name, "amount")
+    test.eq(found[1].expected, "12345678901234567890.5")
+    test.eq(found[1].actual, "12345678901234567890.6")
 end
 
 function suite.documentEqualsNamesEachMemberPath(): nil
