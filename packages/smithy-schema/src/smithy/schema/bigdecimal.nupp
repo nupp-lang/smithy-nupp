@@ -10,15 +10,17 @@ module smithy.schema.bigdecimal
 -- The digit count parse allows when the caller names none.
 const DEFAULT_MAX_DIGITS: integer = 1000
 
--- toString writes plain notation for exponents in this range, and digits
--- with an E exponent outside it.
-const PLAIN_EXPONENT: integer = 100
+-- The most zeros toString writes between the decimal point and the digits,
+-- so it turns to an E exponent below 1E-6, as Java's BigDecimal.toString.
+const PLAIN_ZEROS: integer = 5
 
 --- An exact decimal: sign times digits times ten to the exponent, as Java's
 --- BigDecimal is an unscaled value times ten to minus its scale. The parts
 --- are held in one normal form: digits has no leading or trailing zero, and
 --- zero is sign 0, digits "0", exponent 0. So "1.50", "1.5" and "15E-1"
---- are one value, held as sign 1, digits "15", exponent -1.
+--- are one value, held as sign 1, digits "15", exponent -1. Unlike Java's
+--- BigDecimal, no scale is kept: "1.50" and "1.5" are the same value and
+--- have the same text.
 export record BigDecimal
     @private sign: integer
     @private digits: string
@@ -34,7 +36,9 @@ export record BigDecimal
     --- leading and trailing zeros counted, and the exponent of the value must
     --- stay within maxDigits * 100 of 0; text past either bound returns nil
     --- and a message naming the bound, so a hostile text can't take unbounded
-    --- memory.
+    --- memory. The written exponent may have at most 9 digits after its
+    --- leading zeros, whatever maxDigits is. As the value keeps no scale,
+    --- "1.50" reads as 1.5.
     function parse(text: string, maxDigits: integer?): (BigDecimal?, string?)
         const limit = maxDigits ?? DEFAULT_MAX_DIGITS
         local at = 1
@@ -116,17 +120,28 @@ export record BigDecimal
         return (BigDecimal.parse(string.format("%.17g", value)))
     end
 
-    --- Returns the canonical text of the value: plain notation, such as
-    --- "-1.5", "300" or "0.002", when the exponent is between -100 and 100,
-    --- and the digits with an "E" exponent, such as "15E-130", outside it.
-    --- parse of the text gives the same value.
+    --- Returns the canonical text of the value. It is plain notation, such as
+    --- "-1.5", "3000000000" or "0.000002", when that writes at most 1000
+    --- digits and at most 5 zeros between the decimal point and the digits;
+    --- otherwise it is the digits with an "E" exponent, such as "1E1000",
+    --- "2E-7" or "15E-130". So an integer of at most 1000 digits is written
+    --- plain, and parse of the text with the default bound gives the same
+    --- value for every value that parse returns with the default bound.
     function toString(self): string
         if self.sign == 0 then
             return "0"
         end
         const prefix = self.sign < 0 and "-" or ""
         const e = self.exponent
-        if e > PLAIN_EXPONENT or e < -PLAIN_EXPONENT then
+        local written = #self.digits
+        local leading: integer = 0
+        if e > 0 then
+            written += e
+        elseif #self.digits + e <= 0 then
+            leading = -(#self.digits + e)
+            written += 1 + leading
+        end
+        if leading > PLAIN_ZEROS or written > DEFAULT_MAX_DIGITS then
             return `${prefix}${self.digits}E${e}`
         end
         if e >= 0 then
@@ -197,9 +212,10 @@ export record BigDecimal
         return BigDecimal(sign = self.sign, digits = digits, exponent = exponent)
     end
 
-    --- Returns the nearest float, as Java's BigDecimal.doubleValue: an
-    --- infinity when the value is past the float range.
+    --- Returns the nearest float, as Java's BigDecimal.doubleValue: always a
+    --- float, even for an integer value, an infinity when the value is past
+    --- the float range and a zero when it is below it.
     function doubleValue(self): number
-        return tonumber(self:toString()) as number
+        return (tonumber(self:toString()) as number) + 0.0
     end
 end
