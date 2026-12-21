@@ -7,6 +7,7 @@ module smithy.model.knowledgeindex
 
 const {type Model} = require("smithy.model.model")
 const {type Shape} = require("smithy.model.shape")
+const {ShapeId} = require("smithy.model.shapeid")
 const {type ShapeId} = require("smithy.model.shapeid")
 
 --- A value computed from one Model and cached for that model, as Smithy's
@@ -15,15 +16,81 @@ const {type ShapeId} = require("smithy.model.shapeid")
 export interface KnowledgeIndex
 end
 
+-- Every built index, by model and then by name. The table is weak on the
+-- model, so it keeps no model alive.
+const CACHE: {[any]: {[string]: KnowledgeIndex}} = setmetatable({}, {__mode = "k"}) as {[any]: {[string]: KnowledgeIndex}}
+
 --- Returns the index named name for model, building it with build on the
 --- first call for that model and name and returning the same instance on
 --- every later call. The cache lives as long as the model does. A build
 --- that raises caches nothing, and the error reaches the caller. Each index
 --- kind uses its own name, such as "smithy.model#OperationIndex": two builds
 --- under one name share the first one's index.
---- @raises string "unimplemented"
 export function knowledge(model: Model, name: string, build: function(Model): KnowledgeIndex): KnowledgeIndex
-    error("unimplemented")
+    local indexes = CACHE[model]
+    if indexes == nil then
+        indexes = {}
+        CACHE[model] = indexes
+    end
+    const found = indexes[name]
+    if found ~= nil then
+        return found
+    end
+    const built = build(model)
+    indexes[name] = built
+    return built
+end
+
+const OPERATION_INDEX = "smithy.model#OperationIndex"
+
+-- Returns the shape a {target = "<shape ID>"} reference names, or nil.
+local function target(model: Model, reference: any): Shape?
+    if type(reference) ~= "table" or type(reference.target) ~= "string" then
+        return nil
+    end
+    const id = ShapeId.parse(reference.target as string)
+    if id == nil then
+        return nil
+    end
+    return model:shape(id)
+end
+
+-- Returns the structures a list of references names, in order, leaving out
+-- each that names no shape or no structure.
+local function structures(model: Model, references: any): {Shape}
+    const out: {Shape} = {}
+    if type(references) ~= "table" then
+        return out
+    end
+    for _, reference in ipairs(references as {any}) do
+        const found = target(model, reference)
+        if found ~= nil and found.kind == "structure" then
+            out[#out + 1] = found
+        end
+    end
+    return out
+end
+
+-- Returns the operation shape with id, or nil.
+local function operationOf(model: Model, id: ShapeId): Shape?
+    const found = model:shape(id)
+    if found ~= nil and found.kind == "operation" then
+        return found
+    end
+    return nil
+end
+
+-- Returns the structure an operation's input or output property names.
+local function shapeOf(model: Model, operation: ShapeId, property: string): Shape?
+    const found = operationOf(model, operation)
+    if found == nil then
+        return nil
+    end
+    const shape = target(model, found.properties[property])
+    if shape ~= nil and shape.kind == "structure" then
+        return shape
+    end
+    return nil
 end
 
 --- The input, output and errors of each operation, as Smithy's
@@ -31,32 +98,55 @@ end
 --- An operation or error ID that names no shape of the model, or an error
 --- that names no structure, is left out, as Smithy's OperationIndex does.
 export record OperationIndex is KnowledgeIndex
+    @private source: Model
+
     --- Returns the cached OperationIndex of model.
-    --- @raises string "unimplemented"
     function of(model: Model): OperationIndex
-        error("unimplemented")
+        return knowledge(model, OPERATION_INDEX, function(loaded: Model): KnowledgeIndex
+            return OperationIndex(source = loaded)
+        end) as OperationIndex
     end
 
     --- Returns the input structure of operation, or nil when operation is no
     --- operation of the model or names no input.
-    --- @raises string "unimplemented"
     function inputShape(self, operation: ShapeId): Shape?
-        error("unimplemented")
+        return shapeOf(self.source, operation, "input")
     end
 
     --- Returns the output structure of operation, or nil when operation is
     --- no operation of the model or names no output.
-    --- @raises string "unimplemented"
     function outputShape(self, operation: ShapeId): Shape?
-        error("unimplemented")
+        return shapeOf(self.source, operation, "output")
     end
 
     --- Returns the errors operation lists, in its order, or an empty list
     --- when operation is no operation of the model. With service, as Smithy's
     --- getErrors(service, operation), returns the service's errors first and
     --- then each error of operation the service does not list.
-    --- @raises string "unimplemented"
     function errors(self, operation: ShapeId, service: ShapeId?): {Shape}
-        error("unimplemented")
+        const found = operationOf(self.source, operation)
+        if found == nil then
+            return {}
+        end
+        const own = structures(self.source, found.properties.errors)
+        if service == nil then
+            return own
+        end
+        const owner = self.source:shape(service)
+        if owner == nil or owner.kind ~= "service" then
+            return own
+        end
+        const out = structures(self.source, owner.properties.errors)
+        const seen: {[string]: boolean} = {}
+        for _, shape in ipairs(out) do
+            seen[shape.id:tostring()] = true
+        end
+        for _, shape in ipairs(own) do
+            if not seen[shape.id:tostring()] then
+                seen[shape.id:tostring()] = true
+                out[#out + 1] = shape
+            end
+        end
+        return out
     end
 end
