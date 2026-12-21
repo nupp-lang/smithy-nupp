@@ -127,7 +127,7 @@ Every edge reads `A -> B`: B imports A. The packages and their imports are the `
 ```text
 L0: compat; http; model; retry; telemetry
 L1: schema <- http, model; transport <- http
-L2: auth <- http, schema; binding <- http, model, schema; codec <- model, schema; codegen <- model, schema; conformance <- http, model, schema; endpoints <- http, model, schema; jmespath <- schema; serverprotocol <- http, model, schema
+L2: auth <- http, model, schema; binding <- http, model, schema; codec <- model, schema; codegen <- model, schema; conformance <- http, model, schema; endpoints <- http, model, schema; jmespath <- schema; serverprotocol <- http, model, schema
 L3: awsendpoints <- endpoints, schema; cbor <- codec, schema; client <- auth, codec, endpoints, http, model, retry, schema, telemetry; credentials <- auth, http, retry, schema; eventstream <- codec, http, schema; serverbase <- binding, codec, http, model, schema, serverprotocol; xml <- codec, schema
 L4: aws <- auth, credentials, endpoints, http, retry, schema; awsserver <- codec, eventstream, http, schema, serverbase, serverprotocol, xml; clientbinding <- binding, client, codec, http, schema; clientgen <- client, codegen, endpoints, schema; dynamic <- client, codec, endpoints, http, model, schema; mock <- client, http, model, schema, serverprotocol; serverprotocols <- cbor, codec, http, schema, serverbase, serverprotocol; sigv4signer <- auth, credentials, http, schema; waiter <- client, jmespath, schema
 L5: awsclient <- auth, aws, awsendpoints, client, clientbinding, codec, credentials, endpoints, eventstream, http, schema, xml; awsmock <- awsserver, mock, serverprotocol, serverprotocols; rpcv2 <- cbor, client, clientbinding, codec, eventstream, http, schema
@@ -311,7 +311,7 @@ Levels come from Nupp's own package graph. `(internal)` marks a package no appli
 | `smithy.telemetry` | 0 | `smithy-nupp-rewrite-design-telemetry` | shared | none |
 | `smithy.schema` | 1 | `smithy-nupp-rewrite-design-core-schema` | shared | `smithy.http`, `smithy.model` |
 | `smithy.transport` | 1 | `smithy-nupp-rewrite-design-http` | client | `smithy.http` |
-| `smithy.auth` | 2 | `smithy-nupp-rewrite-design-contracts` | shared | `smithy.http`, `smithy.schema` |
+| `smithy.auth` | 2 | `smithy-nupp-rewrite-design-contracts` | shared | `smithy.http`, `smithy.model`, `smithy.schema` |
 | `smithy.binding` | 2 | `smithy-nupp-rewrite-design-bindings` | shared | `smithy.http`, `smithy.model`, `smithy.schema` |
 | `smithy.codec` | 2 | `smithy-nupp-rewrite-build-codecs` | shared | `smithy.model`, `smithy.schema` |
 | `smithy.codegen` (internal) | 2 | `smithy-nupp-rewrite-design-codegen` | shared | `smithy.model`, `smithy.schema` |
@@ -714,7 +714,7 @@ graph TD
     - Adds: `smithy.auth`, `packages/smithy-auth/`, `scripts/depcheck/rules/smithy-auth.txt`
     - Changes `packages/smithy-client/src/smithy/client/auth.nupp`: moves the file out of the client.
     - Door: one-way: the identity, resolver, signer and auth scheme contracts become public API that signers, schemes and generated clients import, and cannot change inside a major version.
-    - Uses: `smithy.schema`, `smithy.http`
+    - Uses: `smithy.schema`, `smithy.model`, `smithy.http`
     - The spec designs the identity, resolver, signer, auth scheme and identity cache contracts, and the PR lands their stubs, which build.
   - [ ] `smithy-nupp-rewrite-design-endpoints` Write the endpoints design spec and its stubs
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-endpoints.md`
