@@ -35,7 +35,7 @@ writesEveryManifest() {
     name=writesEveryManifest
     sh "$WORK/scripts/bootstrap.sh" >/dev/null || fail $name "bootstrap.sh exited $?"
     count=$(find "$WORK" -name nupp.lua | wc -l | tr -d ' ')
-    [ "$count" -eq 18 ] || fail $name "wrote $count manifests, want 18"
+    [ "$count" -eq 17 ] || fail $name "wrote $count manifests, want 17"
 
     expect_manifest nupp.lua 'return { include = { "scripts" }, tasks = { ["check-all"] = { description = "Check, build, and test every package", argv = { "sh", "scripts/check-all.sh" } }, ["test-wrapper"] = { description = "Test the compiler wrapper", argv = { "sh", "scripts/test-wrapper.sh" } } } }'
 
@@ -59,9 +59,8 @@ writesEveryManifest() {
     expect_manifest packages/smithy-client/nupp.lua "$(pkg "\"src\", $CLIENT, \"tests/helpers\"")"
     expect_manifest packages/smithy-binding/nupp.lua "$(pkg "\"src\", $CLIENT, \"../smithy-client/src\"")"
     expect_manifest packages/smithy-dynamic/nupp.lua "$(pkg "\"src\", $CLIENT, \"../smithy-client/src\", \"../smithy-client/tests/helpers\"")"
-    expect_manifest packages/smithy-endpoint-compiler/nupp.lua "$(pkg "\"src\", $M, $S, $H, $E")"
     expect_manifest packages/smithy-aws/nupp.lua "$(pkg "\"src\", $CLIENT, \"../smithy-binding/src\", \"../smithy-client/src\", \"../smithy-transport/src\", \"../smithy-transport/tests/helpers\"")"
-    expect_manifest packages/smithy-codegen/nupp.lua "$(pkg "\"src\", $M, $S, $H, $E, \"../smithy-endpoint-compiler/src\", $AU, \"../smithy-codec/src\", \"../smithy-binding/src\", \"../smithy-client/src\", \"../smithy-aws/src\"")"
+    expect_manifest packages/smithy-codegen/nupp.lua "$(pkg "\"src\", $M, $S, $H, $E, $AU, \"../smithy-codec/src\", \"../smithy-binding/src\", \"../smithy-client/src\", \"../smithy-aws/src\"")"
 
     P='../../packages'
     expect_manifest services/slice/nupp.lua "return { include = { \"build/generated/slice\", \"$P/smithy-model/src\", \"$P/smithy-schema/src\", \"$P/smithy-http/src\", \"$P/smithy-auth/src\", \"$P/smithy-codec/src\", \"$P/smithy-endpoints/src\", \"$P/smithy-client/src\", \"$P/smithy-binding/src\", \"$P/smithy-aws/src\", \"$P/smithy-dynamic/src\", \"$P/smithy-client/tests/helpers\" }, build = { outDir = \"build/out\" } }"

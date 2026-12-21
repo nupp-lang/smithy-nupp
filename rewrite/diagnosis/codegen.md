@@ -15,7 +15,7 @@ Nupp `core-dev` `6fd533a0bd2ab333ea1b4122627714e64002135b` (`nupp.pin.json`). `r
 | Limits | `LoadLimits` bounds file bytes, depth and shape count; an invalid limit fails with `Model.InvalidLimits` | `packages/smithy-model/src/smithy/model/limits.nupp`; `assembler.nupp` line 350 |
 | Runtime schemas | A registry interns `Schema` values from a model; extensions attach through `SchemaExtensionKey` slots | `packages/smithy-schema/src/smithy/schema/registry.nupp`, `extension.nupp` |
 | Dynamic client | `DynamicClient` calls a loaded operation by name through `ClientPipeline` with a `Document` | `packages/smithy-dynamic/src/smithy/dynamic/client.nupp` |
-| Generated client | Not present. `packages/smithy-codegen` and `packages/smithy-endpoint-compiler` each hold only a `nupp.lua`. `services/slice/nupp.lua` includes `build/generated/slice`, and `find . -type d -name generated` at `E` prints nothing | `packages/smithy-codegen/nupp.lua`; `packages/smithy-endpoint-compiler/nupp.lua`; `services/slice/nupp.lua` |
+| Generated client | Not present. `packages/smithy-codegen` and packages/smithy-endpoint-compiler, retired since, each hold only a `nupp.lua`. `services/slice/nupp.lua` includes `build/generated/slice`, and `find . -type d -name generated` at `E` prints nothing | `packages/smithy-codegen/nupp.lua`; packages/smithy-endpoint-compiler (retired since by `smithy-nupp-rewrite-design-endpoints`); `services/slice/nupp.lua` |
 
 What is generated and what is handwritten at `E`: the only generated files are the
 `nupp.lua` manifests, which `scripts/bootstrap.sh` writes and `--verify` checks for

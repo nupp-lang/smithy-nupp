@@ -1,0 +1,31 @@
+--[[
+smithy.endpoints.rules: the endpoint rules resolver, which resolves
+endpoints from a service's smithy.rules#endpointBdd trait. It compiles the
+trait's conditions and results to expressions one at a time, on the first
+resolution that reaches each, and walks the trait's decision nodes as
+Smithy's Bdd.evaluate does. The package exports none of it: a client
+installs the resolver through its endpoint plugin, and the client generator
+reads the same compiled expressions.
+]]
+module smithy.endpoints.rules
+
+const model = require("smithy.model")
+const {type EndpointError} = require("smithy.endpoints.endpoint")
+const {type EndpointResolver} = require("smithy.endpoints.resolver")
+const {type RulesExtension} = require("smithy.endpoints.functions")
+
+--- Returns the resolver of the smithy.rules#endpointBdd trait of service in
+--- loaded, whose conditions call the functions of extension. Creating it
+--- decodes the trait's parameters, conditions, results and nodes and
+--- compiles no condition or result. Returns nil and an EndpointError when
+--- the service has no smithy.rules#endpointBdd trait (kind "RuleError", the
+--- message naming the trait), when the trait's version isn't one the
+--- resolver reads (kind "UnsupportedVersion"), or when its nodes don't
+--- decode to nodeCount nodes with a valid root (kind "CorruptProgram").
+--- The resolver returns an EndpointError of kind "UnknownFunction", naming
+--- the function, on the first resolution that reaches a condition calling a
+--- function extension lacks.
+--- @raises string "unimplemented"
+export function rulesResolver(loaded: model.Model, service: model.ShapeId, extension: RulesExtension): (EndpointResolver?, EndpointError?)
+    error("unimplemented")
+end

@@ -42,9 +42,9 @@ Build smithy.endpoints rule sets, the bytecode evaluator, and both resolvers
 - `packages/smithy-endpoints/src/smithy/endpoints/ruleset.nupp` (create): The parsed Smithy endpoint ruleset shared by the decision-tree resolver and the compiler. It lives in the runtime package so the runtime never imports the compiler.
 - `packages/smithy-endpoints/src/smithy/endpoints/functions.nupp` (create): The explicit function table and the generic Smithy rules-engine functions.
 - `packages/smithy-endpoints/src/smithy/endpoints/context.nupp` (create): Context-parameter filling from the five sources in precedence order.
-- `packages/smithy-endpoints/src/smithy/endpoints/bytecode.nupp` (create): The versioned binary endpoint program, its opcodes, limits, and the validating decoder.
-- `packages/smithy-endpoints/src/smithy/endpoints/evaluator.nupp` (create): The bounded stack evaluator over integer arrays.
-- `packages/smithy-endpoints/src/smithy/endpoints/bytecoderesolver.nupp` (create): Resolver used by generated clients over compiled bytecode.
+- bytecode.nupp in `packages/smithy-endpoints/src/smithy/endpoints/` (create; retired since by `smithy-nupp-rewrite-design-endpoints`): The versioned binary endpoint program, its opcodes, limits, and the validating decoder.
+- evaluator.nupp in `packages/smithy-endpoints/src/smithy/endpoints/` (create; retired since by `smithy-nupp-rewrite-design-endpoints`): The bounded stack evaluator over integer arrays.
+- bytecoderesolver.nupp in `packages/smithy-endpoints/src/smithy/endpoints/` (create; retired since by `smithy-nupp-rewrite-design-endpoints`): Resolver used by generated clients over compiled bytecode.
 - `packages/smithy-endpoints/src/smithy/endpoints/tree.nupp` (create): Decision-tree resolver used by dynamic clients directly over the parsed ruleset.
 - `packages/smithy-endpoints/src/smithy/endpoints/template.nupp` (create): Shared string-template expansion used by both resolvers.
 - `packages/smithy-endpoints/tests/contexttest.nupp` (create): Context-parameter precedence and type tests.

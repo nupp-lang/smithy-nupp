@@ -9,14 +9,14 @@ const {EndpointError} = require("smithy.endpoints.endpoint")
 const {type EndpointError} = require("smithy.endpoints.endpoint")
 
 --- A pure function of its arguments; nil makes a condition false.
-export record EndpointFunction
+export record RulesFunction
     @readonly arity: integer
     @readonly call: function(argv: {any}): any
 end
 
 --- Reads a getAttr path such as `a.b[0]` from value, or returns nil.
 export function getattr(value: any, path: string): any
-    -- A fresh binding, as in bytecode.nupp: the native core refuses a loop
+    -- A fresh binding: the native core refuses a loop
     -- that advances a copy it can fold back into the parameter.
     local current: any = select(1, value)
     for segment in path:gmatch("[^.]+") do
@@ -158,12 +158,12 @@ local function isvalidhostlabel(input: any, subdomains: any): any
     return hostlabel(text)
 end
 
-local function fn(arity: integer, call: function(argv: {any}): any): EndpointFunction
-    return EndpointFunction(arity = arity, call = call)
+local function fn(arity: integer, call: function(argv: {any}): any): RulesFunction
+    return RulesFunction(arity = arity, call = call)
 end
 
 -- The generic functions, with Smithy rules-engine semantics.
-const STANDARD: {[string]: EndpointFunction} = {
+const STANDARD: {[string]: RulesFunction} = {
     isSet = fn(1, function(argv: {any}): any
         return argv[1] ~= nil
     end),
@@ -193,7 +193,7 @@ const STANDARD: {[string]: EndpointFunction} = {
     end),
 }
 
-local function sortednames(entries: {[string]: EndpointFunction}): {string}
+local function sortednames(entries: {[string]: RulesFunction}): {string}
     const names: {string} = {}
     for name in pairs(entries) do
         names[#names + 1] = name
@@ -208,11 +208,11 @@ local standardTable: any = nil
 --- Function names to implementations, frozen and sorted so a compiled program
 --- refers to functions by index. with is the only registration path, and
 --- nothing is process-global.
-export record FunctionTable
+export record RulesExtension
     @readonly names: {string}
-    @readonly entries: {[string]: EndpointFunction}
+    @readonly entries: {[string]: RulesFunction}
 
-    function lookup(self, name: string): EndpointFunction?
+    function lookup(self, name: string): RulesFunction?
         return self.entries[name]
     end
 
@@ -228,8 +228,8 @@ export record FunctionTable
 
     --- Returns a new table extended by entries; the receiver is unchanged. An
     --- entry that would replace a standard function is refused.
-    function with(self, additions: {[string]: EndpointFunction}): (FunctionTable?, EndpointError?)
-        const merged: {[string]: EndpointFunction} = {}
+    function with(self, additions: {[string]: RulesFunction}): (RulesExtension?, EndpointError?)
+        const merged: {[string]: RulesFunction} = {}
         for name, entry in pairs(self.entries) do
             merged[name] = entry
         end
@@ -237,16 +237,16 @@ export record FunctionTable
             if STANDARD[name] ~= nil then
                 return nil, EndpointError(kind = "UnknownFunction", message = `${name} is a standard function and cannot be replaced`, parameter = name)
             end
-            merged[name] = additions[name] as EndpointFunction
+            merged[name] = additions[name] as RulesFunction
         end
-        return FunctionTable(names = sortednames(merged), entries = merged), nil
+        return RulesExtension(names = sortednames(merged), entries = merged), nil
     end
 
     --- Returns the standard table; the same value on every call.
-    function standard(): FunctionTable
+    function standard(): RulesExtension
         if standardTable == nil then
-            standardTable = FunctionTable(names = sortednames(STANDARD), entries = STANDARD)
+            standardTable = RulesExtension(names = sortednames(STANDARD), entries = STANDARD)
         end
-        return standardTable as FunctionTable
+        return standardTable as RulesExtension
     end
 end

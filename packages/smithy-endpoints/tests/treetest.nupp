@@ -57,9 +57,9 @@ function suite.upstreamStandardVectorsPassForDecisionTree(): nil
     local count: integer = 0
     for _, suiteCase in ipairs(fixture.suites as {any}) do
         const where = tostring(suiteCase.source.path ?? "hand-written")
-        const ruleset, problem = endpoints.RuleSetParser.parse(suiteCase.ruleSet, endpoints.FunctionTable.standard())
+        const ruleset, problem = endpoints.RuleSetParser.parse(suiteCase.ruleSet, endpoints.RulesExtension.standard())
         test.eq(problem, nil, where)
-        const resolver = endpoints.DecisionTreeEndpointResolver(ruleset as endpoints.EndpointRuleSet, endpoints.FunctionTable.standard())
+        const resolver = endpoints.DecisionTreeEndpointResolver(ruleset as endpoints.EndpointRuleSet, endpoints.RulesExtension.standard())
         for _, case in ipairs(suiteCase.cases as {any}) do
             count += 1
             const label = `${where}: ${tostring(case.documentation)}`
@@ -84,13 +84,13 @@ function suite.sliceRulesetParsesWithProviderFunctions(): nil
     -- The slice ruleset calls aws.partition, which smithy.aws registers in a
     -- later phase; here it only has to parse against an extended table.
     const fixture = read("tests/fixtures/vectors/slice.json")
-    local _, unknown = endpoints.RuleSetParser.parse(fixture.ruleSet, endpoints.FunctionTable.standard())
+    local _, unknown = endpoints.RuleSetParser.parse(fixture.ruleSet, endpoints.RulesExtension.standard())
     test.eq(unknown?.kind, "UnknownFunction")
     test.eq(unknown?.parameter, "aws.partition")
-    const stub = endpoints.EndpointFunction(arity = 1, call = function(_: {any}): any
+    const stub = endpoints.RulesFunction(arity = 1, call = function(_: {any}): any
         return nil
     end)
-    const table_ = endpoints.FunctionTable.standard():with({["aws.partition"] = stub}) as endpoints.FunctionTable
+    const table_ = endpoints.RulesExtension.standard():with({["aws.partition"] = stub}) as endpoints.RulesExtension
     const ruleset, problem = endpoints.RuleSetParser.parse(fixture.ruleSet, table_)
     test.eq(problem, nil)
     test.eq(#(ruleset as endpoints.EndpointRuleSet).parameters, 4)

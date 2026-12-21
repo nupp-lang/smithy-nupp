@@ -362,7 +362,7 @@ export record DynamicClient
                 config:close()
                 return nil, refused("endpoint", "no endpoint ruleset", name)
             end
-            const functions = endpoints.FunctionTable.standard()
+            const functions = endpoints.RulesExtension.standard()
             const ruleset, unparsed = endpoints.RuleSetParser.parse(raw, functions)
             if ruleset == nil then
                 config:close()

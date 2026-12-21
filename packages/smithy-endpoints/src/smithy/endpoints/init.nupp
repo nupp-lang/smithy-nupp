@@ -1,8 +1,8 @@
 --[[
 smithy.endpoints: the endpoint runtime. It holds the resolver contract, the
-result and error types, the ruleset model shared with the compiler, the
-function table, the bytecode format and both resolvers. It holds no compiler
-code and no provider names.
+result and error types, the function library, the endpoint rules resolver
+of the smithy.rules#endpointBdd trait, and the rule set model with its
+decision-tree resolver. It holds no provider names.
 ]]
 module smithy.endpoints
 
@@ -11,9 +11,6 @@ const resolver = require("smithy.endpoints.resolver")
 const ruleset = require("smithy.endpoints.ruleset")
 const functions = require("smithy.endpoints.functions")
 const context = require("smithy.endpoints.context")
-const bytecode = require("smithy.endpoints.bytecode")
-const evaluator = require("smithy.endpoints.evaluator")
-const bytecoderesolver = require("smithy.endpoints.bytecoderesolver")
 const tree = require("smithy.endpoints.tree")
 const template = require("smithy.endpoints.template")
 
@@ -34,25 +31,14 @@ export type Condition = ruleset.Condition
 export const Condition = ruleset.Condition
 export type RuleSetParser = ruleset.RuleSetParser
 export const RuleSetParser = ruleset.RuleSetParser
-export type FunctionTable = functions.FunctionTable
-export const FunctionTable = functions.FunctionTable
-export type EndpointFunction = functions.EndpointFunction
-export const EndpointFunction = functions.EndpointFunction
+export type RulesExtension = functions.RulesExtension
+export const RulesExtension = functions.RulesExtension
+export type RulesFunction = functions.RulesFunction
+export const RulesFunction = functions.RulesFunction
 export type EndpointContext = context.EndpointContext
 export const EndpointContext = context.EndpointContext
 export type ContextFiller = context.ContextFiller
 export const ContextFiller = context.ContextFiller
-export type Bytecode = bytecode.Bytecode
-export const Bytecode = bytecode.Bytecode
-export type BytecodeLimits = bytecode.BytecodeLimits
-export const BytecodeLimits = bytecode.BytecodeLimits
-export const Opcodes = bytecode.Opcodes
-export type RegisterDef = bytecode.RegisterDef
-export const RegisterDef = bytecode.RegisterDef
-export type BytecodeEvaluator = evaluator.BytecodeEvaluator
-export const BytecodeEvaluator = evaluator.BytecodeEvaluator
-export type BytecodeEndpointResolver = bytecoderesolver.BytecodeEndpointResolver
-export const BytecodeEndpointResolver = bytecoderesolver.BytecodeEndpointResolver
 export type DecisionTreeEndpointResolver = tree.DecisionTreeEndpointResolver
 export const DecisionTreeEndpointResolver = tree.DecisionTreeEndpointResolver
 export const expandTemplate = template.expand

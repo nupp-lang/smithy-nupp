@@ -3,7 +3,7 @@ const endpoints = require("smithy.endpoints")
 local suite = {}
 
 local function call(name: string, argv: {any}): any
-    return (endpoints.FunctionTable.standard():lookup(name) as endpoints.EndpointFunction).call(argv)
+    return (endpoints.RulesExtension.standard():lookup(name) as endpoints.RulesFunction).call(argv)
 end
 
 function suite.standardFunctionsMatchSpecification(): nil
@@ -32,12 +32,12 @@ function suite.standardFunctionsMatchSpecification(): nil
 end
 
 function suite.tableRegistrationIsExplicit(): nil
-    const standard = endpoints.FunctionTable.standard()
-    test.eq(rawequal(standard, endpoints.FunctionTable.standard()), true)
-    const partition = endpoints.EndpointFunction(arity = 1, call = function(_: {any}): any
+    const standard = endpoints.RulesExtension.standard()
+    test.eq(rawequal(standard, endpoints.RulesExtension.standard()), true)
+    const partition = endpoints.RulesFunction(arity = 1, call = function(_: {any}): any
         return {name = "aws"}
     end)
-    const extended = standard:with({["aws.partition"] = partition}) as endpoints.FunctionTable
+    const extended = standard:with({["aws.partition"] = partition}) as endpoints.RulesExtension
     test.eq(rawequal(extended:lookup("aws.partition"), partition), true)
     test.eq(standard:lookup("aws.partition"), nil)
     test.eq(extended:index("aws.partition"), 1)

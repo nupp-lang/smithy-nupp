@@ -7,7 +7,7 @@ module smithy.endpoints.tree
 const {EndpointError, endpointof} = require("smithy.endpoints.endpoint")
 const {type Endpoint, type EndpointError} = require("smithy.endpoints.endpoint")
 const {type EndpointRuleSet, type EndpointRule} = require("smithy.endpoints.ruleset")
-const {type FunctionTable} = require("smithy.endpoints.functions")
+const {type RulesExtension} = require("smithy.endpoints.functions")
 const {ContextFiller} = require("smithy.endpoints.context")
 const {type EndpointResolverParams, type EndpointResolver} = require("smithy.endpoints.resolver")
 const template = require("smithy.endpoints.template")
@@ -18,7 +18,7 @@ const MAX_STRING_BYTES = 8192
 -- The result of evaluating one expression: a value, or the error that
 -- stopped evaluation.
 local record Walk
-    functions: FunctionTable
+    functions: RulesExtension
     scope: {[string]: any}
 end
 
@@ -146,9 +146,9 @@ end
 --- error rule whose conditions all hold.
 export record DecisionTreeEndpointResolver is EndpointResolver
     @readonly ruleset: EndpointRuleSet
-    @readonly functions: FunctionTable
+    @readonly functions: RulesExtension
 
-    constructor(self, ruleset: EndpointRuleSet, functions: FunctionTable)
+    constructor(self, ruleset: EndpointRuleSet, functions: RulesExtension)
         self.ruleset = ruleset
         self.functions = functions
     end

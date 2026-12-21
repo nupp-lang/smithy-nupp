@@ -26,12 +26,12 @@ end
 
 const GENERIC = {
     "smithy.schema", "smithy.http", "smithy.codec", "smithy.binding", "smithy.endpoints",
-    "smithy.client", "smithy.dynamic", "smithy.endpointcompiler",
+    "smithy.client", "smithy.dynamic",
 }
 const ALL = {
     "smithy.model", "smithy.compat", "smithy.schema", "smithy.http", "smithy.codec", "smithy.binding",
     "smithy.endpoints", "smithy.client", "smithy.dynamic", "smithy.transport", "smithy.aws",
-    "smithy.endpointcompiler", "smithy.codegen", "smithy.conformance",
+    "smithy.codegen", "smithy.conformance",
 }
 
 --- The architecture's forbidden edges.

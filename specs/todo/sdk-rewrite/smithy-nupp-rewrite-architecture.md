@@ -712,7 +712,7 @@ graph TD
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-contracts.md`
     - Implements: AR3.2, AR2.2
     - Adds: `smithy.auth`, `packages/smithy-auth/`, `scripts/depcheck/rules/smithy-auth.txt`
-    - Changes `packages/smithy-client/src/smithy/client/auth.nupp`, `packages/smithy-client/src/smithy/client/init.nupp`, `packages/smithy-client/src/smithy/client/pipeline.nupp`, `packages/smithy-client/surface.json`, `packages/smithy-client/nupp.lua`, `packages/smithy-client/tests/contexttest.nupp`, `packages/smithy-client/tests/pipelinetest.nupp`, `packages/smithy-aws/src/smithy/aws/sigv4.nupp`, `packages/smithy-aws/nupp.lua`, `packages/smithy-dynamic/src/smithy/dynamic/client.nupp`, `packages/smithy-dynamic/tests/stubtest.nupp`, `packages/smithy-dynamic/nupp.lua`, `packages/smithy-binding/nupp.lua`, `packages/smithy-codegen/nupp.lua`, `packages/smithy-conformance/nupp.lua`, `packages/smithy-conformance/tests/helpers/oraclehelpers/invoker.nupp`, `services/slice/nupp.lua`, `scripts/bootstrap.sh`, `scripts/check-all.sh` and `scripts/test-bootstrap.sh`: moves the auth contracts out of the client's `auth.nupp` into `packages/smithy-auth/src/smithy/auth/`, with their users, leaves the client's auth choice in `auth.nupp`, and adds `expirationTime` and `invalidate` to the landed identities and resolvers.
+    - Changes `packages/smithy-client/src/smithy/client/auth.nupp`, `packages/smithy-client/src/smithy/client/init.nupp`, `packages/smithy-client/src/smithy/client/pipeline.nupp`, `packages/smithy-client/surface.json`, `packages/smithy-client/nupp.lua`, `packages/smithy-client/tests/contexttest.nupp`, `packages/smithy-client/tests/pipelinetest.nupp`, `packages/smithy-aws/src/smithy/aws/sigv4.nupp`, `packages/smithy-aws/nupp.lua`, `packages/smithy-dynamic/src/smithy/dynamic/client.nupp`, `packages/smithy-dynamic/tests/stubtest.nupp`, `packages/smithy-dynamic/nupp.lua`, `packages/smithy-binding/nupp.lua`, `packages/smithy-codegen/nupp.lua`, `packages/smithy-conformance/nupp.lua`, `packages/smithy-conformance/tests/helpers/oraclehelpers/invoker.nupp`, `services/slice/nupp.lua`, `scripts/bootstrap.sh`, `scripts/check-all.sh` and `scripts/test-bootstrap.sh`: moves the auth contracts out of the client's `auth.nupp` into `packages/smithy-auth/src/smithy/auth/`, with their users, leaves the client's auth choice in `auth.nupp`, and adds `expirationTime` and `invalidate` to the landed identities and resolvers; the three scripts and the manifests also drop the compiler package that `smithy-nupp-rewrite-design-endpoints` retires, and the dynamic client takes its renamed `RulesExtension`, so the two tasks share no file.
     - Door: one-way: the identity, resolver, signer and auth scheme contracts become public API that signers, schemes and generated clients import, and cannot change inside a major version.
     - Uses: `smithy.schema`, `smithy.model`, `smithy.http`
     - The spec designs the identity, resolver, signer, auth scheme and identity cache contracts, and the PR lands their stubs, which build.
@@ -720,7 +720,7 @@ graph TD
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-endpoints.md`
     - Implements: AR5.1, AR5.2
     - Adds: `smithy.endpoints`, `packages/smithy-endpoints/`, `scripts/depcheck/rules/smithy-endpoints.txt`
-    - Changes `packages/smithy-endpoints/src/`, `packages/smithy-endpoints/surface.json` and `packages/smithy-endpoint-compiler/`: renames `EndpointFunction` to `RulesFunction` and `FunctionTable` to `RulesExtension`, and retires the bytecode evaluator and the compiler package.
+    - Changes `packages/smithy-endpoints/src/`, `packages/smithy-endpoints/tests/`, `packages/smithy-endpoints/surface.json`, `packages/smithy-endpoint-compiler/`, `packages/smithy-compat/src/smithy/compat/boundaries.nupp`, `packages/smithy-compat/src/smithy/compat/syntax.nupp`, `rewrite/diagnosis/codegen.md` and `.kiro/specs/smithy-nupp-rewrite-continuation-implementation-r2-t07b-endpoint-runtime/design.md`: renames `EndpointFunction` to `RulesFunction` and `FunctionTable` to `RulesExtension`, adds the endpoint rules resolver stub, and retires the bytecode evaluator and the compiler package.
     - Door: one-way: the endpoint resolver contract and the function library become public API that clients and providers import, and cannot change inside a major version.
     - Uses: `smithy.model`, `smithy.schema`, `smithy.http`
     - The spec pins the endpoint design page's test cases under its contracts, names the endpoint test suites and the differential test, and the PR lands the stubs, which build.
@@ -849,7 +849,7 @@ graph TD
     - Adds: `smithy.dynamic`, `packages/smithy-dynamic/`, `scripts/depcheck/rules/smithy-dynamic.txt`
     - Door: one-way: the dynamic client becomes public API that applications import, and cannot change inside a major version.
     - Uses: `smithy.model`, `smithy.schema`, `smithy.client`, `smithy.endpoints`, `smithy.http`, `smithy.codec`
-    - The spec covers DC-1 to DC-58 by case ID and the DYNAMIC_CLIENT metric, and the PR lands its stubs, which build.
+    - The spec covers DC-1 to DC-58 by case ID and the DYNAMIC_CLIENT metric, and the PR lands its stubs, which build; it also makes the endpoint rules resolver of `smithy.endpoints.rules` the dynamic client's default in place of the landed decision-tree resolver, as the `Not designed here:` line of `smithy-nupp-rewrite-design-endpoints` hands off.
   - [ ] `smithy-nupp-rewrite-design-mock` Write the mock plugin design spec and its stubs
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-mock.md`
     - Implements: AR10.2
@@ -863,7 +863,7 @@ graph TD
     - Adds: `smithy.clientgen`, `packages/smithy-clientgen/`, `scripts/depcheck/rules/smithy-clientgen.txt`, `scripts/codegen.sh`
     - Door: one-way: the `scripts/codegen.sh` command, its arguments and its manifest format become the interface users generate clients with, and cannot change inside a major version; the generator packages stay internal.
     - Uses: `smithy.codegen`, `smithy.client`, `smithy.endpoints`, `smithy.schema`
-    - The spec designs the client generator, its command, the generated resolver and the schema form, and the PR lands their stubs, which build.
+    - The spec designs the client generator, its command, the generated resolver and the schema form, and the PR lands their stubs, which build; the generated resolver is built from the expressions the endpoint rules resolver compiles and proved by `endpointstest/differential` against it, within the size budget and with speed evidence, as Open items 1 of `smithy-nupp-rewrite-design-endpoints` hands off.
 - [ ] `smithy-nupp-rewrite-level-3` Build level 3 (**PHASE**)
   - [ ] `smithy-nupp-rewrite-builds-3` Build the rows of level 3 (**PARALLEL**)
     - [ ] `smithy-nupp-rewrite-build-codecs-cbor-xml` Build the CBOR and XML codecs to their protocol tests

@@ -12,7 +12,7 @@ module smithy.endpoints.ruleset
 
 const {EndpointError} = require("smithy.endpoints.endpoint")
 const {type EndpointError} = require("smithy.endpoints.endpoint")
-const {type FunctionTable} = require("smithy.endpoints.functions")
+const {type RulesExtension} = require("smithy.endpoints.functions")
 const template = require("smithy.endpoints.template")
 
 const NULL = serde.json.NULL
@@ -72,7 +72,7 @@ local function sortedkeys(value: any): {string}
 end
 
 local record Parse
-    functions: FunctionTable
+    functions: RulesExtension
     count: integer
 end
 
@@ -261,7 +261,7 @@ export record RuleSetParser
     --- Parses the raw JSON node value smithy.model keeps for the
     --- smithy.rules#endpointRuleSet trait. Rule depth is bounded at 64 and the
     --- rule count at 10000, because rulesets are untrusted input.
-    function parse(document: any, functions: FunctionTable): (EndpointRuleSet?, EndpointError?)
+    function parse(document: any, functions: RulesExtension): (EndpointRuleSet?, EndpointError?)
         if not isobject(document) then
             return nil, invalid("a ruleset must be an object", "")
         end
