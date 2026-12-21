@@ -12,7 +12,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 PKG="$ROOT/scripts/package-command.sh"
 
 # Fixed dependency order, shared with bootstrap.sh.
-PACKAGES="smithy-model smithy-retry smithy-compat smithy-http smithy-schema smithy-auth smithy-codec smithy-endpoints smithy-client smithy-binding smithy-dynamic smithy-transport smithy-aws smithy-codegen smithy-conformance"
+PACKAGES="smithy-model smithy-retry smithy-compat smithy-http smithy-schema smithy-auth smithy-serverprotocol smithy-codec smithy-endpoints smithy-client smithy-binding smithy-dynamic smithy-transport smithy-aws smithy-codegen smithy-conformance"
 
 if [ -d "$ROOT/packages" ]; then
     for dir in "$ROOT"/packages/*/; do

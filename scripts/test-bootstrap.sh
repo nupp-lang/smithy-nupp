@@ -35,7 +35,7 @@ writesEveryManifest() {
     name=writesEveryManifest
     sh "$WORK/scripts/bootstrap.sh" >/dev/null || fail $name "bootstrap.sh exited $?"
     count=$(find "$WORK" -name nupp.lua | wc -l | tr -d ' ')
-    [ "$count" -eq 17 ] || fail $name "wrote $count manifests, want 17"
+    [ "$count" -eq 18 ] || fail $name "wrote $count manifests, want 18"
 
     expect_manifest nupp.lua 'return { include = { "scripts" }, tasks = { ["check-all"] = { description = "Check, build, and test every package", argv = { "sh", "scripts/check-all.sh" } }, ["test-wrapper"] = { description = "Test the compiler wrapper", argv = { "sh", "scripts/test-wrapper.sh" } } } }'
 
@@ -53,6 +53,7 @@ writesEveryManifest() {
     expect_manifest packages/smithy-schema/nupp.lua "$(pkg "\"src\", $M, $H")"
     expect_manifest packages/smithy-retry/nupp.lua "$(pkg '"src"')"
     expect_manifest packages/smithy-auth/nupp.lua "$(pkg "\"src\", $M, $S, $H")"
+    expect_manifest packages/smithy-serverprotocol/nupp.lua "$(pkg "\"src\", $M, $S, $H")"
     expect_manifest packages/smithy-transport/nupp.lua "$(pkg "\"src\", $H, \"tests/helpers\"")"
     expect_manifest packages/smithy-endpoints/nupp.lua "$(pkg "\"src\", $M, $S, $H")"
     expect_manifest packages/smithy-codec/nupp.lua "$(pkg "\"src\", $M, $S, $H")"

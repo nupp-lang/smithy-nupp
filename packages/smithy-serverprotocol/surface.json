@@ -1,0 +1,11 @@
+{
+  "formatVersion": 1,
+  "package": "smithy.serverprotocol",
+  "exports": [
+    { "name": "ServerProtocol", "signature": "record { protocolId: function(self: ServerProtocol): model.ShapeId; deserializeInput: function(self: ServerProtocol, operation: schema.ApiOperation, request: http.HttpRequest, builder: schema.ShapeBuilder<any>): ServerProtocolError?; serializeOutput: function(self: ServerProtocol, operation: schema.ApiOperation, value: schema.SerializableStruct, isError: boolean): http.HttpResponse }" },
+    { "name": "ServerProtocolError", "signature": "record { @readonly message: string }" },
+    { "name": "internalFailure", "signature": "function(): schema.SerializableStruct" },
+    { "name": "malformedRequest", "signature": "function(message: string): schema.SerializableStruct" },
+    { "name": "serializeError", "signature": "function(protocol: ServerProtocol, operation: schema.ApiOperation, failure: schema.SerializableStruct): http.HttpResponse" }
+  ]
+}
