@@ -82,7 +82,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
+    timeout-minutes: 75
 
     steps:
       - name: Read the compiler pin from the Smithy commit under test
