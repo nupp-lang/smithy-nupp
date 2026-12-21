@@ -714,7 +714,7 @@ graph TD
     - Adds: `smithy.auth`, `packages/smithy-auth/`, `scripts/depcheck/rules/smithy-auth.txt`
     - Changes `packages/smithy-client/src/smithy/client/auth.nupp`: moves the file out of the client.
     - Door: one-way: the identity, resolver, signer and auth scheme contracts become public API that signers, schemes and generated clients import, and cannot change inside a major version.
-    - Uses: `smithy.schema`, `smithy.http`
+    - Uses: `smithy.schema`, `smithy.model`, `smithy.http`
     - The spec designs the identity, resolver, signer, auth scheme and identity cache contracts, and the PR lands their stubs, which build.
   - [ ] `smithy-nupp-rewrite-design-endpoints` Write the endpoints design spec and its stubs
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-endpoints.md`
