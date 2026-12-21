@@ -329,8 +329,8 @@ end
 
 function suite.noAuthResolvesNoIdentityAndSignsNothing(): nil
     const registry = schemas()
-    for _, auth in ipairs({{}, {id("smithy.api#noAuth")}}) do
-        const output, problem, seen = run(Case(auth = auth, schemes = sigv4(nil), resolvers = credentials(nil)), registry)
+    for _, options in ipairs({{}, {id("smithy.api#noAuth")}}) do
+        const output, problem, seen = run(Case(auth = options, schemes = sigv4(nil), resolvers = credentials(nil)), registry)
         test.eq(output, "the output")
         test.eq(problem, nil)
         test.eq(table.concat(seen, " | "), "serialize / | endpoint | set endpoint https://slice.example | send | deserialize 200 | response closed | transport closed")

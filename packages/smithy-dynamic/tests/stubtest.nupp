@@ -95,8 +95,8 @@ local record TestProtocol is client.ClientProtocol
             trace[#trace + 1] = `registry ${name} ${errors:createBuilder(id(name)) ~= nil}`
         end
         trace[#trace + 1] = `service ${operation:service():schema().id:tostring()}`
-        const auth = operation:effectiveAuthSchemes()
-        trace[#trace + 1] = `auth ${#auth > 0 and auth[1]:tostring() or "none"}`
+        const schemes = operation:effectiveAuthSchemes()
+        trace[#trace + 1] = `auth ${#schemes > 0 and schemes[1]:tostring() or "none"}`
         return schema.Document.ofStruct(operation:outputSchema(), {}), nil
     end
 end
