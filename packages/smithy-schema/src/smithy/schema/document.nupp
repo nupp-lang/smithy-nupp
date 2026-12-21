@@ -14,6 +14,8 @@ const shapes = require("smithy.schema.shapes")
 const schemas = require("smithy.schema.schema")
 const {type Schema, type MemberSchema} = require("smithy.schema.schema")
 const serialization = require("smithy.schema.serialization")
+const {BigDecimal} = require("smithy.schema.bigdecimal")
+const {type BigDecimal} = require("smithy.schema.bigdecimal")
 const {
     type ShapeSerializer, type MapSerializer, type ShapeDeserializer, type SerializableShape,
     type SerializableStruct, type ShapeBuilder, type StructMemberConsumer, type ListMemberConsumer,
@@ -85,13 +87,6 @@ local function asfloat(value: number): number
         return invalid("The value is out of range for a float")
     end
     return value
-end
-
-local function decimal(value: number): string
-    if math.type(value) == "integer" then
-        return tostring(value)
-    end
-    return string.format("%.17g", value)
 end
 
 --- Untyped or schema-typed data with its Schema, with the method names and
@@ -169,13 +164,17 @@ export interface NumberDocument is Document
     end
 
     @override
-    function asBigInteger(self): string
-        return tostring(integral(self:asNumber(), "bigInteger", math.mininteger, math.maxinteger))
+    function asBigInteger(self): BigDecimal
+        return BigDecimal.valueOf(integral(self:asNumber(), "bigInteger", math.mininteger, math.maxinteger)) as BigDecimal
     end
 
     @override
-    function asBigDecimal(self): string
-        return decimal(self:asNumber())
+    function asBigDecimal(self): BigDecimal
+        const value = BigDecimal.valueOf(self:asNumber())
+        if value == nil then
+            return invalid("The value is not a finite number")
+        end
+        return value as BigDecimal
     end
 end
 
@@ -465,11 +464,11 @@ export record DoubleDocument is NumberDocument
 end
 
 --- A bigInteger or bigDecimal Document, as Smithy-Java's NumberDocument. The
---- value is its decimal text, so no digits are lost.
+--- value is an exact BigDecimal, so no digits are lost.
 export record BigNumberDocument is NumberDocument
     @readonly schemaRef: Schema?
     @readonly kind: model.ShapeKind
-    @readonly value: string
+    @readonly value: BigDecimal
 
     function schema(self): Schema?
         return self.schemaRef
@@ -497,20 +496,16 @@ export record BigNumberDocument is NumberDocument
 
     @override
     function asNumber(self): number
-        const n = tonumber(self.value)
-        if n == nil then
-            return invalid(`The value is not a ${self.kind}`)
-        end
-        return n as number
+        return self.value:doubleValue()
     end
 
     @override
-    function asBigInteger(self): string
-        return self.kind == "bigInteger" ? self.value : tostring(integral(self:asNumber(), "bigInteger", math.mininteger, math.maxinteger))
+    function asBigInteger(self): BigDecimal
+        return self.value:toBigInteger()
     end
 
     @override
-    function asBigDecimal(self): string
+    function asBigDecimal(self): BigDecimal
         return self.value
     end
 
@@ -954,8 +949,11 @@ local function scalarOf(raw: any, typed: Schema?): Document
         const text = raw as string
         if kind == "blob" then
             return BlobDocument(schemaRef = typed, value = text)
-        elseif (kind == "bigInteger" or kind == "bigDecimal") and tonumber(text) ~= nil then
-            return BigNumberDocument(schemaRef = typed, kind = kind as model.ShapeKind, value = text)
+        elseif kind == "bigInteger" or kind == "bigDecimal" then
+            const parsed = BigDecimal.parse(text)
+            if parsed ~= nil then
+                return BigNumberDocument(schemaRef = typed, kind = kind as model.ShapeKind, value = parsed)
+            end
         end
         return StringDocument(schemaRef = (kind == "string" or kind == "enum") ? typed : nil, value = text)
     end
@@ -968,7 +966,11 @@ local function scalarOf(raw: any, typed: Schema?): Document
     elseif kind == "double" then
         return DoubleDocument(schemaRef = typed, value = n)
     elseif kind == "bigInteger" or kind == "bigDecimal" then
-        return BigNumberDocument(schemaRef = typed, kind = kind as model.ShapeKind, value = decimal(n))
+        const exact = BigDecimal.valueOf(n)
+        if exact == nil then
+            return DoubleDocument(schemaRef = nil, value = n)
+        end
+        return BigNumberDocument(schemaRef = typed, kind = kind as model.ShapeKind, value = exact as BigDecimal)
     elseif whole ~= nil then
         const w = whole as integer
         if kind == "byte" and fits(w, -128, 127) then
@@ -1084,12 +1086,12 @@ local record Capture is ShapeSerializer
         return nil
     end
 
-    function writeBigInteger(self, schema: Schema, raw: string): nil
+    function writeBigInteger(self, schema: Schema, raw: BigDecimal): nil
         self.sink(schema, BigNumberDocument(schemaRef = targetOf(schema), kind = "bigInteger", value = raw))
         return nil
     end
 
-    function writeBigDecimal(self, schema: Schema, raw: string): nil
+    function writeBigDecimal(self, schema: Schema, raw: BigDecimal): nil
         self.sink(schema, BigNumberDocument(schemaRef = targetOf(schema), kind = "bigDecimal", value = raw))
         return nil
     end
@@ -1197,11 +1199,11 @@ local record DocumentDeserializer is ShapeDeserializer
         return self:present():asDouble()
     end
 
-    function readBigInteger(self, _: Schema): string
+    function readBigInteger(self, _: Schema): BigDecimal
         return self:present():asBigInteger()
     end
 
-    function readBigDecimal(self, _: Schema): string
+    function readBigDecimal(self, _: Schema): BigDecimal
         return self:present():asBigDecimal()
     end
 
@@ -1283,6 +1285,16 @@ export record Documents
             return invalid("A null is nil, not a document") as Document
         end
         const typed = schema ~= nil ? targetOf(schema) : nil
+        if raw is BigDecimal then
+            const exact = raw as BigDecimal
+            local kind: model.ShapeKind = exact:isInteger() and "bigInteger" or "bigDecimal"
+            local holder: Schema? = nil
+            if typed ~= nil and (typed.kind == "bigInteger" or typed.kind == "bigDecimal") then
+                kind = typed.kind
+                holder = typed
+            end
+            return BigNumberDocument(schemaRef = holder, kind = kind, value = exact)
+        end
         const luatype = type(raw)
         if luatype == "boolean" or luatype == "string" or luatype == "number" then
             return scalarOf(raw, typed)

@@ -1,51 +1,205 @@
 --[[
-smithy.schema.bigdecimal: BigDecimal, the one exact decimal type, for the
-bigInteger and bigDecimal values that Smithy-Java holds as java.math
-BigInteger and BigDecimal. Serializers and Documents pass these values as
-their decimal text, which loses no digit; BigDecimal reads that text into a
-sign, digits and an exponent, and compares by value.
+smithy.schema.bigdecimal: BigDecimal, the one exact decimal type. It carries
+every bigInteger and bigDecimal value through serializers, deserializers and
+Documents, where Smithy-Java uses java.math BigInteger and BigDecimal. A value
+is a sign, digits and an exponent, kept in one normal form, so two values are
+equal exactly when their parts are.
 ]]
 module smithy.schema.bigdecimal
 
---- An exact decimal: sign times digits times ten to the exponent. digits
---- holds no leading zero, and is "0" only when sign is 0. "1.50", "1.5" and
---- "15E-1" are equal: each reads as sign 1, digits "15", exponent -1.
-export record BigDecimal
-    @readonly sign: integer
-    @readonly digits: string
-    @readonly exponent: integer
+-- The digit count parse allows when the caller names none.
+const DEFAULT_MAX_DIGITS: integer = 1000
 
-    --- Returns the value of text: an optional sign, digits with at most one
-    --- point, and an optional exponent such as "E-12", as Smithy's JSON and
-    --- XML number text. Returns nil and a message naming the first bad
-    --- offset for any other text, for more than maxDigits digits, or for an
-    --- exponent outside -maxDigits * 100 to maxDigits * 100. maxDigits is
-    --- 1000 when nil, so a hostile text can't make the value unbounded.
-    --- @raises string "unimplemented"
+-- toString writes plain notation for exponents in this range, and digits
+-- with an E exponent outside it.
+const PLAIN_EXPONENT: integer = 100
+
+--- An exact decimal: sign times digits times ten to the exponent, as Java's
+--- BigDecimal is an unscaled value times ten to minus its scale. The parts
+--- are held in one normal form: digits has no leading or trailing zero, and
+--- zero is sign 0, digits "0", exponent 0. So "1.50", "1.5" and "15E-1"
+--- are one value, held as sign 1, digits "15", exponent -1.
+export record BigDecimal
+    @private sign: integer
+    @private digits: string
+    @private exponent: integer
+
+    --- Returns the value of text, as Java's new BigDecimal(String) reads it:
+    --- an optional "+" or "-", then digits with at most one ".", at least one
+    --- digit in all, then an optional "e" or "E" with an optional sign and
+    --- digits. Returns nil and a message for any other text: the message
+    --- names the 1-based offset of the first character that doesn't fit, or
+    --- the offset one past the end when the text stops early. maxDigits, 1000
+    --- when nil, bounds the digit characters before the exponent as written,
+    --- leading and trailing zeros counted, and the exponent of the value must
+    --- stay within maxDigits * 100 of 0; text past either bound returns nil
+    --- and a message naming the bound, so a hostile text can't take unbounded
+    --- memory.
     function parse(text: string, maxDigits: integer?): (BigDecimal?, string?)
-        error("unimplemented")
+        const limit = maxDigits ?? DEFAULT_MAX_DIGITS
+        local at = 1
+        local negative = false
+        const first = text:sub(1, 1)
+        if first == "+" or first == "-" then
+            negative = first == "-"
+            at = 2
+        end
+        const whole = text:match("^%d*", at) as string
+        at += #whole
+        local fraction = ""
+        if text:sub(at, at) == "." then
+            fraction = text:match("^%d*", at + 1) as string
+            at += 1 + #fraction
+        end
+        if #whole + #fraction == 0 then
+            return nil, `not a number at offset ${at}`
+        end
+        if #whole + #fraction > limit then
+            return nil, `more than ${limit} digits`
+        end
+        local exponent: integer = 0
+        const marker = text:sub(at, at)
+        if marker == "e" or marker == "E" then
+            at += 1
+            local exponentSign: integer = 1
+            const s = text:sub(at, at)
+            if s == "+" or s == "-" then
+                exponentSign = s == "-" and -1 or 1
+                at += 1
+            end
+            const written = text:match("^%d+", at)
+            if written == nil then
+                return nil, `not a number at offset ${at}`
+            end
+            at += #(written as string)
+            const significant = (written as string):gsub("^0+", "")
+            if #significant > 9 then
+                return nil, `exponent outside ${limit * 100} of 0`
+            end
+            exponent = exponentSign * (tonumber(significant ~= "" and significant or "0") as integer)
+        end
+        if at <= #text then
+            return nil, `not a number at offset ${at}`
+        end
+        local digits = (whole .. fraction):gsub("^0+", "")
+        exponent -= #fraction
+        if digits == "" then
+            return BigDecimal(sign = 0, digits = "0", exponent = 0), nil
+        end
+        const trailing = #(digits:match("0*$") as string)
+        if trailing > 0 then
+            digits = digits:sub(1, #digits - trailing)
+            exponent += trailing
+        end
+        if math.abs(exponent) > limit * 100 then
+            return nil, `exponent outside ${limit * 100} of 0`
+        end
+        return BigDecimal(sign = negative and -1 or 1, digits = digits, exponent = exponent), nil
     end
 
-    --- Returns the canonical text of the value: plain decimal notation, such
-    --- as "-1.5" or "300", when the exponent is between -20 and 20, and the
-    --- digits with an "E" exponent, such as "15E-30", otherwise. parse of the
-    --- text gives an equal value.
-    --- @raises string "unimplemented"
+    --- Returns the value of a number, as Java's BigDecimal.valueOf: an
+    --- integer exactly, and a float by its shortest text that reads back to
+    --- the same float. Returns nil for NaN and the infinities.
+    function valueOf(value: number): BigDecimal?
+        if math.type(value) == "integer" then
+            return (BigDecimal.parse(tostring(value)))
+        end
+        if value ~= value or value == math.huge or value == -math.huge then
+            return nil
+        end
+        for precision = 1, 17 do
+            const text = string.format(`%.${precision}g`, value)
+            if tonumber(text) == value then
+                return (BigDecimal.parse(text))
+            end
+        end
+        return (BigDecimal.parse(string.format("%.17g", value)))
+    end
+
+    --- Returns the canonical text of the value: plain notation, such as
+    --- "-1.5", "300" or "0.002", when the exponent is between -100 and 100,
+    --- and the digits with an "E" exponent, such as "15E-130", outside it.
+    --- parse of the text gives the same value.
     function toString(self): string
-        error("unimplemented")
+        if self.sign == 0 then
+            return "0"
+        end
+        const prefix = self.sign < 0 and "-" or ""
+        const e = self.exponent
+        if e > PLAIN_EXPONENT or e < -PLAIN_EXPONENT then
+            return `${prefix}${self.digits}E${e}`
+        end
+        if e >= 0 then
+            return prefix .. self.digits .. string.rep("0", e)
+        end
+        const point = #self.digits + e
+        if point > 0 then
+            return `${prefix}${self.digits:sub(1, point)}.${self.digits:sub(point + 1)}`
+        end
+        return `${prefix}0.${string.rep("0", -point)}${self.digits}`
+    end
+
+    --- Returns -1, 0 or 1 as the value is negative, zero or positive, as
+    --- Java's BigDecimal.signum.
+    function signum(self): integer
+        return self.sign
     end
 
     --- Returns -1, 0 or 1 as self is less than, equal to or greater than
-    --- other, by value, as Java's BigDecimal.compareTo.
-    --- @raises string "unimplemented"
+    --- other, by value, as Java's BigDecimal.compareTo. Two values compare 0
+    --- exactly when their sign, digits and exponent are equal.
     function compareTo(self, other: BigDecimal): integer
-        error("unimplemented")
+        if self.sign ~= other.sign then
+            return self.sign < other.sign and -1 or 1
+        end
+        if self.sign == 0 then
+            return 0
+        end
+        local magnitude: integer = 0
+        const left = #self.digits + self.exponent
+        const right = #other.digits + other.exponent
+        if left ~= right then
+            magnitude = left < right and -1 or 1
+        else
+            const width = math.max(#self.digits, #other.digits)
+            const a = self.digits .. string.rep("0", width - #self.digits)
+            const b = other.digits .. string.rep("0", width - #other.digits)
+            if a ~= b then
+                magnitude = a < b and -1 or 1
+            end
+        end
+        return magnitude * self.sign
     end
 
     --- Returns whether the value has no fractional part, as a bigInteger
     --- value must.
-    --- @raises string "unimplemented"
     function isInteger(self): boolean
-        error("unimplemented")
+        return self.sign == 0 or self.exponent >= 0
+    end
+
+    --- Returns the value with its fractional part dropped, toward zero, as
+    --- Java's BigDecimal.toBigInteger.
+    function toBigInteger(self): BigDecimal
+        if self:isInteger() then
+            return self
+        end
+        const kept = #self.digits + self.exponent
+        if kept <= 0 then
+            return BigDecimal(sign = 0, digits = "0", exponent = 0)
+        end
+        local digits = self.digits:sub(1, kept)
+        local exponent: integer = 0
+        const trailing = #(digits:match("0*$") as string)
+        if trailing > 0 then
+            digits = digits:sub(1, #digits - trailing)
+            exponent = trailing
+        end
+        return BigDecimal(sign = self.sign, digits = digits, exponent = exponent)
+    end
+
+    --- Returns the nearest float, as Java's BigDecimal.doubleValue: an
+    --- infinity when the value is past the float range.
+    function doubleValue(self): number
+        return tonumber(self:toString()) as number
     end
 end

@@ -19,8 +19,9 @@ export record SchemaConverter
 
     --- Returns a converter over loaded, as Smithy-Java's new
     --- SchemaConverter(model). It builds nothing until getSchema is called.
+    --- @raises string "unimplemented"
     constructor(self, loaded: model.Model)
-        self.source = loaded
+        error("unimplemented")
     end
 
     --- Returns the Schema of shape, as Smithy-Java's getSchema: built on

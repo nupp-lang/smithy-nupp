@@ -246,20 +246,15 @@ function suite.testJsonNameAndTimestampFormats(): nil
     test.eq(serialize(JSON, document(timestamps, {dateTime = 1398796238.0001}) as schema.Document), `{"dateTime":"2014-04-29T18:30:38Z"}`)
     test.eq(serialize(JSON, document(timestamps, {dateTime = 1398796238.9996}) as schema.Document), `{"dateTime":"2014-04-29T18:30:39Z"}`)
     test.eq(serialize(JSON, document(timestamps, {dateTime = 1398796238.125}) as schema.Document), `{"dateTime":"2014-04-29T18:30:38.125Z"}`)
-    -- Big numbers must be JSON number tokens.
+    -- Big numbers are written as canonical JSON number tokens.
     const member = get(built, `${NS}SimpleScalarPropertiesInputOutput`).members[1]
-    for _, bad in ipairs({"0x10", "5.", ".5", "01", "1e", "NaN", ""}) do
+    for _, case in ipairs({{"0", "0"}, {"-1.25", "-1.25"}, {"1e10", "10000000000"}, {"1.5E-3", "0.0015"}, {"5.", "5"}, {".5", "0.5"}, {"007", "7"}}) do
         const s = JSON:createSerializer()
-        s:writeBigDecimal(member, bad)
-        test.eq(s:failure() ~= nil, true, bad)
-    end
-    for _, good in ipairs({"0", "-1.25", "1e10", "1.5E-3"}) do
-        const s = JSON:createSerializer()
-        s:writeBigDecimal(member, good)
-        test.eq(s:failure(), nil, good)
+        s:writeBigDecimal(member, schema.BigDecimal.parse(case[1]) as schema.BigDecimal)
+        test.eq(s:failure(), nil, case[1])
     end
     const big = JSON:createSerializer()
-    big:writeBigInteger(member, "007")
+    big:writeBigInteger(member, schema.BigDecimal.parse("1.5") as schema.BigDecimal)
     test.eq(big:failure() ~= nil, true)
     -- With jsonName off, the member name is the key.
     const plain = codec.JsonCodec.new(codec.JsonSettings(useJsonName = false))

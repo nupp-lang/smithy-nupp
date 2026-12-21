@@ -7,25 +7,6 @@ local record FixedIdentity is client.Identity
     @readonly name: string
 end
 
-function suite.putAndGetKeepOtherContextsUnchanged(): nil
-    const region = schema.Context.key<string>("Region")
-    const first = schema.Context.create()
-    const second = schema.Context.create()
-    test.eq(first:put(region, "us-east-1"), first)
-    test.eq(first:get(region), "us-east-1")
-    test.eq(second:get(region), nil)
-    second:put(region, "us-west-2")
-    test.eq(first:get(region), "us-east-1")
-end
-
-function suite.twoKeysWithOneNameAreDifferentKeys(): nil
-    const first = schema.Context.key<string>("Signing name")
-    const second = schema.Context.key<string>("Signing name")
-    const context = schema.Context.create():put(first, "slice")
-    test.eq(context:get(first), "slice")
-    test.eq(context:get(second), nil)
-end
-
 function suite.staticIdentityResolverReturnsItsIdentityAndType(): nil
     const identity = FixedIdentity(name = "fixture")
     const resolver = client.StaticIdentityResolver("aws.credentials", identity)

@@ -1,0 +1,89 @@
+local test = require("assert")
+const schema = require("smithy.schema")
+local suite = {}
+
+local function parse(text: string, maxDigits: integer?): schema.BigDecimal
+    const value, problem = schema.BigDecimal.parse(text, maxDigits)
+    test.eq(problem, nil, text)
+    return value as schema.BigDecimal
+end
+
+local function refused(text: string, maxDigits: integer?): string
+    const value, problem = schema.BigDecimal.parse(text, maxDigits)
+    test.eq(value, nil, text)
+    return problem as string
+end
+
+function suite.parseHoldsOneNormalForm(): nil
+    const a = parse("1.50")
+    const b = parse("15E-1")
+    test.eq(a:toString(), "1.5")
+    test.eq(b:toString(), "1.5")
+    test.eq(a:compareTo(b), 0)
+    test.eq(a:signum(), 1)
+    test.eq(parse("-0.000"):signum(), 0)
+    test.eq(parse("-0.000"):toString(), "0")
+    test.eq(parse("-0.000"):compareTo(parse("0")), 0)
+    test.eq(parse("0E+99"):compareTo(parse("0")), 0)
+    test.eq(parse("+7"):toString(), "7")
+    test.eq(parse("007"):toString(), "7")
+    test.eq(parse("5."):toString(), "5")
+    test.eq(parse(".5"):toString(), "0.5")
+    test.eq(parse("1200"):toString(), "1200")
+    test.eq(parse("0.002"):toString(), "0.002")
+    test.eq(parse("-1.25e2"):toString(), "-125")
+end
+
+function suite.bigIntegersKeepEveryDigit(): nil
+    const big = parse("12345678901234567890123")
+    test.eq(big:isInteger(), true)
+    test.eq(big:toString(), "12345678901234567890123")
+    test.eq(parse("2.75"):isInteger(), false)
+    test.eq(parse("2.75"):toBigInteger():toString(), "2")
+    test.eq(parse("-2.75"):toBigInteger():toString(), "-2")
+    test.eq(parse("0.5"):toBigInteger():signum(), 0)
+end
+
+function suite.compareToOrdersByValue(): nil
+    test.eq(parse("-2"):compareTo(parse("1")), -1)
+    test.eq(parse("10"):compareTo(parse("9.99")), 1)
+    test.eq(parse("-10"):compareTo(parse("-9.99")), -1)
+    test.eq(parse("0.1"):compareTo(parse("0.10000")), 0)
+    test.eq(parse("1E3"):compareTo(parse("999")), 1)
+end
+
+function suite.parseRefusesBadAndHugeText(): nil
+    test.contains(refused("1.2.3"), "offset 4")
+    test.contains(refused(""), "offset 1")
+    test.contains(refused("-"), "offset 2")
+    test.contains(refused("1e"), "offset 3")
+    test.contains(refused("0x10"), "offset 2")
+    test.contains(refused("NaN"), "offset 1")
+    test.contains(refused("1e400", 3), "exponent")
+    test.contains(refused(string.rep("9", 1001)), "1000 digits")
+    test.eq(parse(string.rep("9", 1000)):isInteger(), true)
+    test.contains(refused("1e99999999999"), "exponent")
+end
+
+function suite.valueOfReadsNumbersExactly(): nil
+    test.eq((schema.BigDecimal.valueOf(3000000000) as schema.BigDecimal):toString(), "3000000000")
+    test.eq((schema.BigDecimal.valueOf(0.1) as schema.BigDecimal):toString(), "0.1")
+    test.eq((schema.BigDecimal.valueOf(-0.0) as schema.BigDecimal):signum(), 0)
+    test.eq(schema.BigDecimal.valueOf(0 / 0), nil)
+    test.eq(schema.BigDecimal.valueOf(math.huge), nil)
+    test.eq(schema.BigDecimal.valueOf(-math.huge), nil)
+    test.eq((schema.BigDecimal.valueOf(1.25) as schema.BigDecimal):doubleValue(), 1.25)
+end
+
+function suite.toStringReadsBackToTheSameValue(): nil
+    math.randomseed(20261220)
+    for _ = 1, 300 do
+        const digits = tostring(math.random(1, 999999999))
+        const exponent = math.random(-150, 150)
+        const sign = math.random(1, 2) == 1 and "-" or ""
+        const value = parse(`${sign}${digits}E${exponent}`)
+        test.eq(parse(value:toString()):compareTo(value), 0, value:toString())
+    end
+end
+
+return suite

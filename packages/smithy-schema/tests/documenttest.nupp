@@ -98,12 +98,12 @@ local record Recorder is schema.ShapeSerializer
         return self:note(`double ${s.id:tostring()} ${value}`)
     end
 
-    function writeBigInteger(self, s: schema.Schema, value: string): nil
-        return self:note(`bigInteger ${s.id:tostring()} ${value}`)
+    function writeBigInteger(self, s: schema.Schema, value: schema.BigDecimal): nil
+        return self:note(`bigInteger ${s.id:tostring()} ${value:toString()}`)
     end
 
-    function writeBigDecimal(self, s: schema.Schema, value: string): nil
-        return self:note(`bigDecimal ${s.id:tostring()} ${value}`)
+    function writeBigDecimal(self, s: schema.Schema, value: schema.BigDecimal): nil
+        return self:note(`bigDecimal ${s.id:tostring()} ${value:toString()}`)
     end
 
     function writeString(self, s: schema.Schema, value: string): nil
@@ -300,8 +300,8 @@ function suite.documentHoldsSchemaAndAccessors(): nil
     const long = D.of(3000000000)
     test.eq(long:asLong(), 3000000000)
     test.eq(long:asDouble(), 3000000000)
-    test.eq(long:asBigInteger(), "3000000000")
-    test.eq(long:asBigDecimal(), "3000000000")
+    test.eq(long:asBigInteger():toString(), "3000000000")
+    test.eq(long:asBigDecimal():toString(), "3000000000")
     test.contains(test.raises(function(): nil
         long:asInteger()
     end).message, "out of range for a integer")
@@ -321,13 +321,13 @@ function suite.documentHoldsSchemaAndAccessors(): nil
         D.of(1e300):asLong()
     end)
     const big = typed("12345678901234567890", "smithy.api#BigInteger")
-    test.eq(big:asBigInteger(), "12345678901234567890")
-    test.eq(big:asBigDecimal(), "12345678901234567890")
+    test.eq(big:asBigInteger():toString(), "12345678901234567890")
+    test.eq(big:asBigDecimal():toString(), "12345678901234567890")
     test.raises(function(): nil
         big:asLong()
     end)
     test.eq(typed("1.25", "smithy.api#BigDecimal"):asDouble(), 1.25)
-    test.eq(typed("2.75", "smithy.api#BigDecimal"):asBigInteger(), "2")
+    test.eq(typed("2.75", "smithy.api#BigDecimal"):asBigInteger():toString(), "2")
     -- A getter that does not fit the record's type fails with a mismatch.
     test.eq(test.raises(function(): nil
         D.of("x"):asInteger()

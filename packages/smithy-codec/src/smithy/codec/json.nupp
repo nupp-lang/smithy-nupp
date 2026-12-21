@@ -182,27 +182,6 @@ local function encodenumber(value: number): string
     return serde.json.encodevalue(value)
 end
 
--- Whether text is a JSON integer: an optional minus, then 0 or a digit
--- string with no leading zero.
-local function jsoninteger(text: string): boolean
-    const digits = text:match("^%-?(%d+)$")
-    return digits ~= nil and (digits == "0" or (digits as string):sub(1, 1) ~= "0")
-end
-
--- Whether text is one JSON number token.
-local function jsonnumber(text: string): boolean
-    const int, rest = text:match("^(%-?%d+)(.*)$")
-    if int == nil or not jsoninteger(int as string) then
-        return false
-    end
-    local tail = rest as string
-    const afterfraction = tail:match("^%.%d+(.*)$")
-    if afterfraction ~= nil then
-        tail = afterfraction as string
-    end
-    return tail == "" or tail:match("^[eE][+-]?%d+$") ~= nil
-end
-
 -- Writes a Document as plain JSON; a nil item or value is null.
 local function documenttext(value: schema.Document?, out: {string}): nil
     if value == nil then
@@ -237,7 +216,7 @@ local function documenttext(value: schema.Document?, out: {string}): nil
     elseif kind == "blob" then
         out[#out + 1] = encodestring(bytes.base64encode(value:asBlob()))
     elseif kind == "bigInteger" or kind == "bigDecimal" then
-        out[#out + 1] = value:asBigDecimal()
+        out[#out + 1] = value:asBigDecimal():toString()
     else
         out[#out + 1] = encodenumber(value:asNumber())
     end
@@ -394,18 +373,15 @@ local record JsonWriter is MessageSerializer
         return self:value(member, encodenumber(raw))
     end
 
-    function writeBigInteger(self, member: schema.Schema, raw: string): nil
-        if not jsoninteger(raw) then
+    function writeBigInteger(self, member: schema.Schema, raw: schema.BigDecimal): nil
+        if not raw:isInteger() then
             return self:fail(member, "bigInteger is not an integer")
         end
-        return self:value(member, raw)
+        return self:value(member, raw:toString())
     end
 
-    function writeBigDecimal(self, member: schema.Schema, raw: string): nil
-        if not jsonnumber(raw) then
-            return self:fail(member, "bigDecimal is not a number")
-        end
-        return self:value(member, raw)
+    function writeBigDecimal(self, member: schema.Schema, raw: schema.BigDecimal): nil
+        return self:value(member, raw:toString())
     end
 
     function writeString(self, member: schema.Schema, raw: string): nil
@@ -608,26 +584,23 @@ local record JsonReader is MessageDeserializer
         return self:float()
     end
 
-    function big(self, integral: boolean): string
+    function big(self, integral: boolean): schema.BigDecimal
         const raw = self.node
         if type(raw) == "number" then
-            const whole = math.tointeger(raw)
-            if whole ~= nil then
-                return tostring(whole)
-            end
-            if not integral then
-                return string.format("%.17g", raw)
+            const exact = schema.BigDecimal.valueOf(raw as number)
+            if exact ~= nil and (not integral or (exact as schema.BigDecimal):isInteger()) then
+                return exact as schema.BigDecimal
             end
         end
         self:fail(integral and "expected a bigInteger" or "expected a bigDecimal")
-        return "0"
+        return schema.BigDecimal.valueOf(0) as schema.BigDecimal
     end
 
-    function readBigInteger(self, _: schema.Schema): string
+    function readBigInteger(self, _: schema.Schema): schema.BigDecimal
         return self:big(true)
     end
 
-    function readBigDecimal(self, _: schema.Schema): string
+    function readBigDecimal(self, _: schema.Schema): schema.BigDecimal
         return self:big(false)
     end
 
@@ -747,11 +720,11 @@ export record JsonShapeSerializer is MessageSerializer
         return self.inner:writeDouble(member, raw)
     end
 
-    function writeBigInteger(self, member: schema.Schema, raw: string): nil
+    function writeBigInteger(self, member: schema.Schema, raw: schema.BigDecimal): nil
         return self.inner:writeBigInteger(member, raw)
     end
 
-    function writeBigDecimal(self, member: schema.Schema, raw: string): nil
+    function writeBigDecimal(self, member: schema.Schema, raw: schema.BigDecimal): nil
         return self.inner:writeBigDecimal(member, raw)
     end
 
@@ -827,11 +800,11 @@ export record JsonShapeDeserializer is MessageDeserializer
         return self.inner:readDouble(member)
     end
 
-    function readBigInteger(self, member: schema.Schema): string
+    function readBigInteger(self, member: schema.Schema): schema.BigDecimal
         return self.inner:readBigInteger(member)
     end
 
-    function readBigDecimal(self, member: schema.Schema): string
+    function readBigDecimal(self, member: schema.Schema): schema.BigDecimal
         return self.inner:readBigDecimal(member)
     end
 

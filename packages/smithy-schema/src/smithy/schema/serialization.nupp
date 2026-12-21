@@ -9,6 +9,7 @@ module smithy.schema.serialization
 const {type Schema, type MemberSchema} = require("smithy.schema.schema")
 const model = require("smithy.model")
 const {type HttpBody} = require("smithy.http")
+const {type BigDecimal} = require("smithy.schema.bigdecimal")
 
 --- Writes one shape's data by schema. Members arrive in declaration order with
 --- their member schemas; an absent member is never written and writeNull
@@ -24,8 +25,8 @@ export interface ShapeSerializer
     writeLong: function(self, schema: Schema, value: integer): nil
     writeFloat: function(self, schema: Schema, value: number): nil
     writeDouble: function(self, schema: Schema, value: number): nil
-    writeBigInteger: function(self, schema: Schema, value: string): nil
-    writeBigDecimal: function(self, schema: Schema, value: string): nil
+    writeBigInteger: function(self, schema: Schema, value: BigDecimal): nil
+    writeBigDecimal: function(self, schema: Schema, value: BigDecimal): nil
     writeString: function(self, schema: Schema, value: string): nil
     writeBlob: function(self, schema: Schema, value: string): nil
     writeTimestamp: function(self, schema: Schema, value: number): nil
@@ -78,8 +79,8 @@ export interface ShapeDeserializer
     readLong: function(self, schema: Schema): integer
     readFloat: function(self, schema: Schema): number
     readDouble: function(self, schema: Schema): number
-    readBigInteger: function(self, schema: Schema): string
-    readBigDecimal: function(self, schema: Schema): string
+    readBigInteger: function(self, schema: Schema): BigDecimal
+    readBigDecimal: function(self, schema: Schema): BigDecimal
     readString: function(self, schema: Schema): string
     readBlob: function(self, schema: Schema): string
     readTimestamp: function(self, schema: Schema): number
@@ -191,12 +192,12 @@ export interface Document is SerializableShape
     end
 
     --- Fails unless the record's type supports it, as Smithy-Java's default.
-    function asBigInteger(self): string
+    function asBigInteger(self): BigDecimal
         return mismatch("bigInteger", self:type())
     end
 
     --- Fails unless the record's type supports it, as Smithy-Java's default.
-    function asBigDecimal(self): string
+    function asBigDecimal(self): BigDecimal
         return mismatch("bigDecimal", self:type())
     end
 

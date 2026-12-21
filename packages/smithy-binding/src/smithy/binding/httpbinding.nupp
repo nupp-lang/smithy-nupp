@@ -256,15 +256,15 @@ local record Router is schema.ShapeSerializer
         end)
     end
 
-    function writeBigInteger(self, member: schema.Schema, value: string): nil
-        return self:place(member, value, function(serializer: schema.ShapeSerializer): nil
+    function writeBigInteger(self, member: schema.Schema, value: schema.BigDecimal): nil
+        return self:place(member, value:toString(), function(serializer: schema.ShapeSerializer): nil
             serializer:writeBigInteger(member, value)
             return nil
         end)
     end
 
-    function writeBigDecimal(self, member: schema.Schema, value: string): nil
-        return self:place(member, value, function(serializer: schema.ShapeSerializer): nil
+    function writeBigDecimal(self, member: schema.Schema, value: schema.BigDecimal): nil
+        return self:place(member, value:toString(), function(serializer: schema.ShapeSerializer): nil
             serializer:writeBigDecimal(member, value)
             return nil
         end)
@@ -625,18 +625,20 @@ local record HeaderValue is schema.ShapeDeserializer
         return self:decimal()
     end
 
-    function readBigInteger(self, _: schema.Schema): string
-        if self.text:match("^-?%d+$") == nil then
+    function readBigInteger(self, _: schema.Schema): schema.BigDecimal
+        const value = schema.BigDecimal.parse(self.text)
+        if value == nil or not (value as schema.BigDecimal):isInteger() then
             refuse(self.member, "the header value is not an integer")
         end
-        return self.text
+        return value as schema.BigDecimal
     end
 
-    function readBigDecimal(self, _: schema.Schema): string
-        if tonumber(self.text) == nil then
+    function readBigDecimal(self, _: schema.Schema): schema.BigDecimal
+        const value = schema.BigDecimal.parse(self.text)
+        if value == nil then
             refuse(self.member, "the header value is not a number")
         end
-        return self.text
+        return value as schema.BigDecimal
     end
 
     function readString(self, _: schema.Schema): string
@@ -796,14 +798,14 @@ local record ResponseReader is schema.ShapeDeserializer
         return 0
     end
 
-    function readBigInteger(self, _: schema.Schema): string
+    function readBigInteger(self, _: schema.Schema): schema.BigDecimal
         self:outside()
-        return ""
+        return schema.BigDecimal.valueOf(0) as schema.BigDecimal
     end
 
-    function readBigDecimal(self, _: schema.Schema): string
+    function readBigDecimal(self, _: schema.Schema): schema.BigDecimal
         self:outside()
-        return ""
+        return schema.BigDecimal.valueOf(0) as schema.BigDecimal
     end
 
     function readString(self, _: schema.Schema): string
