@@ -16,7 +16,7 @@ const SECRET = "SECRET-VALUE-7c1e"
 -- a#Prefix, a#Params, a#Payload, a#Code, a#Tags and a#Files is a shape with
 -- a binding outside the slice, one member each.
 const MODEL = `{"smithy":"2.0","shapes":{`
-    .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Get"},{"target":"a#Put"},{"target":"a#Prefix"},{"target":"a#Params"},{"target":"a#Payload"},{"target":"a#Code"},{"target":"a#Tags"},{"target":"a#Files"},{"target":"a#Sized"}]},`
+    .. `"a#Service":{"type":"service","version":"1","operations":[{"target":"a#Get"},{"target":"a#Put"},{"target":"a#Prefix"},{"target":"a#Params"},{"target":"a#Payload"},{"target":"a#Code"},{"target":"a#Tags"},{"target":"a#Files"},{"target":"a#Sized"},{"target":"a#Big"}]},`
     .. `"a#Get":{"type":"operation","input":{"target":"a#GetInput"},"output":{"target":"a#GetOutput"},"errors":[{"target":"a#Missing"}],"traits":{"smithy.api#http":{"method":"GET","uri":"/things/{id}?fixed=1"}}},`
     .. `"a#GetInput":{"type":"structure","members":{`
     .. `"id":{"target":"smithy.api#String","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},`
@@ -50,6 +50,16 @@ const MODEL = `{"smithy":"2.0","shapes":{`
     .. `"a#FilesShape":{"type":"structure","members":{"path":{"target":"smithy.api#String","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}}}},`
     .. `"a#Sized":{"type":"operation","input":{"target":"a#SizedShape"},"output":{"target":"a#SizedShape"},"traits":{"smithy.api#http":{"method":"POST","uri":"/sized"}}},`
     .. `"a#SizedShape":{"type":"structure","members":{"length":{"target":"smithy.api#String","traits":{"smithy.api#httpHeader":"Content-Length"}},"name":{"target":"smithy.api#String"}}},`
+    .. `"a#Big":{"type":"operation","input":{"target":"a#BigInput"},"output":{"target":"a#BigOutput"},"traits":{"smithy.api#http":{"method":"POST","uri":"/big/{whole}"}}},`
+    .. `"a#BigInput":{"type":"structure","members":{`
+    .. `"whole":{"target":"smithy.api#BigInteger","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},`
+    .. `"exact":{"target":"smithy.api#BigDecimal","traits":{"smithy.api#httpQuery":"exact"}},`
+    .. `"header":{"target":"smithy.api#BigDecimal","traits":{"smithy.api#httpHeader":"X-Big"}},`
+    .. `"body":{"target":"smithy.api#BigInteger"}}},`
+    .. `"a#BigOutput":{"type":"structure","members":{`
+    .. `"whole":{"target":"smithy.api#BigInteger","traits":{"smithy.api#httpHeader":"X-Whole"}},`
+    .. `"exact":{"target":"smithy.api#BigDecimal","traits":{"smithy.api#httpHeader":"X-Exact"}},`
+    .. `"body":{"target":"smithy.api#BigDecimal"}}},`
     .. `"a#Strings":{"type":"map","key":{"target":"smithy.api#String"},"value":{"target":"smithy.api#String"}},`
     .. `"a#StringList":{"type":"list","member":{"target":"smithy.api#String"}}}}`
 
@@ -301,9 +311,9 @@ local function response(status: integer, headers: {{string}}, body: string): htt
     )
 end
 
--- Reads one response into the named operation's output.
-local function readOutput(reply: http.HttpResponse, mediaType: string?): (schema.Document, client.ProtocolError?)
-    const builder = operation("Get"):outputBuilder()
+-- Reads one response into the named operation's output, a#Get's when nil.
+local function readOutput(reply: http.HttpResponse, mediaType: string?, name: string?): (schema.Document, client.ProtocolError?)
+    const builder = operation(name ?? "Get"):outputBuilder()
     local reader = binding.HttpBinding():responseDeserializer():payloadCodec(json())
     if mediaType ~= nil then
         reader = reader:payloadMediaType(mediaType as string)
@@ -328,6 +338,36 @@ function suite.testReadsHeaderMembersAndBodyMembers(): nil
     -- The reader leaves the response open.
     test.eq(reply:isDisposed(), false)
     reply:close()
+end
+
+local function big(text: string): schema.Document
+    return schema.Document.of((schema.BigDecimal.parse(text)))
+end
+
+function suite.testBigNumbersKeepEveryDigitInALabelAQueryAHeaderAndTheBody(): nil
+    const made, problem = request("Big", {
+        whole = big("12345678901234567890123"), exact = big("-0.000012345678901234567890123"),
+        header = big("1E-7"), body = big("98765432109876543210"),
+    })
+    test.eq(problem, nil)
+    const built = made as http.HttpRequest
+    test.eq(built.uri:path(), "/big/12345678901234567890123")
+    test.eq(built.uri:query(), "exact=-0.000012345678901234567890123")
+    test.eq(built.headers:firstValue("x-big"), "1E-7")
+    test.eq(text(built.body), `{"body":98765432109876543210}`)
+    const reply = response(200, {
+        {"Content-Type", "application/json"}, {"X-Whole", "-12345678901234567890123"}, {"X-Exact", "1.50E+400"},
+    }, `{"body":0.123456789012345678901234567890}`)
+    const value, failure = readOutput(reply, "application/json", "Big")
+    test.eq(failure, nil)
+    test.eq((member(value, "whole") as schema.Document):asBigInteger():toString(), "-12345678901234567890123")
+    test.eq((member(value, "exact") as schema.Document):asBigDecimal():toString(), "15" .. string.rep("0", 399))
+    test.eq((member(value, "body") as schema.Document):asBigDecimal():toString(), "0.12345678901234567890123456789")
+    reply:close()
+    -- A bigInteger header with a fraction is refused, naming the member.
+    const fraction = response(200, {{"X-Whole", "1.5"}}, "")
+    const _, refusal = readOutput(fraction, nil, "Big")
+    test.eq(refusal?.member, "whole")
 end
 
 function suite.testAStreamBodyOfUnknownLengthIsReadToItsEnd(): nil
