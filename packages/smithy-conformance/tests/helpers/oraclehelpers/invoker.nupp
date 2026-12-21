@@ -67,7 +67,7 @@ local record FixtureIdentity is client.Identity
 end
 
 local record UnsignedSigner is client.Signer
-    function sign(self, request: http.HttpRequest, _: client.Identity, _: client.Context): (client.SignResult?, client.AuthException?)
+    function sign(self, request: http.HttpRequest, _: client.Identity, _: schema.Context): (client.SignResult?, client.AuthException?)
         return client.SignResult(signedRequest = request, signature = ""), nil
     end
 end
@@ -97,18 +97,18 @@ local record UnsignedSigV4Scheme is client.AuthScheme
         return UnsignedSigner()
     end
 
-    function getSignerProperties(self, context: client.Context): client.Context
+    function getSignerProperties(self, context: schema.Context): schema.Context
         return context
     end
 
-    function getIdentityProperties(self, context: client.Context): client.Context
+    function getIdentityProperties(self, context: schema.Context): schema.Context
         return context
     end
 end
 
 -- The client's context: SigV4's fixture region and clock.
-local function fixtureContext(): client.Context
-    return client.Context.create()
+local function fixtureContext(): schema.Context
+    return schema.Context.create()
         :put(sigv4.SigV4Settings.REGION, REGION)
         :put(sigv4.SigV4Settings.CLOCK, function(): number
             return CLOCK_SECONDS

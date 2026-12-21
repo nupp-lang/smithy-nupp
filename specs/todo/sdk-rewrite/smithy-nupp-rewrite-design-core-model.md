@@ -61,6 +61,8 @@ A node round-trips the value it was built from, lists object members sorted by n
 | `Node.from` of an array whose second element is a function | nil and `/1` |
 | `Node.from` of `{[true] = 1}` | nil and `""`, the root pointer, since its key is not a string |
 | `Node.from` of a table `t` with `t.self = t` | nil and `/self`, where `t` is met again |
+| `Node.from` of `a` with `a.b = {a = a}`, and of an array `t` with `t[1] = t` | nil and `/b/a`; nil and `/0` |
+| `Node.from` of NaN, of infinity, and of an array holding either | nil and the pointer of that number, since `serde.json` can't encode it |
 | `member("missing")` on an object node | nil |
 | `elements()` on a string node | `{}` |
 
@@ -87,6 +89,7 @@ A node round-trips the value it was built from, lists object members sorted by n
 | A shape ID that is not in the model | `inputShape` and `outputShape` nil; `errors` is `{}` |
 | An operation listing an error ID that is not in the model | That error is left out |
 | An operation listing an error ID that names a string shape | That error is left out |
+| An operation, or its service, listing one error ID twice | `errors` lists it once, as Smithy's `getErrorsSet` holds no repeat |
 
 ### D4: One loader
 The landed assembler is the one loader, and it refuses with events, never with an error. Its structural checks against Smithy's validation files are the oracle runner's, as `## Oracles` says.

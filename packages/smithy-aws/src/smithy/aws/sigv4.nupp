@@ -13,8 +13,8 @@ const http = require("smithy.http")
 const {type Identity, type IdentityResolver, type Signer, type AuthScheme, type SignResult, type AuthException} = require("smithy.client.auth")
 -- Context is a value here and a type in the signatures; one binding
 -- pattern may not name it twice (NUPP2006), so it is imported twice.
-const {Context} = require("smithy.client.context")
-const {type Context, type ContextKey} = require("smithy.client.context")
+const {Context} = require("smithy.schema")
+const {type Context, type ContextKey} = require("smithy.schema")
 
 --- AWS credentials, as smithy-java's AwsCredentialsIdentity. The secret
 --- key lives in a private closure, so a field dump, such as an assertion's

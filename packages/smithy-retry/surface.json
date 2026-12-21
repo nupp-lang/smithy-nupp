@@ -1,0 +1,20 @@
+{
+  "formatVersion": 1,
+  "package": "smithy.retry",
+  "exports": [
+    { "name": "AcquireInitialTokenRequest", "signature": "record { @readonly scope: string; @readonly flags: integer = 0 }" },
+    { "name": "AcquireInitialTokenResponse", "signature": "record { @readonly token: RetryToken; @readonly delayMs: integer }" },
+    { "name": "IS_LONG_POLLING", "signature": "const = integer = 1" },
+    { "name": "RecordSuccessRequest", "signature": "record { @readonly token: RetryToken }" },
+    { "name": "RecordSuccessResponse", "signature": "record { @readonly token: RetryToken }" },
+    { "name": "RefreshRetryTokenRequest", "signature": "record { @readonly token: RetryToken; @readonly failure: any; @readonly suggestedDelayMs: integer? = nil }" },
+    { "name": "RefreshRetryTokenResponse", "signature": "record { @readonly token: RetryToken; @readonly delayMs: integer }" },
+    { "name": "RetryInfo", "signature": "record { isRetrySafe: function(self: RetryInfo): RetrySafety; isThrottle: function(self: RetryInfo): boolean; retryAfterMs: function(self: RetryInfo): integer? }" },
+    { "name": "RetrySafety", "signature": "type = \"yes\" | \"no\" | \"maybe\"" },
+    { "name": "RetryStrategy", "signature": "record { acquireInitialToken: function(self: RetryStrategy, request: AcquireInitialTokenRequest): (AcquireInitialTokenResponse?, TokenAcquisitionFailed?); refreshRetryToken: function(self: RetryStrategy, request: RefreshRetryTokenRequest): (RefreshRetryTokenResponse?, TokenAcquisitionFailed?); recordSuccess: function(self: RetryStrategy, request: RecordSuccessRequest): RecordSuccessResponse; maxAttempts: function(self: RetryStrategy): integer }" },
+    { "name": "RetryToken", "signature": "record {}" },
+    { "name": "TokenAcquisitionFailed", "signature": "record { @readonly message: string; @readonly token: RetryToken? = nil; @readonly cause: any = nil; @readonly delayMs: integer = 0 }" },
+    { "name": "isLongPolling", "signature": "function(flags: integer): boolean" },
+    { "name": "noRetries", "signature": "function(): RetryStrategy" }
+  ]
+}

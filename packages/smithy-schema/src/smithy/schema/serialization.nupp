@@ -8,6 +8,8 @@ module smithy.schema.serialization
 
 const {type Schema, type MemberSchema} = require("smithy.schema.schema")
 const model = require("smithy.model")
+const {type HttpBody} = require("smithy.http")
+const {type BigDecimal} = require("smithy.schema.bigdecimal")
 
 --- Writes one shape's data by schema. Members arrive in declaration order with
 --- their member schemas; an absent member is never written and writeNull
@@ -23,13 +25,21 @@ export interface ShapeSerializer
     writeLong: function(self, schema: Schema, value: integer): nil
     writeFloat: function(self, schema: Schema, value: number): nil
     writeDouble: function(self, schema: Schema, value: number): nil
-    writeBigInteger: function(self, schema: Schema, value: string): nil
-    writeBigDecimal: function(self, schema: Schema, value: string): nil
+    writeBigInteger: function(self, schema: Schema, value: BigDecimal): nil
+    writeBigDecimal: function(self, schema: Schema, value: BigDecimal): nil
     writeString: function(self, schema: Schema, value: string): nil
     writeBlob: function(self, schema: Schema, value: string): nil
     writeTimestamp: function(self, schema: Schema, value: number): nil
     writeDocument: function(self, schema: Schema, value: Document): nil
     writeNull: function(self, schema: Schema): nil
+
+    --- Writes a smithy.api#streaming member's body, as Smithy-Java's
+    --- writeDataStream. By default it writes nothing, as Smithy-Java's does:
+    --- only a serializer that places a payload, such as HTTP binding's,
+    --- takes the body.
+    function writeDataStream(self, schema: Schema, value: HttpBody): nil
+        return nil
+    end
 end
 
 --- Writes one map entry's key and value. Passed only to the callback of
@@ -69,14 +79,23 @@ export interface ShapeDeserializer
     readLong: function(self, schema: Schema): integer
     readFloat: function(self, schema: Schema): number
     readDouble: function(self, schema: Schema): number
-    readBigInteger: function(self, schema: Schema): string
-    readBigDecimal: function(self, schema: Schema): string
+    readBigInteger: function(self, schema: Schema): BigDecimal
+    readBigDecimal: function(self, schema: Schema): BigDecimal
     readString: function(self, schema: Schema): string
     readBlob: function(self, schema: Schema): string
     readTimestamp: function(self, schema: Schema): number
     readDocument: function(self): Document
     isNull: function(self): boolean
     readNull: function(self): nil
+
+    --- Reads a smithy.api#streaming member's body, as Smithy-Java's
+    --- readDataStream. By default it raises, as Smithy-Java's does: only a
+    --- deserializer that holds a response body, such as HTTP binding's, has
+    --- one to give.
+    --- @raises string "cannot read a data stream from this deserializer"
+    function readDataStream(self, schema: Schema): HttpBody
+        error("cannot read a data stream from this deserializer")
+    end
 end
 
 --- A value that writes itself through any ShapeSerializer.
@@ -173,12 +192,12 @@ export interface Document is SerializableShape
     end
 
     --- Fails unless the record's type supports it, as Smithy-Java's default.
-    function asBigInteger(self): string
+    function asBigInteger(self): BigDecimal
         return mismatch("bigInteger", self:type())
     end
 
     --- Fails unless the record's type supports it, as Smithy-Java's default.
-    function asBigDecimal(self): string
+    function asBigDecimal(self): BigDecimal
         return mismatch("bigDecimal", self:type())
     end
 

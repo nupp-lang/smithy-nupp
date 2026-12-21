@@ -38,6 +38,10 @@ local function same(value: any): any
     return value
 end
 
+local function code(value: any): integer
+    return value:asInteger()
+end
+
 --- The runtime-relevant trait keys, as a table of constants.
 export type TraitKeySet = {
     @readonly jsonName: TraitKey<string>,
@@ -52,6 +56,7 @@ export type TraitKeySet = {
     @readonly sensitive: TraitKey<boolean>,
     @readonly streaming: TraitKey<boolean>,
     @readonly error: TraitKey<string>,
+    @readonly httpError: TraitKey<integer>,
 }
 
 --- The runtime-relevant traits, decoded once at registry construction.
@@ -67,12 +72,13 @@ export const TraitKeys: TraitKeySet = {
     sensitive = key("smithy.api#sensitive", present),
     streaming = key("smithy.api#streaming", present),
     error = key("smithy.api#error", text),
+    httpError = key("smithy.api#httpError", code),
 }
 
 const PREDEFINED: {TraitKey<any>} = {
     TraitKeys.jsonName, TraitKeys.timestampFormat, TraitKeys.httpLabel, TraitKeys.httpQuery,
     TraitKeys.httpHeader, TraitKeys.httpPayload, TraitKeys.required, TraitKeys.default,
-    TraitKeys.sensitive, TraitKeys.streaming, TraitKeys.error,
+    TraitKeys.sensitive, TraitKeys.streaming, TraitKeys.error, TraitKeys.httpError,
 }
 
 const isPredefined: {[any]: boolean} = {}

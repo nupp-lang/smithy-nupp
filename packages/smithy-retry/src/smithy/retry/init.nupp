@@ -1,0 +1,110 @@
+--[[
+smithy.retry: the retry contract, after Smithy-Java's retries-api module:
+RetryStrategy and RetryToken, the request and response values of each call,
+RetryInfo and RetrySafety, and TokenAcquisitionFailed. Delays are whole
+milliseconds. It imports no other rewrite package.
+]]
+module smithy.retry
+
+--- The acquire flag that marks a long-polling operation, as Smithy-Java's
+--- AcquireInitialTokenFlags.IS_LONG_POLLING.
+export const IS_LONG_POLLING: integer = 1
+
+--- Returns whether flags holds IS_LONG_POLLING, as Smithy-Java's
+--- AcquireInitialTokenFlags.isLongPolling.
+--- @raises string "unimplemented"
+export function isLongPolling(flags: integer): boolean
+    error("unimplemented")
+end
+
+--- Whether a failed attempt is safe to retry, as Smithy-Java's RetrySafety:
+--- "yes", "no", or "maybe" when the failure says nothing either way.
+export type RetrySafety = "yes" | "no" | "maybe"
+
+--- What a failure tells a retry strategy, as Smithy-Java's RetryInfo. An
+--- error the pipeline hands to refreshRetryToken implements it.
+export interface RetryInfo
+    isRetrySafe: function(self: RetryInfo): RetrySafety
+    isThrottle: function(self: RetryInfo): boolean
+    --- The delay the service asked for, such as a Retry-After header, in
+    --- milliseconds, or nil.
+    retryAfterMs: function(self: RetryInfo): integer?
+end
+
+--- An opaque token a strategy issues for one call, as Smithy-Java's
+--- RetryToken, an empty marker. Only the strategy that issued it reads it.
+export interface RetryToken
+end
+
+--- The request of acquireInitialToken: the retry scope, such as the
+--- service and operation, and IS_LONG_POLLING or 0 as flags.
+export record AcquireInitialTokenRequest
+    @readonly scope: string
+    @readonly flags: integer = 0
+end
+
+--- The token for the first attempt and the delay to wait before it.
+export record AcquireInitialTokenResponse
+    @readonly token: RetryToken
+    @readonly delayMs: integer
+end
+
+--- The request of refreshRetryToken: the token of the attempt that failed,
+--- its failure, and the delay the failure suggests in milliseconds, or nil.
+export record RefreshRetryTokenRequest
+    @readonly token: RetryToken
+    @readonly failure: any
+    @readonly suggestedDelayMs: integer? = nil
+end
+
+--- The token for the next attempt and the delay to wait before it.
+export record RefreshRetryTokenResponse
+    @readonly token: RetryToken
+    @readonly delayMs: integer
+end
+
+--- The request of recordSuccess: the token of the attempt that succeeded.
+export record RecordSuccessRequest
+    @readonly token: RetryToken
+end
+
+--- The token after a success is recorded.
+export record RecordSuccessResponse
+    @readonly token: RetryToken
+end
+
+--- Why no token was issued, as Smithy-Java's TokenAcquisitionFailedException:
+--- a message with no request data, the token that was refused, if any, the
+--- failure that ended the call, if any, and the delay to wait before the
+--- caller sees the error, in milliseconds.
+export record TokenAcquisitionFailed
+    @readonly message: string
+    @readonly token: RetryToken? = nil
+    @readonly cause: any = nil
+    @readonly delayMs: integer = 0
+end
+
+--- Decides when a call retries, as Smithy-Java's RetryStrategy. A caller waits
+--- for each returned delay before the attempt; calls refreshRetryToken before
+--- every attempt after the first, which invalidates the token it is given;
+--- and calls recordSuccess after an attempt succeeds. A strategy may raise for
+--- a token used twice or issued by another strategy, as Smithy-Java's
+--- contract allows; noRetries never does.
+export interface RetryStrategy
+    acquireInitialToken: function(self: RetryStrategy, request: AcquireInitialTokenRequest): (AcquireInitialTokenResponse?, TokenAcquisitionFailed?)
+    refreshRetryToken: function(self: RetryStrategy, request: RefreshRetryTokenRequest): (RefreshRetryTokenResponse?, TokenAcquisitionFailed?)
+    recordSuccess: function(self: RetryStrategy, request: RecordSuccessRequest): RecordSuccessResponse
+    --- The most attempts a call may make, the first included.
+    maxAttempts: function(self: RetryStrategy): integer
+end
+
+--- Returns the strategy that allows the first attempt and no retry, as
+--- Smithy-Java's RetryStrategy.noRetries: acquireInitialToken gives one shared
+--- token with no delay, refreshRetryToken always fails with "No retries
+--- available", recordSuccess always returns a response holding the shared
+--- token, and maxAttempts is 1. It accepts any token, a reused one included,
+--- and never raises.
+--- @raises string "unimplemented"
+export function noRetries(): RetryStrategy
+    error("unimplemented")
+end

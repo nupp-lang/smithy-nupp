@@ -2,7 +2,8 @@
 The JSON codec: a ShapeSerializer that writes JSON text and a
 ShapeDeserializer over the value serde.json.pull returns, with Smithy's jsonName,
 timestampFormat and unknown-member rules. Absent, null and present stay
-distinct.
+distinct. bigInteger and bigDecimal values are read from the text of their
+number in the message, so every digit is kept.
 ]]
 module smithy.codec.json
 
@@ -182,27 +183,6 @@ local function encodenumber(value: number): string
     return serde.json.encodevalue(value)
 end
 
--- Whether text is a JSON integer: an optional minus, then 0 or a digit
--- string with no leading zero.
-local function jsoninteger(text: string): boolean
-    const digits = text:match("^%-?(%d+)$")
-    return digits ~= nil and (digits == "0" or (digits as string):sub(1, 1) ~= "0")
-end
-
--- Whether text is one JSON number token.
-local function jsonnumber(text: string): boolean
-    const int, rest = text:match("^(%-?%d+)(.*)$")
-    if int == nil or not jsoninteger(int as string) then
-        return false
-    end
-    local tail = rest as string
-    const afterfraction = tail:match("^%.%d+(.*)$")
-    if afterfraction ~= nil then
-        tail = afterfraction as string
-    end
-    return tail == "" or tail:match("^[eE][+-]?%d+$") ~= nil
-end
-
 -- Writes a Document as plain JSON; a nil item or value is null.
 local function documenttext(value: schema.Document?, out: {string}): nil
     if value == nil then
@@ -237,7 +217,7 @@ local function documenttext(value: schema.Document?, out: {string}): nil
     elseif kind == "blob" then
         out[#out + 1] = encodestring(bytes.base64encode(value:asBlob()))
     elseif kind == "bigInteger" or kind == "bigDecimal" then
-        out[#out + 1] = value:asBigDecimal()
+        out[#out + 1] = value:asBigDecimal():toString()
     else
         out[#out + 1] = encodenumber(value:asNumber())
     end
@@ -394,18 +374,15 @@ local record JsonWriter is MessageSerializer
         return self:value(member, encodenumber(raw))
     end
 
-    function writeBigInteger(self, member: schema.Schema, raw: string): nil
-        if not jsoninteger(raw) then
+    function writeBigInteger(self, member: schema.Schema, raw: schema.BigDecimal): nil
+        if not raw:isInteger() then
             return self:fail(member, "bigInteger is not an integer")
         end
-        return self:value(member, raw)
+        return self:value(member, raw:toString())
     end
 
-    function writeBigDecimal(self, member: schema.Schema, raw: string): nil
-        if not jsonnumber(raw) then
-            return self:fail(member, "bigDecimal is not a number")
-        end
-        return self:value(member, raw)
+    function writeBigDecimal(self, member: schema.Schema, raw: schema.BigDecimal): nil
+        return self:value(member, raw:toString())
     end
 
     function writeString(self, member: schema.Schema, raw: string): nil
@@ -444,6 +421,11 @@ end
 local record Shared
     @readonly settings: JsonSettings
     problem: SerdeError?
+    -- The message text, read again for the exact text of big numbers.
+    @readonly source: string
+    -- The message as a serde document that keeps each number's text: nil
+    -- until a big number is read, and false when it can't be decoded.
+    tokens: any
 end
 
 local function isobject(node: any): boolean
@@ -470,6 +452,34 @@ local function toodeep(node: any, limit: integer): boolean
     return false
 end
 
+-- Returns, for a serde document decoded from JSON text, the value
+-- serde.json.pull returns for the same text, with a number past the float
+-- range as an infinity.
+local function plainvalue(document: serde.document.Document): any
+    const kind = document.kind
+    if kind == "structure" then
+        const out: {[string]: any} = {}
+        for index = 1, document:size() do
+            const entry = document:field(index)
+            out[entry.name] = plainvalue(entry.value)
+        end
+        return out
+    elseif kind == "list" then
+        const out: {any} = {}
+        for index = 1, document:size() do
+            out[index] = plainvalue(document:at(index))
+        end
+        return serde.json.asarray(out)
+    elseif kind == "numbertoken" then
+        return tonumber(document:numbertoken())
+    elseif kind == "string" then
+        return document:string()
+    elseif kind == "bool" then
+        return document:bool()
+    end
+    return NULL
+end
+
 local function sortedkeys(node: any): {string}
     const keys: {string} = {}
     for key in pairs(node as {[any]: any}) do
@@ -490,6 +500,10 @@ local record JsonReader is MessageDeserializer
     @readonly node: any
     @private shared: Shared
     @readonly path: string
+    -- The reader of the enclosing value and the object key or 1-based array
+    -- index of this value in it; both nil at the top.
+    @private parent: JsonReader?
+    @private key: any
 
     --- Returns the first failure of the message, or nil.
     function failure(self): SerdeError?
@@ -503,8 +517,35 @@ local record JsonReader is MessageDeserializer
         return nil
     end
 
-    function child(self, node: any, path: string): JsonReader
-        return JsonReader(node = node, shared = self.shared, path = path)
+    function child(self, node: any, path: string, key: any): JsonReader
+        return JsonReader(node = node, shared = self.shared, path = path, parent = self, key = key)
+    end
+
+    -- Returns this value in the message decoded as a serde document, which
+    -- keeps the text of each number, or nil when there is none. The message
+    -- is decoded that way once, at the first big number read.
+    function tokens(self): serde.document.Document?
+        if self.parent == nil then
+            if self.shared.tokens == nil then
+                const ok, document = pcall(serde.json.decodedocument, serde.document.adapter(), self.shared.source)
+                self.shared.tokens = ok and document or false
+            end
+            if self.shared.tokens == false then
+                return nil
+            end
+            return self.shared.tokens as serde.document.Document
+        end
+        const up = (self.parent as JsonReader):tokens()
+        if up == nil then
+            return nil
+        end
+        const enclosing = up as serde.document.Document
+        if enclosing.kind == "list" and math.type(self.key) == "integer" then
+            return enclosing:at(self.key as integer)
+        elseif enclosing.kind == "structure" and type(self.key) == "string" then
+            return enclosing:get(self.key as string)
+        end
+        return nil
     end
 
     function readStruct<S>(self, target: schema.Schema, state: S, consumer: schema.StructMemberConsumer<S>): nil
@@ -521,7 +562,7 @@ local record JsonReader is MessageDeserializer
         for _, key in ipairs(sortedkeys(self.node)) do
             const member = byWire[key]
             if member ~= nil then
-                consumer:accept(state, member, self:child((self.node as {[string]: any})[key], `${self.path}.${member.name}`))
+                consumer:accept(state, member, self:child((self.node as {[string]: any})[key], `${self.path}.${member.name}`, key))
             elseif not (union and key == "__type") then
                 consumer:unknownMember(state, key)
             end
@@ -535,7 +576,7 @@ local record JsonReader is MessageDeserializer
         end
         const items = self.node as {any}
         for index = 1, #items do
-            consumer:accept(state, self:child(items[index], `${self.path}[${index - 1}]`))
+            consumer:accept(state, self:child(items[index], `${self.path}[${index - 1}]`, index))
         end
         return nil
     end
@@ -545,7 +586,7 @@ local record JsonReader is MessageDeserializer
             return self:fail("expected an object")
         end
         for _, key in ipairs(sortedkeys(self.node)) do
-            consumer:accept(state, key, self:child((self.node as {[string]: any})[key], `${self.path}[${key}]`))
+            consumer:accept(state, key, self:child((self.node as {[string]: any})[key], `${self.path}[${key}]`, key))
         end
         return nil
     end
@@ -608,26 +649,33 @@ local record JsonReader is MessageDeserializer
         return self:float()
     end
 
-    function big(self, integral: boolean): string
-        const raw = self.node
-        if type(raw) == "number" then
-            const whole = math.tointeger(raw)
-            if whole ~= nil then
-                return tostring(whole)
-            end
-            if not integral then
-                return string.format("%.17g", raw)
+    -- Reads a big number from its text in the message, so no digit is lost
+    -- to a float.
+    function big(self, integral: boolean): schema.BigDecimal
+        const kind = integral and "bigInteger" or "bigDecimal"
+        if type(self.node) == "number" then
+            const document = self:tokens()
+            if document ~= nil and (document as serde.document.Document).kind == "numbertoken" then
+                const exact, problem = schema.BigDecimal.parse((document as serde.document.Document):numbertoken())
+                if exact == nil then
+                    self:fail(`${kind}: ${problem as string}`)
+                elseif integral and not (exact as schema.BigDecimal):isInteger() then
+                    self:fail("expected a bigInteger")
+                else
+                    return exact as schema.BigDecimal
+                end
+                return schema.BigDecimal.valueOf(0) as schema.BigDecimal
             end
         end
-        self:fail(integral and "expected a bigInteger" or "expected a bigDecimal")
-        return "0"
+        self:fail(`expected a ${kind}`)
+        return schema.BigDecimal.valueOf(0) as schema.BigDecimal
     end
 
-    function readBigInteger(self, _: schema.Schema): string
+    function readBigInteger(self, _: schema.Schema): schema.BigDecimal
         return self:big(true)
     end
 
-    function readBigDecimal(self, _: schema.Schema): string
+    function readBigDecimal(self, _: schema.Schema): schema.BigDecimal
         return self:big(false)
     end
 
@@ -747,11 +795,11 @@ export record JsonShapeSerializer is MessageSerializer
         return self.inner:writeDouble(member, raw)
     end
 
-    function writeBigInteger(self, member: schema.Schema, raw: string): nil
+    function writeBigInteger(self, member: schema.Schema, raw: schema.BigDecimal): nil
         return self.inner:writeBigInteger(member, raw)
     end
 
-    function writeBigDecimal(self, member: schema.Schema, raw: string): nil
+    function writeBigDecimal(self, member: schema.Schema, raw: schema.BigDecimal): nil
         return self.inner:writeBigDecimal(member, raw)
     end
 
@@ -827,11 +875,11 @@ export record JsonShapeDeserializer is MessageDeserializer
         return self.inner:readDouble(member)
     end
 
-    function readBigInteger(self, member: schema.Schema): string
+    function readBigInteger(self, member: schema.Schema): schema.BigDecimal
         return self.inner:readBigInteger(member)
     end
 
-    function readBigDecimal(self, member: schema.Schema): string
+    function readBigDecimal(self, member: schema.Schema): schema.BigDecimal
         return self.inner:readBigDecimal(member)
     end
 
@@ -881,12 +929,22 @@ export record JsonCodec is Codec
     --- Decodes source once. A body over maxBodyBytes fails before decoding;
     --- one nested past maxDepth, or not JSON, fails before any read.
     function createDeserializer(self, source: string): MessageDeserializer
-        const shared = Shared(settings = self.settings, problem = nil)
+        const shared = Shared(settings = self.settings, problem = nil, source = source, tokens = nil)
         if #source > self.settings.maxBodyBytes then
             shared.problem = SerdeError(path = "", reason = "body exceeds maxBodyBytes")
             return JsonShapeDeserializer(inner = JsonReader(node = nil, shared = shared, path = ""))
         end
-        const node, reason = serde.json.pull(source, true, NULL)
+        local node, reason = serde.json.pull(source, true, NULL)
+        if reason ~= nil and (reason as string):find("out of range", 1, true) ~= nil then
+            -- A bigDecimal may hold a number past the float range, which
+            -- pull refuses; the serde document keeps its text.
+            const ok, document = pcall(serde.json.decodedocument, serde.document.adapter(), source)
+            if ok then
+                node = plainvalue(document as serde.document.Document)
+                reason = nil
+                shared.tokens = document
+            end
+        end
         if reason ~= nil then
             shared.problem = SerdeError(path = "", reason = "body is not valid JSON")
             return JsonShapeDeserializer(inner = JsonReader(node = nil, shared = shared, path = ""))

@@ -101,7 +101,7 @@ owns.
 
 | Path | Holds | Lands with |
 | --- | --- | --- |
-| `packages/smithy-client/src/smithy/client/context.nupp` | stub | spec |
+| `packages/smithy-schema/src/smithy/schema/context.nupp` (moved from `smithy.client` by `smithy-nupp-rewrite-design-core-schema`) | stub | spec |
 | `packages/smithy-client/src/smithy/client/auth.nupp` | stub | spec |
 | `packages/smithy-client/src/smithy/client/pipeline.nupp` | stub | spec |
 | `packages/smithy-binding/src/smithy/binding/httpbinding.nupp` | stub | spec |

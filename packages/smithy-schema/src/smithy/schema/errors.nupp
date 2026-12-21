@@ -1,0 +1,29 @@
+--[[
+smithy.schema.errors: what a modeled error's schema says about the error,
+after Smithy-Java's ErrorFault and ModeledException.getHttpStatusCode. A
+modeled error is a value of its error schema, a Document or a generated
+record; the client's SdkError carries it.
+]]
+module smithy.schema.errors
+
+const {type Schema} = require("smithy.schema.schema")
+
+--- Who is at fault for an error, as Smithy-Java's ErrorFault: the caller, the
+--- service, or neither.
+export type ErrorFault = "client" | "server" | "other"
+
+--- Returns the fault an HTTP status names, as Smithy-Java's
+--- ErrorFault.ofHttpStatusCode: "client" for 400 to 499, "server" for 500 to
+--- 599, and "other" for any other status.
+--- @raises string "unimplemented"
+export function errorFault(statusCode: integer): ErrorFault
+    error("unimplemented")
+end
+
+--- Returns the HTTP status of an error schema, as Smithy-Java's
+--- ModeledException.getHttpStatusCode: the smithy.api#httpError code; else
+--- 400 for smithy.api#error "client" and 500 for "server"; else 500.
+--- @raises string "unimplemented"
+export function httpStatusCode(schema: Schema): integer
+    error("unimplemented")
+end

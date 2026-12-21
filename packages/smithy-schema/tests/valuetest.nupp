@@ -69,6 +69,31 @@ function suite.validatesRequiredDefaultConstraintSparseNull(): nil
     test.eq(traitsOf(deep), "Item.parent.id:limits Item.parent.parent:limits")
 end
 
+const BIG_MODEL = `{"smithy":"2.0","shapes":{`
+    .. `"t#Big":{"type":"structure","members":{`
+    .. `"whole":{"target":"smithy.api#BigInteger"},`
+    .. `"exact":{"target":"smithy.api#BigDecimal"},`
+    .. `"items":{"target":"t#Bigs"}}},`
+    .. `"t#Bigs":{"type":"list","member":{"target":"smithy.api#BigInteger"},"traits":{"smithy.api#uniqueItems":{}}}}}`
+
+function suite.typesAndTellsApartBigNumbers(): nil
+    const loaded = model.ModelAssembler.create(model.LoadOptions(declaredRoots = {}, limits = model.LoadLimits.defaults()))
+        :addUnparsedModel("big.json", BIG_MODEL):assemble():unwrap()
+    const big = get(schema.SchemaRegistry.fromModel(loaded) as schema.SchemaRegistry, "t#Big")
+    local function exact(text: string): schema.BigDecimal
+        return schema.BigDecimal.parse(text) as schema.BigDecimal
+    end
+    -- A BigDecimal is a bigInteger's and a bigDecimal's value, not a type error.
+    test.eq(traitsOf(schema.Value.validate(big, D.of({whole = exact("9007199254740992"), exact = exact("1.5")}), LIMITS)), "")
+    -- uniqueItems tells big values apart by value.
+    const items = serde.json.asarray({exact("12345678901234567890123"), exact("12345678901234567890124")})
+    test.eq(traitsOf(schema.Value.validate(big, D.of({items = items}), LIMITS)), "")
+    const twice = serde.json.asarray({exact("12345678901234567890123"), exact("1234567890123456789012.3E1")})
+    test.eq(traitsOf(schema.Value.validate(big, D.of({items = twice}), LIMITS)), "Big.items:smithy.api#uniqueItems")
+    -- A big value renders as its text.
+    test.eq(schema.Value.redact(big, D.of({whole = exact("12345678901234567890123")})):find("12345678901234567890123", 1, true) ~= nil, true)
+end
+
 function suite.preservesUnknownVariantAndOpenEnum(): nil
     const item = get(registry(), "example.catalog#Item")
     const built, errors = schema.Value.construct(item, D.of({id = "ab", shape = {triangle = {sides = 3}}, color = "blue"}), LIMITS)

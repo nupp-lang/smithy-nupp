@@ -1,0 +1,156 @@
+local test = require("assert")
+const schema = require("smithy.schema")
+local suite = {}
+
+local function parse(text: string, maxDigits: integer?): schema.BigDecimal
+    const value, problem = schema.BigDecimal.parse(text, maxDigits)
+    test.eq(problem, nil, text)
+    return value as schema.BigDecimal
+end
+
+local function refused(text: string, maxDigits: integer?): string
+    const value, problem = schema.BigDecimal.parse(text, maxDigits)
+    test.eq(value, nil, text)
+    return problem as string
+end
+
+function suite.parseHoldsOneNormalForm(): nil
+    const a = parse("1.50")
+    const b = parse("15E-1")
+    test.eq(a:toString(), "1.5")
+    test.eq(b:toString(), "1.5")
+    test.eq(a:compareTo(b), 0)
+    test.eq(a:signum(), 1)
+    test.eq(parse("-0.000"):signum(), 0)
+    test.eq(parse("-0.000"):toString(), "0")
+    test.eq(parse("-0.000"):compareTo(parse("0")), 0)
+    test.eq(parse("0E+99"):compareTo(parse("0")), 0)
+    test.eq(parse("+7"):toString(), "7")
+    test.eq(parse("007"):toString(), "7")
+    test.eq(parse("5."):toString(), "5")
+    test.eq(parse(".5"):toString(), "0.5")
+    test.eq(parse("1200"):toString(), "1200")
+    test.eq(parse("0.002"):toString(), "0.002")
+    test.eq(parse("-1.25e2"):toString(), "-125")
+end
+
+function suite.bigIntegersKeepEveryDigit(): nil
+    const big = parse("12345678901234567890123")
+    test.eq(big:isInteger(), true)
+    test.eq(big:toString(), "12345678901234567890123")
+    test.eq(parse("2.75"):isInteger(), false)
+    test.eq(parse("2.75"):toBigInteger():toString(), "2")
+    test.eq(parse("-2.75"):toBigInteger():toString(), "-2")
+    test.eq(parse("0.5"):toBigInteger():signum(), 0)
+end
+
+function suite.compareToOrdersByValue(): nil
+    test.eq(parse("-2"):compareTo(parse("1")), -1)
+    test.eq(parse("10"):compareTo(parse("9.99")), 1)
+    test.eq(parse("-10"):compareTo(parse("-9.99")), -1)
+    test.eq(parse("0.1"):compareTo(parse("0.10000")), 0)
+    test.eq(parse("1E3"):compareTo(parse("999")), 1)
+end
+
+function suite.parseRefusesBadAndHugeText(): nil
+    test.contains(refused("1.2.3"), "offset 4")
+    test.contains(refused(""), "offset 1")
+    test.contains(refused("-"), "offset 2")
+    test.contains(refused("1e"), "offset 3")
+    test.contains(refused("0x10"), "offset 2")
+    test.contains(refused("NaN"), "offset 1")
+    test.contains(refused("1e400", 3), "exponent")
+    test.contains(refused(string.rep("9", 1001)), "1000 digits")
+    test.eq(parse(string.rep("9", 1000)):isInteger(), true)
+    test.contains(refused("1e99999999999"), "exponent")
+end
+
+function suite.valueOfReadsNumbersExactly(): nil
+    test.eq((schema.BigDecimal.valueOf(3000000000) as schema.BigDecimal):toString(), "3000000000")
+    test.eq((schema.BigDecimal.valueOf(0.1) as schema.BigDecimal):toString(), "0.1")
+    test.eq((schema.BigDecimal.valueOf(-0.0) as schema.BigDecimal):signum(), 0)
+    test.eq(schema.BigDecimal.valueOf(0 / 0), nil)
+    test.eq(schema.BigDecimal.valueOf(math.huge), nil)
+    test.eq(schema.BigDecimal.valueOf(-math.huge), nil)
+    test.eq((schema.BigDecimal.valueOf(1.25) as schema.BigDecimal):doubleValue(), 1.25)
+end
+
+function suite.toStringTurnsToAnExponentBelowOneMillionth(): nil
+    test.eq(parse("1E6"):toString(), "1000000")
+    test.eq(parse("-25E7"):toString(), "-250000000")
+    test.eq(parse("1E-6"):toString(), "0.000001")
+    test.eq(parse("-1E-6"):toString(), "-0.000001")
+    test.eq(parse("1E-7"):toString(), "1E-7")
+    test.eq(parse("12E-7"):toString(), "0.0000012")
+    test.eq(parse("12E-8"):toString(), "12E-8")
+    test.eq(parse("123456789E-8"):toString(), "1.23456789")
+    test.eq(parse("123456789E-9"):toString(), "0.123456789")
+end
+
+function suite.toStringWritesAtMostAThousandDigits(): nil
+    const nines = string.rep("9", 999)
+    test.eq(parse(`${nines}E1`):toString(), nines .. "0")
+    test.eq(parse(`${nines}E2`):toString(), `${nines}E2`)
+    test.eq(parse("1E999"):toString(), "1" .. string.rep("0", 999))
+    test.eq(parse("1E1000"):toString(), "1E1000")
+    test.eq(parse("-1E1000"):toString(), "-1E1000")
+    test.eq(parse(`9${nines}E-1000`):toString(), `9${nines}E-1000`)
+    test.eq(parse(`9${nines}E-999`):toString(), `9.${nines}`)
+end
+
+function suite.parseBoundsTheExponent(): nil
+    test.eq(parse("1E100000"):toString(), "1E100000")
+    test.eq(parse("1E-100000"):toString(), "1E-100000")
+    test.contains(refused("1E100001"), "exponent outside 100000 of 0")
+    test.contains(refused("1E-100001"), "exponent outside 100000 of 0")
+    test.contains(refused("10E99999", 2), "exponent outside 200 of 0")
+    test.eq(parse("1E999999999", 10000000):toString(), "1E999999999")
+    test.eq(parse("1E000999999999", 10000000):toString(), "1E999999999")
+    test.contains(refused("1E1000000000", 100000000), "exponent")
+end
+
+function suite.doubleValueIsAlwaysAFloat(): nil
+    for _, case in ipairs({
+        {"300", 300.0}, {"-1.25", -1.25}, {"0", 0.0}, {"1E308", 1e308},
+        {"12345678901234567890123", 12345678901234567890123.0},
+    }) do
+        const value = parse(case[1] as string):doubleValue()
+        test.eq(math.type(value), "float", case[1] as string)
+        test.eq(value, case[2], case[1] as string)
+    end
+    test.eq(parse("1E400"):doubleValue(), math.huge)
+    test.eq(parse("-1E400"):doubleValue(), -math.huge)
+    test.eq(parse("1E-400"):doubleValue(), 0.0)
+end
+
+local function randomDigits(count: integer): string
+    local parts: {string} = {tostring(math.random(1, 9))}
+    for _ = 2, count - 1 do
+        parts[#parts + 1] = tostring(math.random(0, 9))
+    end
+    if count > 1 then
+        parts[#parts + 1] = tostring(math.random(1, 9))
+    end
+    return table.concat(parts)
+end
+
+function suite.toStringReadsBackToTheSameValue(): nil
+    math.randomseed(20261220)
+    for round = 1, 400 do
+        const count = round % 4 == 0 and math.random(990, 1000) or math.random(1, 40)
+        const digits = randomDigits(count)
+        local exponent: integer
+        if round % 3 == 0 then
+            exponent = math.random(99000, 100000) * (math.random(1, 2) == 1 and -1 or 1)
+        else
+            exponent = math.random(-count - 10, 10)
+        end
+        const sign = math.random(1, 2) == 1 and "-" or ""
+        const value = parse(`${sign}${digits}E${exponent}`)
+        const text = value:toString()
+        test.eq(parse(text):compareTo(value), 0, text)
+        test.eq(parse(text):toString(), text)
+    end
+end
+
+return suite

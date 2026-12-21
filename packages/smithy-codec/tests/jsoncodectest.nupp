@@ -206,6 +206,10 @@ readplain = function(d: schema.ShapeDeserializer, target: schema.Schema): any
         return d:readBlob(target)
     elseif kind == "timestamp" then
         return d:readTimestamp(target)
+    elseif kind == "bigInteger" then
+        return d:readBigInteger(target):toString()
+    elseif kind == "bigDecimal" then
+        return d:readBigDecimal(target):toString()
     end
     return d:readString(target)
 end
@@ -246,20 +250,19 @@ function suite.testJsonNameAndTimestampFormats(): nil
     test.eq(serialize(JSON, document(timestamps, {dateTime = 1398796238.0001}) as schema.Document), `{"dateTime":"2014-04-29T18:30:38Z"}`)
     test.eq(serialize(JSON, document(timestamps, {dateTime = 1398796238.9996}) as schema.Document), `{"dateTime":"2014-04-29T18:30:39Z"}`)
     test.eq(serialize(JSON, document(timestamps, {dateTime = 1398796238.125}) as schema.Document), `{"dateTime":"2014-04-29T18:30:38.125Z"}`)
-    -- Big numbers must be JSON number tokens.
+    -- Big numbers are written as canonical JSON number tokens.
     const member = get(built, `${NS}SimpleScalarPropertiesInputOutput`).members[1]
-    for _, bad in ipairs({"0x10", "5.", ".5", "01", "1e", "NaN", ""}) do
+    for _, case in ipairs({
+        {"0", "0"}, {"-1.25", "-1.25"}, {"1e10", "10000000000"}, {"1.5E-3", "0.0015"}, {"5.", "5"}, {".5", "0.5"},
+        {"007", "7"}, {"1E-7", "1E-7"}, {"1E1000", "1E1000"},
+    }) do
         const s = JSON:createSerializer()
-        s:writeBigDecimal(member, bad)
-        test.eq(s:failure() ~= nil, true, bad)
-    end
-    for _, good in ipairs({"0", "-1.25", "1e10", "1.5E-3"}) do
-        const s = JSON:createSerializer()
-        s:writeBigDecimal(member, good)
-        test.eq(s:failure(), nil, good)
+        s:writeBigDecimal(member, schema.BigDecimal.parse(case[1]) as schema.BigDecimal)
+        test.eq(s:failure(), nil, case[1])
+        test.eq(s:output(), case[2], case[1])
     end
     const big = JSON:createSerializer()
-    big:writeBigInteger(member, "007")
+    big:writeBigInteger(member, schema.BigDecimal.parse("1.5") as schema.BigDecimal)
     test.eq(big:failure() ~= nil, true)
     -- With jsonName off, the member name is the key.
     const plain = codec.JsonCodec.new(codec.JsonSettings(useJsonName = false))
@@ -268,6 +271,53 @@ function suite.testJsonNameAndTimestampFormats(): nil
     test.raises(function(): nil
         codec.JsonCodec.new(codec.JsonSettings(maxDepth = 0))
     end)
+end
+
+function suite.testBigNumbersReadEveryDigit(): nil
+    -- Hand-written: no upstream restJson1 case sends a number past a float's
+    -- precision.
+    const built = registry({model = {
+        smithy = "2.0",
+        shapes = {
+            ["test#Bigs"] = {type = "structure", members = {
+                whole = {target = "smithy.api#BigInteger"},
+                exact = {target = "smithy.api#BigDecimal"},
+                items = {target = "test#BigList"},
+            }},
+            ["test#BigList"] = {type = "list", member = {target = "smithy.api#BigDecimal"}},
+        },
+    }})
+    const bigs = get(built, "test#Bigs")
+    const long = `0.${string.rep("1234567890", 10)}1`
+    const d = JSON:createDeserializer(
+        `{"whole":12345678901234567890123,"exact":${long},"items":[1,-9.87654321098765432109E-40,1e400]}`
+    )
+    const value = readplain(d, bigs) as {[string]: any}
+    test.eq(d:failure(), nil)
+    test.eq(value.whole, "12345678901234567890123")
+    test.eq(value.exact, long)
+    test.eq(value.items[1], "1")
+    test.eq(value.items[2], "-987654321098765432109E-60")
+    test.eq(value.items[3], "1" .. string.rep("0", 400))
+    -- The top-level value and a bigInteger with a fraction.
+    const top = JSON:createDeserializer("-98765432109876543210")
+    test.eq(top:readBigInteger(bigs.members[1]):toString(), "-98765432109876543210")
+    const fraction = JSON:createDeserializer(`{"whole":1.5}`)
+    readplain(fraction, bigs)
+    test.eq(fraction:failure()?.reason, "expected a bigInteger")
+    test.eq(fraction:failure()?.path, ".whole")
+    const huge = JSON:createDeserializer(`{"exact":1${string.rep("0", 1000)}1}`)
+    readplain(huge, bigs)
+    test.contains(huge:failure()?.reason ?? "", "more than 1000 digits")
+    -- What the codec writes reads back to the same value.
+    const s = JSON:createSerializer()
+    documents.structure(bigs, {
+        whole = schema.Document.of(
+            schema.BigDecimal.parse("12345678901234567890123"),
+            (bigs:member("whole") as schema.MemberSchema).target
+        ),
+    }, {"whole"}):serializeContents(s)
+    test.eq(s:output(), `{"whole":12345678901234567890123}`)
 end
 
 function suite.testUnknownUnionAndEnumPreserved(): nil

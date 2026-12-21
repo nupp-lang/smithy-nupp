@@ -10,7 +10,7 @@ module smithy.client.auth
 
 const model = require("smithy.model")
 const http = require("smithy.http")
-const {type Context} = require("smithy.client.context")
+const {type Context} = require("smithy.schema")
 
 --- A resolved identity, such as AWS credentials, as smithy-java's Identity.
 export interface Identity

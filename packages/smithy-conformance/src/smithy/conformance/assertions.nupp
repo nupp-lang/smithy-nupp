@@ -269,12 +269,18 @@ local function sensitive(target: schema.Schema?): boolean
 end
 
 local function scalartext(value: any): string
+    if value is schema.BigDecimal then
+        return (value as schema.BigDecimal):toString()
+    end
     return tostring(value)
 end
 
 local function samescalar(left: any, right: any): boolean
     if type(left) == "number" and type(right) == "number" then
         return left == right or (left ~= left and right ~= right)
+    end
+    if left is schema.BigDecimal and right is schema.BigDecimal then
+        return (left as schema.BigDecimal):compareTo(right as schema.BigDecimal) == 0
     end
     return left == right
 end

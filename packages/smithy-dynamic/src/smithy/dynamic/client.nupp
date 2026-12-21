@@ -14,7 +14,7 @@ const endpoints = require("smithy.endpoints")
 const {ClientCall, ClientConfig, ClientPipeline, SdkError} = require("smithy.client.pipeline")
 const {type ClientConfig, type ClientPipeline, type SdkError} = require("smithy.client.pipeline")
 const {type AuthScheme, type IdentityResolver} = require("smithy.client.auth")
-const {type Context} = require("smithy.client.context")
+const {type Context} = require("smithy.schema")
 
 -- The service view of a loaded operation, as smithy-java's module-private
 -- DynamicApiService: it holds the registry's schema for the service shape.

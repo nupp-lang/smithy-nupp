@@ -1,0 +1,25 @@
+local test = require("assert")
+const retry = require("smithy.retry")
+local suite = {}
+
+-- A token from a test strategy; the contract's tokens are opaque markers.
+local record TestToken is retry.RetryToken
+end
+
+-- The contract's values hold what they are built with, and their defaults
+-- are Smithy-Java's: flags 0, no suggested delay, a zero delay on failure.
+function suite.contractValuesKeepTheirFieldsAndDefaults(): nil
+    const token = TestToken()
+    const acquire = retry.AcquireInitialTokenRequest(scope = "slice:GetItem")
+    test.eq(acquire.flags, 0)
+    test.eq(retry.AcquireInitialTokenRequest(scope = "s", flags = retry.IS_LONG_POLLING).flags, 1)
+    const refresh = retry.RefreshRetryTokenRequest(token = token, failure = "reset")
+    test.eq(refresh.suggestedDelayMs, nil)
+    test.eq(rawequal(refresh.token, token), true)
+    const failed = retry.TokenAcquisitionFailed(message = "No retries available")
+    test.eq(failed.delayMs, 0)
+    test.eq(failed.token, nil)
+    test.eq(retry.AcquireInitialTokenResponse(token = token, delayMs = 0).delayMs, 0)
+end
+
+return suite
