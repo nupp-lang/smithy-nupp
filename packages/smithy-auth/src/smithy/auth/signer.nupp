@@ -1,0 +1,37 @@
+--[[
+smithy.auth.signer: request signing, as Smithy-Java's auth-api Signer,
+SignResult, AuthException and the null signer.
+]]
+module smithy.auth.signer
+
+const http = require("smithy.http")
+const {type Context} = require("smithy.schema")
+const {type Identity} = require("smithy.auth.identity")
+
+--- A signed request and its signature, as Smithy-Java's SignResult. The
+--- signature is "" when the signer makes none.
+export record SignResult
+    @readonly signedRequest: http.HttpRequest
+    @readonly signature: string = ""
+end
+
+--- Why a request could not be authenticated, as Smithy-Java's
+--- AuthException; message is a fixed text that holds no secret. Nupp
+--- returns it as a value.
+export record AuthException
+    @readonly message: string
+end
+
+--- Signs one request with one identity, as Smithy-Java's Signer. It returns
+--- a signed copy and never changes request.
+export interface Signer
+    sign: function(self: Signer, request: http.HttpRequest, identity: Identity, properties: Context): (SignResult?, AuthException?)
+end
+
+--- Returns the signer that signs nothing, as Smithy-Java's
+--- Signer.nullSigner: sign returns request itself with signature "", for
+--- any identity and properties, and never fails.
+--- @raises string "unimplemented"
+export function nullSigner(): Signer
+    error("unimplemented")
+end

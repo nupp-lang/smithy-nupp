@@ -1,0 +1,54 @@
+--[[
+smithy.auth.cache: CachingIdentityResolver, an identity resolver that keeps
+the identity another resolver returns until it nears its expiry, as
+Smithy-Java's CachingIdentityResolver. Calls are blocking, so a refresh runs
+on the call that needs it.
+]]
+module smithy.auth.cache
+
+const {type Context} = require("smithy.schema")
+const {type Identity, type IdentityResolver, type IdentityResult} = require("smithy.auth.identity")
+
+--- Caches the identity delegate returns, as Smithy-Java's
+--- CachingIdentityResolver. A cached identity with no expiry is kept until
+--- invalidate. One with an expiry is refreshed from the advisory refresh
+--- time on, and must be refreshed from the mandatory refresh time on. The
+--- advisory window is prefetchBuffer, or by default 5 minutes for a
+--- lifetime of at most 20 minutes, 15 for one under 90 and 60 otherwise;
+--- the mandatory window is mandatoryRefreshWindow, at most the advisory
+--- one. An advisory refresh that fails returns the cached identity. A
+--- mandatory refresh that fails returns the cached identity while it is
+--- unexpired, or expired when allowExpiredCredentials, and otherwise the
+--- failure. After a failure with a cached identity, no refresh runs for a
+--- delay drawn evenly from refreshBackoffMin to refreshBackoffMax seconds.
+--- Durations are seconds and clock returns epoch seconds; a nil clock
+--- reads the system time.
+export record CachingIdentityResolver is IdentityResolver
+    @private delegate: IdentityResolver
+    @private prefetchBuffer: number? = nil
+    @private mandatoryRefreshWindow: number = 60
+    @private allowExpiredCredentials: boolean = false
+    @private refreshBackoffMin: number = 300
+    @private refreshBackoffMax: number = 600
+    @private clock: (function(): number)? = nil
+
+    --- Returns delegate's identity type.
+    --- @raises string "unimplemented"
+    function identityType(self): string
+        error("unimplemented")
+    end
+
+    --- Returns the cached identity, or refreshes it from delegate with
+    --- requestProperties as the type's rules say.
+    --- @raises string "unimplemented"
+    function resolveIdentity(self, requestProperties: Context): IdentityResult
+        error("unimplemented")
+    end
+
+    --- Makes the next resolveIdentity refresh, when rejectedIdentity is
+    --- the cached identity; it does nothing otherwise.
+    --- @raises string "unimplemented"
+    function invalidate(self, rejectedIdentity: Identity): nil
+        error("unimplemented")
+    end
+end

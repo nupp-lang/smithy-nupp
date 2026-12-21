@@ -1,90 +1,38 @@
 --[[
-smithy.client.auth: the auth and identity contracts the client pipeline
-calls, as smithy-java's auth-api and client-auth-api: Identity,
-IdentityResult, IdentityResolver, Signer, SignResult, AuthException and
-AuthScheme, plus StaticIdentityResolver, the resolver smithy-java's
-IdentityResolver.of returns. It names no provider: smithy.aws implements
-SigV4 over these contracts.
+smithy.client.auth: how the pipeline picks the auth scheme of a call from
+the client's schemes and identity resolvers. The auth contracts themselves
+live in smithy.auth.
 ]]
 module smithy.client.auth
 
 const model = require("smithy.model")
-const http = require("smithy.http")
-const {type Context} = require("smithy.schema")
+const schema = require("smithy.schema")
+const {type AuthScheme, type IdentityResolver} = require("smithy.auth")
 
---- A resolved identity, such as AWS credentials, as smithy-java's Identity.
-export interface Identity
-end
+const NO_AUTH = model.ShapeId.parse("smithy.api#noAuth") as model.ShapeId
 
---- The outcome of one identity resolution, as smithy-java's
---- IdentityResult: an identity, or an error text that holds no secret.
-export record IdentityResult
-    @readonly identity: Identity? = nil
-    @readonly error: string? = nil
-end
-
---- Resolves an identity of one type, as smithy-java's IdentityResolver.
---- identityType names the type it returns, such as "aws.credentials";
---- Nupp has no class identity, so it is a text.
-export interface IdentityResolver
-    identityType: function(self: IdentityResolver): string
-    resolveIdentity: function(self: IdentityResolver, requestProperties: Context): IdentityResult
-end
-
---- The resolver smithy-java's IdentityResolver.of returns: one fixed
---- identity of one type. A test and configuration fixture, never a
---- credential source. Its fields are private, as smithy-java's are; the
---- type field is not named identityType, as smithy-java's is, since a
---- record field may not share a method's name (NUPP2118).
-export record StaticIdentityResolver is IdentityResolver
-    @private type: string
-    @private result: IdentityResult
-
-    --- Holds identity, of the type named identityType.
-    constructor(self, identityType: string, identity: Identity)
-        self.type = identityType
-        self.result = IdentityResult(identity = identity)
+--- The auth option a call uses, as Smithy-Java's default resolver orders
+--- them: the operation's effectiveAuthSchemes(), or smithy.api#noAuth when
+--- it has none. A scheme is usable when the client supports it and it finds
+--- a resolver. Returns whether an option is usable, then its scheme and
+--- resolver, both nil for smithy.api#noAuth.
+export function selectAuth(operation: schema.ApiOperation, schemes: {AuthScheme}, resolvers: {IdentityResolver}): (boolean, AuthScheme?, IdentityResolver?)
+    local options = operation:effectiveAuthSchemes()
+    if #options == 0 then
+        options = {NO_AUTH}
     end
-
-    --- Returns the identity type it was built with.
-    function identityType(self): string
-        return self.type
+    for _, id in ipairs(options) do
+        if id:tostring() == NO_AUTH:tostring() then
+            return true, nil, nil
+        end
+        for _, scheme in ipairs(schemes) do
+            if scheme:schemeId():tostring() == id:tostring() then
+                const resolver = scheme:identityResolver(resolvers)
+                if resolver ~= nil then
+                    return true, scheme, resolver
+                end
+            end
+        end
     end
-
-    --- Returns an IdentityResult of its identity; it reads no property.
-    function resolveIdentity(self, requestProperties: Context): IdentityResult
-        return self.result
-    end
-end
-
---- A signed request and its signature, as smithy-java's SignResult.
-export record SignResult
-    @readonly signedRequest: http.HttpRequest
-    @readonly signature: string
-end
-
---- Why a request could not be authenticated, as smithy-java's
---- AuthException; message is a fixed text that holds no secret. Nupp
---- returns it as a value.
-export record AuthException
-    @readonly message: string
-end
-
---- Signs one request with one identity, as smithy-java's Signer. It returns
---- a signed copy and never changes request.
-export interface Signer
-    sign: function(self: Signer, request: http.HttpRequest, identity: Identity, properties: Context): (SignResult?, AuthException?)
-end
-
---- One auth scheme a client supports, as smithy-java's AuthScheme.
-export interface AuthScheme
-    schemeId: function(self: AuthScheme): model.ShapeId
-    --- Returns the resolver of the identity type this scheme signs with
-    --- from resolvers, or nil.
-    identityResolver: function(self: AuthScheme, resolvers: {IdentityResolver}): IdentityResolver?
-    signer: function(self: AuthScheme): Signer
-    --- The scheme's signer properties, read from the client's context.
-    getSignerProperties: function(self: AuthScheme, context: Context): Context
-    --- The scheme's identity properties, read from the client's context.
-    getIdentityProperties: function(self: AuthScheme, context: Context): Context
+    return false, nil, nil
 end

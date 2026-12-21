@@ -1,0 +1,40 @@
+--[[
+smithy.auth: the auth and identity contracts that signers, auth schemes,
+credential sources and the client pipeline share, as Smithy-Java's auth-api
+and client-auth-api. It names no provider: the AWS schemes implement these
+contracts.
+]]
+module smithy.auth
+
+const identity = require("smithy.auth.identity")
+const signer = require("smithy.auth.signer")
+const scheme = require("smithy.auth.scheme")
+const cache = require("smithy.auth.cache")
+
+export type Identity = identity.Identity
+export type IdentityResult = identity.IdentityResult
+export const IdentityResult = identity.IdentityResult
+export type IdentityResolver = identity.IdentityResolver
+export type StaticIdentityResolver = identity.StaticIdentityResolver
+export const StaticIdentityResolver = identity.StaticIdentityResolver
+export const chainIdentityResolvers = identity.chainIdentityResolvers
+
+export type Signer = signer.Signer
+export type SignResult = signer.SignResult
+export const SignResult = signer.SignResult
+export type AuthException = signer.AuthException
+export const AuthException = signer.AuthException
+export const nullSigner = signer.nullSigner
+
+export type AuthScheme = scheme.AuthScheme
+export type AuthSchemeOption = scheme.AuthSchemeOption
+export const AuthSchemeOption = scheme.AuthSchemeOption
+export type AuthSchemeResolverParams = scheme.AuthSchemeResolverParams
+export const AuthSchemeResolverParams = scheme.AuthSchemeResolverParams
+export type AuthSchemeResolver = scheme.AuthSchemeResolver
+export const noAuthAuthScheme = scheme.noAuthAuthScheme
+export const defaultAuthSchemeResolver = scheme.defaultAuthSchemeResolver
+export const noAuthSchemeResolver = scheme.noAuthSchemeResolver
+
+export type CachingIdentityResolver = cache.CachingIdentityResolver
+export const CachingIdentityResolver = cache.CachingIdentityResolver

@@ -1,0 +1,75 @@
+--[[
+smithy.auth.scheme: auth schemes and how a call picks one, as Smithy-Java's
+client-auth-api scheme package: AuthScheme, AuthSchemeOption,
+AuthSchemeResolverParams, AuthSchemeResolver, the no-auth scheme and the
+two shared resolvers.
+]]
+module smithy.auth.scheme
+
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const {type Context} = require("smithy.schema")
+const {type IdentityResolver} = require("smithy.auth.identity")
+const {type Signer} = require("smithy.auth.signer")
+
+--- One auth scheme a client supports, as Smithy-Java's AuthScheme.
+export interface AuthScheme
+    schemeId: function(self: AuthScheme): model.ShapeId
+    --- Returns the resolver of the identity type this scheme signs with
+    --- from resolvers, or nil.
+    identityResolver: function(self: AuthScheme, resolvers: {IdentityResolver}): IdentityResolver?
+    signer: function(self: AuthScheme): Signer
+    --- The scheme's signer properties, read from the client's context.
+    getSignerProperties: function(self: AuthScheme, context: Context): Context
+    --- The scheme's identity properties, read from the client's context.
+    getIdentityProperties: function(self: AuthScheme, context: Context): Context
+end
+
+--- One auth scheme a call may use, with properties that override the
+--- scheme's own, as Smithy-Java's AuthSchemeOption. A nil override adds
+--- nothing.
+export record AuthSchemeOption
+    @readonly schemeId: model.ShapeId
+    @readonly identityPropertyOverrides: Context? = nil
+    @readonly signerPropertyOverrides: Context? = nil
+end
+
+--- What an auth scheme resolver reads, as Smithy-Java's
+--- AuthSchemeResolverParams: the protocol's shape ID, the operation and the
+--- call's context.
+export record AuthSchemeResolverParams
+    @readonly protocolId: model.ShapeId
+    @readonly operation: schema.ApiOperation
+    @readonly context: Context
+end
+
+--- Orders the auth schemes a call may use, most preferred first, as
+--- Smithy-Java's AuthSchemeResolver. The pipeline uses the first option
+--- whose scheme the client supports and whose resolver it finds.
+export interface AuthSchemeResolver
+    resolveAuthScheme: function(self: AuthSchemeResolver, params: AuthSchemeResolverParams): {AuthSchemeOption}
+end
+
+--- Returns the scheme of smithy.api#noAuth, as Smithy-Java's
+--- AuthScheme.noAuthAuthScheme: its resolver, for any resolvers, returns an
+--- empty identity of type "smithy.api#noAuth", its signer is nullSigner,
+--- and its property methods return an empty Context.
+--- @raises string "unimplemented"
+export function noAuthAuthScheme(): AuthScheme
+    error("unimplemented")
+end
+
+--- Returns the resolver Smithy-Java's AuthSchemeResolver.DEFAULT is: one
+--- option per ID of the operation's effectiveAuthSchemes, in that order,
+--- with no overrides; an operation with none gets no option.
+--- @raises string "unimplemented"
+export function defaultAuthSchemeResolver(): AuthSchemeResolver
+    error("unimplemented")
+end
+
+--- Returns the resolver Smithy-Java's AuthSchemeResolver.NO_AUTH is: the one
+--- option smithy.api#noAuth, for any params.
+--- @raises string "unimplemented"
+export function noAuthSchemeResolver(): AuthSchemeResolver
+    error("unimplemented")
+end

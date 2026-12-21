@@ -1,15 +1,20 @@
 local test = require("assert")
 const client = require("smithy.client")
+const auth = require("smithy.auth")
 const schema = require("smithy.schema")
 local suite = {}
 
-local record FixedIdentity is client.Identity
+local record FixedIdentity is auth.Identity
     @readonly name: string
+
+    function expirationTime(self): number?
+        return nil
+    end
 end
 
 function suite.staticIdentityResolverReturnsItsIdentityAndType(): nil
     const identity = FixedIdentity(name = "fixture")
-    const resolver = client.StaticIdentityResolver("aws.credentials", identity)
+    const resolver = auth.StaticIdentityResolver("aws.credentials", identity)
     test.eq(resolver:identityType(), "aws.credentials")
     const result = resolver:resolveIdentity(schema.Context.create())
     test.eq(result.identity, identity)

@@ -1,0 +1,30 @@
+{
+  "formatVersion": 1,
+  "package": "smithy.auth",
+  "exports": [
+    { "name": "AuthException", "signature": "const = signer.AuthException" },
+    { "name": "AuthException", "signature": "type = record { @readonly message: string }" },
+    { "name": "AuthScheme", "signature": "type = record { schemeId: function(self: AuthScheme): model.ShapeId; identityResolver: function(self: AuthScheme, resolvers: {IdentityResolver}): IdentityResolver?; signer: function(self: AuthScheme): Signer; getSignerProperties: function(self: AuthScheme, context: Context): Context; getIdentityProperties: function(self: AuthScheme, context: Context): Context }" },
+    { "name": "AuthSchemeOption", "signature": "const = scheme.AuthSchemeOption" },
+    { "name": "AuthSchemeOption", "signature": "type = record { @readonly schemeId: model.ShapeId; @readonly identityPropertyOverrides: Context? = nil; @readonly signerPropertyOverrides: Context? = nil }" },
+    { "name": "AuthSchemeResolver", "signature": "type = record { resolveAuthScheme: function(self: AuthSchemeResolver, params: AuthSchemeResolverParams): {AuthSchemeOption} }" },
+    { "name": "AuthSchemeResolverParams", "signature": "const = scheme.AuthSchemeResolverParams" },
+    { "name": "AuthSchemeResolverParams", "signature": "type = record { @readonly protocolId: model.ShapeId; @readonly operation: schema.ApiOperation; @readonly context: Context }" },
+    { "name": "CachingIdentityResolver", "signature": "const = cache.CachingIdentityResolver" },
+    { "name": "CachingIdentityResolver", "signature": "type = record { @private delegate: IdentityResolver; @private prefetchBuffer: number? = nil; @private mandatoryRefreshWindow: number = 60; @private allowExpiredCredentials: boolean = false; @private refreshBackoffMin: number = 300; @private refreshBackoffMax: number = 600; @private clock: (function(): number)? = nil; function identityType(self): string; function resolveIdentity(self, requestProperties: Context): IdentityResult; function invalidate(self, rejectedIdentity: Identity): nil }" },
+    { "name": "Identity", "signature": "type = record { expirationTime: function(self: Identity): number? }" },
+    { "name": "IdentityResolver", "signature": "type = record { identityType: function(self: IdentityResolver): string; resolveIdentity: function(self: IdentityResolver, requestProperties: Context): IdentityResult; invalidate: function(self: IdentityResolver, rejectedIdentity: Identity): nil }" },
+    { "name": "IdentityResult", "signature": "const = identity.IdentityResult" },
+    { "name": "IdentityResult", "signature": "type = record { @readonly identity: Identity? = nil; @readonly error: string? = nil; @readonly resolver: string? = nil }" },
+    { "name": "SignResult", "signature": "const = signer.SignResult" },
+    { "name": "SignResult", "signature": "type = record { @readonly signedRequest: http.HttpRequest; @readonly signature: string = \"\" }" },
+    { "name": "Signer", "signature": "type = record { sign: function(self: Signer, request: http.HttpRequest, identity: Identity, properties: Context): (SignResult?, AuthException?) }" },
+    { "name": "StaticIdentityResolver", "signature": "const = identity.StaticIdentityResolver" },
+    { "name": "StaticIdentityResolver", "signature": "type = record { @private type: string; @private result: IdentityResult; function identityType(self): string; function resolveIdentity(self, requestProperties: Context): IdentityResult; function invalidate(self, rejectedIdentity: Identity): nil }" },
+    { "name": "chainIdentityResolvers", "signature": "const = identity.chainIdentityResolvers" },
+    { "name": "defaultAuthSchemeResolver", "signature": "const = scheme.defaultAuthSchemeResolver" },
+    { "name": "noAuthAuthScheme", "signature": "const = scheme.noAuthAuthScheme" },
+    { "name": "noAuthSchemeResolver", "signature": "const = scheme.noAuthSchemeResolver" },
+    { "name": "nullSigner", "signature": "const = signer.nullSigner" }
+  ]
+}
