@@ -146,13 +146,13 @@ graph TD
 
 ## Tasks
 - [ ] `smithy-nupp-rewrite-core-model-parts` Fill the model stubs (**PARALLEL**) (**PHASE**)
-  - [ ] `smithy-nupp-rewrite-core-model-nodes` Implement nodes behind their stub
+  - [x] `smithy-nupp-rewrite-core-model-nodes` Implement nodes behind their stub
     - Implements: M1.1, AR1.1, §D1
     - Replaces every stub body in `packages/smithy-model/src/smithy/model/node.nupp`, keeping each stub signature.
     - Uses: `smithy.model`
     - `modeltest/nodeKinds` proves the cases of D1 and the round-trip property; the pre-ready checks pass.
     - Rollback: revert the PR; the stubs stay and still build.
-  - [ ] `smithy-nupp-rewrite-core-model-knowledge` Implement the knowledge cache and the operation index
+  - [x] `smithy-nupp-rewrite-core-model-knowledge` Implement the knowledge cache and the operation index
     - Implements: M1.2, AR1.1, §D2, §D3
     - Replaces every stub body in `packages/smithy-model/src/smithy/model/knowledgeindex.nupp`, keeping each stub signature.
     - Uses: `smithy.model`

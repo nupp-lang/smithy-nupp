@@ -23,7 +23,7 @@
     { "name": "Node", "signature": "type = record { @readonly nodeType: NodeType; @private value: any; function from(value: any): (Node?, string?); function toValue(self): any; function member(self, name: string): Node?; function memberNames(self): {string}; function elements(self): {Node}; function stringValue(self): string?; function numberValue(self): number?; function booleanValue(self): boolean?; function isNull(self): boolean }" },
     { "name": "NodeType", "signature": "type = \"object\" | \"array\" | \"string\" | \"number\" | \"boolean\" | \"null\"" },
     { "name": "OperationIndex", "signature": "const = knowledgeindex.OperationIndex" },
-    { "name": "OperationIndex", "signature": "type = record { function of(model: Model): OperationIndex; function inputShape(self, operation: ShapeId): Shape?; function outputShape(self, operation: ShapeId): Shape?; function errors(self, operation: ShapeId, service: ShapeId?): {Shape} }" },
+    { "name": "OperationIndex", "signature": "type = record { @private source: Model; function of(model: Model): OperationIndex; function inputShape(self, operation: ShapeId): Shape?; function outputShape(self, operation: ShapeId): Shape?; function errors(self, operation: ShapeId, service: ShapeId?): {Shape} }" },
     { "name": "Severity", "signature": "type = \"SUPPRESSED\" | \"NOTE\" | \"WARNING\" | \"DANGER\" | \"ERROR\"" },
     { "name": "Shape", "signature": "const = shape.Shape" },
     { "name": "Shape", "signature": "type = record { @readonly id: ShapeId; @readonly kind: ShapeKind; @readonly traits: TraitMap; @readonly members: {Member}; @readonly mixins: {ShapeId}; @readonly properties: {[string]: any}; @readonly raw: any? }" },
