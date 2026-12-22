@@ -141,9 +141,9 @@ jobs:
       - name: Run every fuzz target
         working-directory: smithy-nupp
         env:
-          FUZZ: ${{ inputs.fuzz || 'long' }}
+          MODE: ${{ inputs.fuzz || 'long' }}
           NUPP_HOME: ${{ github.workspace }}
-        run: sh scripts/fuzz.sh rewrite/check.json
+        run: sh scripts/fuzz.sh rewrite/check.json --mode "$MODE"
 
   mutation:
     # Nightly only: a checkpoint run, fuzz=checkpoint, skips it.

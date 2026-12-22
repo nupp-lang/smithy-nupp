@@ -20,7 +20,7 @@ tree() {
 }
 
 run() {
-    if FUZZ=$2 sh "$ROOT/scripts/fuzz.sh" rewrite/check.json --root "$1" > "$1/out.txt" 2>&1; then
+    if sh "$ROOT/scripts/fuzz.sh" rewrite/check.json --mode "$2" --root "$1" > "$1/out.txt" 2>&1; then
         echo 0
     else
         echo $?
