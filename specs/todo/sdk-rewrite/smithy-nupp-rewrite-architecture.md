@@ -707,7 +707,7 @@ graph TD
     - Uses: `smithy.model`, `smithy.http`
     - The spec designs schemas, values, the typed context, errors and the retry contract, and the PR lands their stubs, which build.
 - [ ] `smithy-nupp-rewrite-design-band-3` Write the contract, endpoint, bindings and server-protocol specs on the schema stubs (**PARALLEL**) (**PHASE**)
-  - [ ] `smithy-nupp-rewrite-design-contracts` Write the auth contracts design spec and its stubs
+  - [x] `smithy-nupp-rewrite-design-contracts` Write the auth contracts design spec and its stubs
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-contracts.md`
     - Implements: AR3.2, AR2.2
     - Adds: `smithy.auth`, `packages/smithy-auth/`, `scripts/depcheck/rules/smithy-auth.txt`
@@ -715,7 +715,7 @@ graph TD
     - Door: one-way: the identity, resolver, signer and auth scheme contracts become public API that signers, schemes and generated clients import, and cannot change inside a major version.
     - Uses: `smithy.schema`, `smithy.model`, `smithy.http`
     - The spec designs the identity, resolver, signer, auth scheme and identity cache contracts, and the PR lands their stubs, which build.
-  - [ ] `smithy-nupp-rewrite-design-endpoints` Write the endpoints design spec and its stubs
+  - [x] `smithy-nupp-rewrite-design-endpoints` Write the endpoints design spec and its stubs
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-endpoints.md`
     - Implements: AR5.1, AR5.2
     - Adds: `smithy.endpoints`, `packages/smithy-endpoints/`, `scripts/depcheck/rules/smithy-endpoints.txt`
@@ -723,7 +723,7 @@ graph TD
     - Door: one-way: the endpoint resolver contract and the function library become public API that clients and providers import, and cannot change inside a major version.
     - Uses: `smithy.model`, `smithy.schema`, `smithy.http`
     - The spec pins the endpoint design page's test cases under its contracts, names the endpoint test suites and the differential test, and the PR lands the stubs, which build.
-  - [ ] `smithy-nupp-rewrite-design-bindings` Write the HTTP bindings design spec and its stubs
+  - [x] `smithy-nupp-rewrite-design-bindings` Write the HTTP bindings design spec and its stubs
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-bindings.md`
     - Implements: AR4.1
     - Adds: `smithy.binding`, `packages/smithy-binding/`, `scripts/depcheck/rules/smithy-binding.txt`
@@ -731,7 +731,7 @@ graph TD
     - Door: one-way: the HTTP binding extensions and wrapper serde become public API that protocols import, and the codec contract moves into `smithy.schema`, and cannot change inside a major version.
     - Uses: `smithy.model`, `smithy.schema`, `smithy.http`
     - The spec designs the two schema extensions and the wrapper serde, and the PR lands their stubs, which build; `smithy.schema` exports `Codec`, `MessageSerializer`, `MessageDeserializer` and `SerdeError`, no other package exports them, and the landed tests of every package the `Changes` bullet names pass; `httpbinding.nupp` imports only its `## Levels` row, and `scripts/depcheck/rules/smithy-binding.txt` lists that row, the landed imports of `protocol.nupp` until `smithy-nupp-rewrite-build-protocols-binding` moves it, and a `tests:` line for the binding tests' JSON codec, as Smithy-Java's `http-binding` has a test-only `json-codec` dependency.
-  - [ ] `smithy-nupp-rewrite-design-server-protocol` Write the server-protocol design spec and its stubs
+  - [x] `smithy-nupp-rewrite-design-server-protocol` Write the server-protocol design spec and its stubs
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-server-protocol.md`
     - Implements: AR10.1, AR2.2
     - Adds: `smithy.serverprotocol`, `packages/smithy-serverprotocol/`, `scripts/depcheck/rules/smithy-serverprotocol.txt`
