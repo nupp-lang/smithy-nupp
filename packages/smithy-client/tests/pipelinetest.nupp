@@ -79,7 +79,7 @@ local record TestProtocol is client.ClientProtocol
     @readonly outcome: string = "ok"
     @readonly errorSchema: schema.Schema? = nil
 
-    function payloadCodec(self): codec.Codec
+    function payloadCodec(self): schema.Codec
         return codec.JsonCodec.new(codec.JsonSettings())
     end
 

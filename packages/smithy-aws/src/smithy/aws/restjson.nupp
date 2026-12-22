@@ -7,7 +7,7 @@ X-Amzn-Errortype header extractor.
 module smithy.aws.restjson
 
 const model = require("smithy.model")
-const {type Codec} = require("smithy.codec")
+const {type Codec} = require("smithy.schema")
 const {HttpErrorDeserializer, AmznErrorHeaderExtractor} = require("smithy.client.http")
 const {type HttpErrorDeserializer} = require("smithy.client.http")
 const {HttpBindingErrorFactory} = require("smithy.binding.protocol")

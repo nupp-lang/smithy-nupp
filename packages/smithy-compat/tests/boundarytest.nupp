@@ -52,7 +52,7 @@ function suite.forbidsTheCodecFromNamingHttpEndpointsClientOrBinding(): nil
     for _, violation in ipairs(violations) do
         test.eq(violation.package, "smithy.codec")
         test.eq(violation.file, "packages/smithy-codec/src/smithy/codec/init.nupp")
-        test.contains(violation.reason, "smithy.codec holds only the codec contracts")
+        test.contains(violation.reason, "smithy.codec holds the body codecs")
         imported[#imported + 1] = violation.imported
     end
     test.eq(table.concat(imported, ","), "smithy.binding,smithy.client.http,smithy.endpoints,smithy.http")

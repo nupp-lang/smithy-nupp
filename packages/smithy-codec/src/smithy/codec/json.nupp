@@ -8,8 +8,8 @@ number in the message, so every digit is kept.
 module smithy.codec.json
 
 const schema = require("smithy.schema")
-const {SerdeError} = require("smithy.codec.codec")
-const {type SerdeError, type Codec, type MessageSerializer, type MessageDeserializer} = require("smithy.codec.codec")
+const {SerdeError} = require("smithy.schema")
+const {type SerdeError, type Codec, type MessageSerializer, type MessageDeserializer} = require("smithy.schema")
 const {type JsonSettings} = require("smithy.codec.jsonsettings")
 
 const NULL = serde.json.NULL

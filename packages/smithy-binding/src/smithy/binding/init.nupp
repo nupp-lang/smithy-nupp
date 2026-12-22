@@ -9,6 +9,7 @@ module smithy.binding
 
 const httpbinding = require("smithy.binding.httpbinding")
 const protocol = require("smithy.binding.protocol")
+const extensions = require("smithy.binding.extensions")
 
 export type HttpBinding = httpbinding.HttpBinding
 export const HttpBinding = httpbinding.HttpBinding
@@ -17,3 +18,9 @@ export type ResponseDeserializer = httpbinding.ResponseDeserializer
 export type HttpBindingClientProtocol = protocol.HttpBindingClientProtocol
 export type HttpBindingErrorFactory = protocol.HttpBindingErrorFactory
 export const HttpBindingErrorFactory = protocol.HttpBindingErrorFactory
+export type MemberRoute = extensions.MemberRoute
+export const MemberRoute = extensions.MemberRoute
+export type OperationBinding = extensions.OperationBinding
+export const OperationBinding = extensions.OperationBinding
+export const memberRoute = extensions.memberRoute
+export const operationBinding = extensions.operationBinding

@@ -1,0 +1,12 @@
+# smithy.binding: the rewrite packages it may import, one per line, from the
+# architecture's ## Levels table. smithy.client and smithy.endpoints are the
+# landed imports of protocol.nupp, the client protocol part, until it moves
+# to smithy.clientbinding. A "tests:" line names an import only the tests
+# make: the JSON codec, as Smithy-Java's http-binding has a test-only
+# json-codec dependency.
+smithy.http
+smithy.model
+smithy.schema
+smithy.client
+smithy.endpoints
+tests: smithy.codec

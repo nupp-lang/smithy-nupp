@@ -2,7 +2,7 @@
 smithy.client: the client runtime. So far it holds the protocol contracts
 of smithy-java's client-core (smithy.client.protocol) and client-http
 (smithy.client.http). It imports smithy.model, smithy.schema, smithy.http,
-smithy.endpoints and smithy.codec, never smithy.binding, smithy.dynamic or
+smithy.auth and smithy.endpoints, never smithy.binding, smithy.dynamic or
 smithy.aws.
 ]]
 module smithy.client

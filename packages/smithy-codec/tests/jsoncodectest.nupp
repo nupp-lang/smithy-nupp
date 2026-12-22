@@ -214,7 +214,7 @@ readplain = function(d: schema.ShapeDeserializer, target: schema.Schema): any
     return d:readString(target)
 end
 
-local function serialize(json: codec.Codec, value: schema.Document): (string, codec.SerdeError?)
+local function serialize(json: schema.Codec, value: schema.Document): (string, schema.SerdeError?)
     const serializer = json:createSerializer()
     value:serializeContents(serializer)
     return serializer:output(), serializer:failure()
@@ -416,7 +416,7 @@ function suite.testCodecNeverSeesHttpLocations(): nil
     const text = serialize(JSON, schema.Document.ofStruct(scalars, body))
     test.eq(text, `{"stringValue":"string"}`)
     -- No smithy.codec source imports a binding, HTTP, transport or client module.
-    for _, file in ipairs({"init", "codec", "json"}) do
+    for _, file in ipairs({"init", "json", "jsonsettings"}) do
         const source = read(`src/smithy/codec/${file}.nupp`)
         for _, forbidden in ipairs({"smithy.binding", "smithy.http", "smithy.transport", "smithy.client"}) do
             test.eq(source:find(`require("${forbidden}`, 1, true), nil, `${file} imports ${forbidden}`)

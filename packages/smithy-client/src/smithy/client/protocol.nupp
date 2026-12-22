@@ -11,7 +11,7 @@ const model = require("smithy.model")
 const schema = require("smithy.schema")
 const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
-const {type Codec, type SerdeError} = require("smithy.codec")
+const {type Codec, type SerdeError} = require("smithy.schema")
 
 --- A client-side serialization or response-parsing failure, with the member
 --- path and never the value. ClientPipeline maps it to category protocol.

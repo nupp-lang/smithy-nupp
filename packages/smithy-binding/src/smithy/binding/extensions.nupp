@@ -1,0 +1,54 @@
+--[[
+smithy.binding.extensions: the two schema extensions of HTTP binding, as
+Smithy-Java's HttpBindingSchemaExtensions: where a member goes in an HTTP
+message, and how an operation's smithy.api#http trait binds its request and
+response. Each is derived from a schema's traits on first use and published
+once on the schema, so the request serializer, the response deserializer and
+the server direction read one route per member.
+]]
+module smithy.binding.extensions
+
+const schema = require("smithy.schema")
+
+--- Where one member goes in an HTTP message, as Smithy-Java's
+--- MemberBinding. kind is the binding trait the member carries, or "body"
+--- for a member with none. wireName is the header name, query key or label
+--- name the trait gives, or the member name for "body" and "payload".
+--- isList is true for a list target, whose values a header joins with ", "
+--- and a query repeats. timestampFormat is the member's
+--- smithy.api#timestampFormat, or nil for the location's default.
+export record MemberRoute
+    @readonly kind: "header" | "query" | "label" | "payload" | "body" | "status" | "prefixHeaders" | "queryParams"
+    @readonly wireName: string
+    @readonly isList: boolean = false
+    @readonly hasMediaType: boolean = false
+    @readonly timestampFormat: string? = nil
+end
+
+--- How an operation's smithy.api#http trait binds it, as Smithy-Java's
+--- OperationBinding: the method, the URI pattern's path, the literal query
+--- of the pattern as key and value pairs in their written order, and the
+--- status of a success response, the trait's code or 200.
+export record OperationBinding
+    @readonly method: string
+    @readonly path: string
+    @readonly queryLiterals: {{string}}
+    @readonly defaultStatus: integer
+end
+
+--- Returns the route of member, from its binding traits and its target. A
+--- member of a structure with smithy.api#httpPayload and other bound members
+--- is still routed one at a time. Returns nil and a fixed text when member
+--- isn't a member schema.
+--- @raises string "unimplemented"
+export function memberRoute(member: schema.Schema): (MemberRoute?, string?)
+    error("unimplemented")
+end
+
+--- Returns the binding of operation, from its smithy.api#http trait.
+--- Returns nil and a fixed text when operation has no smithy.api#http trait
+--- or its URI pattern doesn't parse.
+--- @raises string "unimplemented"
+export function operationBinding(operation: schema.Schema): (OperationBinding?, string?)
+    error("unimplemented")
+end
