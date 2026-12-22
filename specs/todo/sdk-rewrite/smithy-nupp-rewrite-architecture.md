@@ -740,32 +740,32 @@ graph TD
     - The spec designs the contract, its error rule and its growth by addition only, says that no service framework is built, and the PR lands the stubs, which build.
 - [ ] `smithy-nupp-rewrite-level-0-1` Build levels 0 and 1 (**PHASE**)
   - [ ] `smithy-nupp-rewrite-designs-0-1` Design levels 0 and 1 (**PARALLEL**)
-    - [ ] `smithy-nupp-rewrite-design-foundation` Write the foundation design note
+    - [x] `smithy-nupp-rewrite-design-foundation` Write the foundation design note
       - Implements: AR11.1, AR11.2
       - Adds: `rewrite/design/foundation.md`
       - Uses: none
       - The note, which has what the stage guide requires of a design spec but its tasks, designs the build configuration, dependency check, oracle runner with its pass lists, vectors, benchmark module, mutation script, nightly workflow and the coherence configuration.
-    - [ ] `smithy-nupp-rewrite-design-telemetry` Write the telemetry design note and its stubs
+    - [x] `smithy-nupp-rewrite-design-telemetry` Write the telemetry design note and its stubs
       - Implements: AR12.3
       - Adds: `rewrite/design/telemetry.md`, `smithy.telemetry`, `packages/smithy-telemetry/`, `scripts/depcheck/rules/smithy-telemetry.txt`
       - Door: one-way: `InternalLogger` and the telemetry attribute rules become public API that the client and applications import, and cannot change inside a major version.
       - Uses: none
       - The note designs the logger, the attribute rules, and metrics and tracing as client interceptors, and the commit lands their stubs, which build, with the package listed after `smithy-retry` in `scripts/bootstrap.sh`, `scripts/check-all.sh` and `scripts/test-bootstrap.sh`.
   - [ ] `smithy-nupp-rewrite-code-0-1` Build the designed packages (**PARALLEL**)
-    - [ ] `smithy-nupp-rewrite-design-foundation-code` Build the foundation design's tooling
+    - [x] `smithy-nupp-rewrite-design-foundation-code` Build the foundation design's tooling
       - Implements: AR11.1
       - Adds: `smithy.compat`, `packages/smithy-compat/`, `scripts/depcheck/rules/smithy-compat.txt`
       - Changes `scripts/depcheck/run.sh`, `scripts/depcheck/`, `scripts/mutation.sh`, `scripts/test-depcheck.sh`, `packages/smithy-compat/tests/depchecktest.nupp` and `rewrite/check.json`: the dependency check's command and script, its rules folder with the rules files the check needs today for `smithy-client`, `smithy-aws` and `smithy-conformance`, which their row tasks own, its tests, the mutation script and the commit hook's `depcheck` step.
       - Door: one-way: the compatibility checks' exports become public API that tests and tools import, and cannot change inside a major version.
       - Uses: none
       - The dependency check fails a real import that the levels table does not name, with a test for each side pair (`depchecktest/sidePairs`), and a generator or a third-party module in the minimum install (`depchecktest/minimumInstall`), and the mutation script runs on code lines; it reads each package's `src` against its `## Levels` row and rules file, and its `tests` against those and the rules file's `tests:` lines, which name imports only the tests make, such as a JSON codec.
-    - [ ] `smithy-nupp-rewrite-design-telemetry-code` Build the telemetry design's package
+    - [x] `smithy-nupp-rewrite-design-telemetry-code` Build the telemetry design's package
       - Implements: AR12.3
       - Changes `packages/smithy-telemetry/src/` and `packages/smithy-telemetry/tests/`
       - Uses: `smithy.telemetry`
       - Every stub of the telemetry note has its body, and tests prove the attribute allow list and that a failing sink changes no call result.
   - [ ] `smithy-nupp-rewrite-builds-0-1` Build the rows of levels 0 and 1 (**PARALLEL**)
-    - [ ] `smithy-nupp-rewrite-build-retries` Build the standard and adaptive retry strategies
+    - [x] `smithy-nupp-rewrite-build-retries` Build the standard and adaptive retry strategies
       - Implements: AR7.3
       - Changes `packages/smithy-retry/src/smithy/retry/init.nupp`, `packages/smithy-retry/surface.json` and `packages/smithy-retry/tests/strategiestest.nupp`: the strategies sit beside the contract.
       - Depends on spec: `smithy-nupp-rewrite-design-core-schema`
