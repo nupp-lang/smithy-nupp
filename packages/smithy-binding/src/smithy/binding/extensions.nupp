@@ -17,7 +17,7 @@ const schema = require("smithy.schema")
 --- isList is true for a list target, whose values a header joins with ", "
 --- and a query repeats. timestampFormat is the member's
 --- smithy.api#timestampFormat, or nil for the location's default.
-export record MemberRoute
+export record MemberBinding
     @readonly kind: "header" | "query" | "label" | "payload" | "body" | "status" | "prefixHeaders" | "queryParams"
     @readonly wireName: string
     @readonly isList: boolean = false
@@ -41,7 +41,7 @@ end
 --- is still routed one at a time. Returns nil and a fixed text when member
 --- isn't a member schema.
 --- @raises string "unimplemented"
-export function memberRoute(member: schema.Schema): (MemberRoute?, string?)
+export function memberBinding(member: schema.Schema): (MemberBinding?, string?)
     error("unimplemented")
 end
 

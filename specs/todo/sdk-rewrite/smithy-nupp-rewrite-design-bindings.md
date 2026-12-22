@@ -14,7 +14,7 @@ The two schema extensions of HTTP binding and the request serializer and respons
 ## Scope
 This design owns the `http-bindings-schema-extensions` area of the architecture's `## Major component contracts`, the `HTTP bindings` row of `## Components` and the Smithy-Java reference mapping for `http/http-binding/src/main/java/software/amazon/smithy/java/http/binding/HttpBinding.java`. Its package is `smithy.binding` at level 2, which imports `smithy.http`, `smithy.model` and `smithy.schema`. It builds on the `smithy.schema` stubs of `smithy-nupp-rewrite-design-core-schema`, whose revision gives `smithy.schema` the codec contract, and the HTTP messages of `smithy-nupp-rewrite-design-http`, and redefines none of their symbols.
 
-It audits the landed `smithy.binding`. It keeps `HttpBinding`, `RequestSerializer` and `ResponseDeserializer` and what they route. It changes `RequestSerializer.endpoint` to take the endpoint's URI text, and their failures from the client's `ProtocolError` to `SerdeError`, which the client protocol part maps back. It moves `Codec`, `MessageSerializer`, `MessageDeserializer` and `SerdeError` from `smithy.codec` into `smithy.schema`, with every importer. It adds the two extensions, `memberRoute` and `operationBinding`.
+It audits the landed `smithy.binding`. It keeps `HttpBinding`, `RequestSerializer` and `ResponseDeserializer` and what they route. It changes `RequestSerializer.endpoint` to take the endpoint's URI text, and their failures from the client's `ProtocolError` to `SerdeError`, which the client protocol part maps back. It moves `Codec`, `MessageSerializer`, `MessageDeserializer` and `SerdeError` from `smithy.codec` into `smithy.schema`, with every importer. It adds the two extensions, `memberBinding` and `operationBinding`.
 
 Out of scope: a plan type over the two extensions, or a third, combined extension, which the architecture's contract row rules out; Smithy-Java's per-structure `StructBindings` cache, which the build keeps internal.
 
@@ -38,7 +38,7 @@ Package: `smithy.binding` at `packages/smithy-binding/`. These changes land in t
 ## Symbols and signatures
 The stubs give every signature; this section says what they can't.
 
-- `MemberRoute` and `memberRoute` (`extensions.nupp`): Smithy-Java's `MemberBinding` record and its lookup, as the member route extension. `kind` is Smithy-Java's `Binding` values, written as a string union.
+- `MemberBinding` and `memberBinding` (`extensions.nupp`): Smithy-Java's `MemberBinding` record and its lookup: the member route extension the architecture names. `kind` is Smithy-Java's `Binding` values, written as a string union.
 - `OperationBinding` and `operationBinding` (`extensions.nupp`): Smithy-Java's `OperationBinding` record and its lookup, as the operation binding extension. It holds the method and path where Smithy-Java holds the `HttpTrait`.
 - Smithy-Java keeps one `SchemaExtensionKey` with three record kinds, `MemberBinding`, `StructBindings` and `OperationBinding`, in an `@SmithyInternalApi` class. Here the two kinds the server direction reads, from another package, are public, each with its own key, as AR4.1 gives HTTP binding two extensions. The keys stay inside the module, and the functions are the way to read them. The structure kind is a cache of member routes, so it stays internal.
 - `HttpBinding`, `RequestSerializer` and `ResponseDeserializer` (`httpbinding.nupp`): Smithy-Java's types of the same names, landed. `RequestSerializer.endpoint` takes the endpoint's URI text, as Smithy-Java's takes a `SmithyUri`. `serializeRequest` and `deserialize` return a `SerdeError`, as Smithy-Java's raise core's `SerializationException`. Its `path` is the member's name for a member's failure, the codec's path for a body that doesn't parse, and empty for any other failure. Its `reason` is a fixed text.
@@ -46,7 +46,7 @@ The stubs give every signature; this section says what they can't.
 
 ## Contracts
 ### D1: Member routes
-`memberRoute` reads a member's binding traits and target. These cases pin each kind.
+`memberBinding` reads a member's binding traits and target. These cases pin each kind.
 
 | Input | Expected |
 | --- | --- |
@@ -61,7 +61,7 @@ The stubs give every signature; this section says what they can't.
 | A member with no binding trait named `name` | kind `body`, wireName `name` |
 | A timestamp header with `smithy.api#timestampFormat` `"epoch-seconds"` | timestampFormat `epoch-seconds` |
 | A schema that is not a member | nil and a fixed text |
-| `memberRoute` of one member, twice | The same value, derived once |
+| `memberBinding` of one member, twice | The same value, derived once |
 
 ### D2: Operation bindings
 `operationBinding` reads the operation's `smithy.api#http` trait.
@@ -101,11 +101,11 @@ An extension value is immutable and published once on its schema; a schema is sh
 
 ## Integration
 - `smithy-nupp-rewrite-build-protocols-binding` moves `HttpBindingClientProtocol` and `HttpBindingErrorFactory` into `smithy.clientbinding` and builds the client protocol base on these types.
-- `smithy-nupp-rewrite-build-server-protocols-base` builds the server direction internally on `memberRoute` and `operationBinding`.
+- `smithy-nupp-rewrite-build-server-protocols-base` builds the server direction internally on `memberBinding` and `operationBinding`.
 - `smithy-nupp-rewrite-build-codecs-json` builds the JSON codec on the codec contract in `smithy.schema`.
 
 ## Tests
-- `extensionstest/memberRoutes`: the cases of D1, in `packages/smithy-binding/tests/extensionstest.nupp`.
+- `extensionstest/memberBindings`: the cases of D1, in `packages/smithy-binding/tests/extensionstest.nupp`.
 - `extensionstest/operationBindings`: the cases of D2.
 - `extensionstest/roundTrip`: a seeded round trip property test over generated inputs of a test model with a label, a query, headers and a body member, seeded with `-0`, `NaN`, infinity, negative infinity, the largest and smallest value of each number type and a union nested in a union of the same schema: each request the serializer writes reads back through the routes to an equal input.
 - `httpbindingtest/*`: the landed tests, with the D3 cases, in `packages/smithy-binding/tests/httpbindingtest.nupp`.
@@ -155,5 +155,5 @@ graph TD
     - Changes `packages/smithy-binding/src/smithy/binding/httpbinding.nupp`: the serializer and deserializer read each member's route and the operation's binding through the extensions.
     - Uses: `smithy.binding`, `smithy.schema`, `smithy.model`, `smithy.http`, `JsonCodec` in `packages/smithy-codec/src/smithy/codec/json.nupp`
     - Adds `packages/smithy-binding/tests/extensionstest.nupp`.
-    - `extensionstest/memberRoutes`, `extensionstest/operationBindings` and `extensionstest/roundTrip` prove D1 and D2; the landed `httpbindingtest` and `jsoncodectest` prove D3 and D4 and keep passing; the modeled operation host SEP's cases are on the pass list and pass; the pre-ready checks pass.
+    - `extensionstest/memberBindings`, `extensionstest/operationBindings` and `extensionstest/roundTrip` prove D1 and D2; the landed `httpbindingtest` and `jsoncodectest` prove D3 and D4 and keep passing; the modeled operation host SEP's cases are on the pass list and pass; the pre-ready checks pass.
     - Rollback: revert the PR; the stubs stay and still build, and the serializer keeps its landed routes.
