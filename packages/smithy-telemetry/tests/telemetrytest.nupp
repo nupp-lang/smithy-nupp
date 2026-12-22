@@ -99,6 +99,11 @@ function suite.attributesKeepOnlyTheAllowList(): nil
     test.eq(telemetry.allowedAttributes({operation = string.rep("x", 129)}).operation, nil)
     test.eq(telemetry.allowedAttributes({service = {"Slice"}}).service, nil)
     test.eq(telemetry.allowedAttributes({attempt = 1.5}).attempt, nil)
+    -- A raising __pairs is never called.
+    const guarded = setmetatable({service = "Slice"}, {__pairs = function(): any
+        error("pairs is broken")
+    end})
+    test.eq(telemetry.allowedAttributes(guarded).service, "Slice")
 end
 
 return suite

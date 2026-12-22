@@ -230,6 +230,19 @@ function suite.theRateLimiterMatchesSmithyJavasTable(): nil
     near(bucket.fillRate, 2.418937, 0.0001, "fill rate at 10")
 end
 
+-- After a throttle measuring 0.008 requests a second the rate is under 1,
+-- so the bucket holds MIN_CAPACITY, 1 permit: 100 s later the first permit
+-- is free and the second waits (1 - 0) / 0.5 = 2 s.
+function suite.theBucketHoldsAtLeastOnePermit(): nil
+    local now = 100.0
+    const bucket = ratelimiter.RateLimiterTokenBucket(clock = function(): number return now end)
+    bucket:updateRateAfterThrottling()
+    near(bucket.maxCapacity, 1.0, 0.000001, "max capacity")
+    now = 200.0
+    near(bucket:acquirePermit(), 0.0, 0.000001, "first permit")
+    near(bucket:acquirePermit(), 2.0, 0.000001, "second permit")
+end
+
 -- Smithy-Java's SepCubicTest at 98f5aad, the SEP's CUBIC cases, within 0.001.
 function suite.theCubicRateMatchesTheSepCases(): nil
     const success: {{number}} = {

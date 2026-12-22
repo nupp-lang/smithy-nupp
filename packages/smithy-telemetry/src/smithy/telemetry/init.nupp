@@ -136,7 +136,8 @@ end
 --- another name, or a long or table value, is dropped.
 export function allowedAttributes(attributes: {[string]: any}): {[string]: any}
     const kept: {[string]: any} = {}
-    for name, value in pairs(attributes) do
+    -- next, not pairs: a caller's __pairs could raise, and nothing here may.
+    for name, value in next, attributes do
         if ALLOWED[name] then
             const kind = math.type(value) or type(value)
             if kind == "integer" or kind == "boolean" or (kind == "string" and #(value as string) <= 128) then

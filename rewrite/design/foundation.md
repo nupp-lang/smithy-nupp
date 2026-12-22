@@ -33,7 +33,7 @@ Not designed here: the oracle runner's pass lists and the vectors' fetch script,
 | `rewrite/perf-gate.json`, `scripts/bench/run.py` | benchmark module, over the landed `packages/<package>/bench/` files | `smithy-nupp-rewrite-design-foundation-code` |
 | `.github/workflows/nightly.yml`, `scripts/fuzz.sh`, `scripts/fuzz.py` | nightly workflow and its fuzz leg | `smithy-nupp-rewrite-design-foundation-code` |
 | `rewrite/coherence.json`, `scripts/coverage-test.sh` | coherence configuration | `smithy-nupp-rewrite-design-foundation-code` |
-| `scripts/test-fuzz.sh`, `scripts/test-coverage.sh`, run by `.github/workflows/smithy-nupp.yml` | tests of the fuzz and coverage scripts | `smithy-nupp-rewrite-design-foundation-code` |
+| `scripts/test-fuzz.sh`, `scripts/test-coverage.sh`, `scripts/test-mutation.sh`, `scripts/test-bench.sh`, run by `.github/workflows/smithy-nupp.yml` | tests of the fuzz, coverage, mutation and benchmark scripts | `smithy-nupp-rewrite-design-foundation-code` |
 
 The build configuration is landed and stays: `nupp.pin.json`, `bin/nupp`, `scripts/pinned-compiler.sh`, `scripts/bootstrap.sh`, `scripts/check-all.sh`, `scripts/pkg.sh`, `scripts/package-command.sh` and `.github/workflows/smithy-nupp.yml`.
 
@@ -130,7 +130,7 @@ The `Modeled protocol tests` of `smithy-lang/smithy` at `981f95a2cae567752b70749
 
 ## Commands
 - `sh scripts/depcheck/run.sh` and `sh scripts/test-depcheck.sh`
-- `sh scripts/test-fuzz.sh` and `sh scripts/test-coverage.sh`
+- `sh scripts/test-fuzz.sh`, `sh scripts/test-coverage.sh`, `sh scripts/test-mutation.sh` and `sh scripts/test-bench.sh`
 - `sh scripts/pkg.sh smithy-compat test`
 - `sh scripts/mutation.sh --limit 6 --bar 0 smithy-retry`
 - `sh scripts/bootstrap.sh --verify` and `sh scripts/check-all.sh`
