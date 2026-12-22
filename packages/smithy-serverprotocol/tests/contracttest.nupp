@@ -1,0 +1,11 @@
+local test = require("assert")
+const serverprotocol = require("smithy.serverprotocol")
+local suite = {}
+
+-- The contract's error value holds its fixed message.
+function suite.contractValuesKeepTheirFields(): nil
+    const failure = serverprotocol.ServerProtocolError(message = "body is not valid JSON")
+    test.eq(failure.message, "body is not valid JSON")
+end
+
+return suite

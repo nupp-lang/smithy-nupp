@@ -24,8 +24,10 @@ Package: `smithy.serverprotocol` at `packages/smithy-serverprotocol/`, on the se
 | --- | --- | --- |
 | `packages/smithy-serverprotocol/src/smithy/serverprotocol/init.nupp` | stub | spec |
 | `scripts/depcheck/rules/smithy-serverprotocol.txt` | build | spec |
+| `packages/smithy-serverprotocol/tests/contracttest.nupp` | build | spec |
 
 - `packages/smithy-serverprotocol/surface.json` records the new surface.
+- `packages/smithy-serverprotocol/tests/contracttest.nupp` checks `ServerProtocolError` without calling a stub, so the package's test step runs before the stubs are filled.
 
 ## Symbols and signatures
 The stubs give every signature; this section says what they can't.
@@ -71,6 +73,7 @@ A server protocol is immutable and safe to share. It owns no connection and no r
 
 ## Tests
 - `serverprotocoltest/errorRule`: the cases of D1, with a test protocol, in `packages/smithy-serverprotocol/tests/serverprotocoltest.nupp`.
+- `contracttest/contractValuesKeepTheirFields`: `ServerProtocolError`, which runs before the stubs are filled, in `packages/smithy-serverprotocol/tests/contracttest.nupp`.
 - `serverprotocoltest/frameworkErrors`: the `internalFailure` and `malformedRequest` rows of D1.
 - `serverprotocoltest/roundTrip`: a seeded round trip property test of D2: a test server protocol over the landed JSON codec writes generated outputs with `serializeOutput` and reads each back as input with `deserializeInput`, seeded with `-0`, `NaN`, infinity, negative infinity, the largest and smallest value of each number type and a union nested in a union of the same schema, and each reads back equal.
 - `serverprotocoltest/malformed`: generated request bodies that aren't valid JSON, truncated at each byte, each return a `ServerProtocolError` that holds no byte of the body.

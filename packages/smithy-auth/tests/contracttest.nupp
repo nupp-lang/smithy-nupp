@@ -1,0 +1,31 @@
+local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const auth = require("smithy.auth")
+local suite = {}
+
+local record FixedIdentity is auth.Identity
+    function expirationTime(self): number?
+        return nil
+    end
+end
+
+-- The contract's values hold what they are built with, and the static
+-- resolver returns its one identity without reading the request properties.
+function suite.contractValuesKeepTheirFieldsAndDefaults(): nil
+    const identity = FixedIdentity()
+    const resolver = auth.StaticIdentityResolver("aws.credentials", identity)
+    test.eq(resolver:identityType(), "aws.credentials")
+    const result = resolver:resolveIdentity(schema.Context.create())
+    test.eq(rawequal(result.identity, identity), true)
+    test.eq(result.error, nil)
+    test.eq(resolver:invalidate(identity), nil)
+    test.eq(auth.IdentityResult(error = "none", resolver = "r").identity, nil)
+    const id = model.ShapeId.parse("smithy.api#noAuth") as model.ShapeId
+    const option = auth.AuthSchemeOption(schemeId = id)
+    test.eq(option.identityPropertyOverrides, nil)
+    test.eq(option.signerPropertyOverrides, nil)
+    test.eq(auth.AuthException(message = "fixed").message, "fixed")
+end
+
+return suite

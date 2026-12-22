@@ -34,8 +34,10 @@ Package: `smithy.auth` at `packages/smithy-auth/`. These changes land in this PR
 | `packages/smithy-auth/src/smithy/auth/cache.nupp` | stub | spec |
 | `packages/smithy-auth/src/smithy/auth/init.nupp` | build | spec |
 | `scripts/depcheck/rules/smithy-auth.txt` | build | spec |
+| `packages/smithy-auth/tests/contracttest.nupp` | build | spec |
 
 - `packages/smithy-auth/surface.json` records the new surface, and `packages/smithy-client/surface.json` drops the auth names.
+- `packages/smithy-auth/tests/contracttest.nupp` checks the contract's values and the landed `StaticIdentityResolver` without calling a stub, so the package's test step runs before the stubs are filled.
 
 ## Symbols and signatures
 The stubs give every signature; this section says what they can't.
@@ -132,6 +134,7 @@ An identity is immutable. A `CachingIdentityResolver` owns its cached identity a
 - `cachetest/windows`: the window cases of D3, with a fake clock, in `packages/smithy-auth/tests/cachetest.nupp`.
 - `cachetest/failures`: the failure, backoff and invalidation cases of D3.
 - `authtest/perAttempt`: the cases of D4, through the one pipeline, in `packages/smithy-client/tests/authtest.nupp`, which the core client's tasks add, as Open items 1 says.
+- `contracttest/contractValuesKeepTheirFieldsAndDefaults`: the contract's values and `StaticIdentityResolver`, which run before the stubs are filled, in `packages/smithy-auth/tests/contracttest.nupp`.
 - `authtest/noSecretInFailures`: an identity failure and a signing failure carry no identity, key or token in their text, in the same file.
 - Covers `C5`: `smithy-nupp-rewrite-design-core-client`, `authtest/perAttempt`, as Open items 1 says
 
