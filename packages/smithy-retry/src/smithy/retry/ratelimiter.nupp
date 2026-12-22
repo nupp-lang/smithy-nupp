@@ -1,0 +1,101 @@
+--[[
+The client-side sending rate of one retry scope, as Smithy-Java's
+package-private RateLimiterTokenBucket: CUBIC after each response, a token
+bucket that fills at the computed rate, and a permit per attempt. Internal:
+smithy.retry doesn't export it; the adaptive retry strategy and the
+package's tests use it. Times are seconds from the bucket's clock.
+]]
+module smithy.retry.ratelimiter
+
+const MIN_FILL_RATE: number = 0.5
+const MIN_CAPACITY: number = 1.0
+const SMOOTH: number = 0.8
+const BETA: number = 0.7
+const SCALE_CONSTANT: number = 0.4
+
+--- Smithy-Java's computeCubicSuccess: the rate after a success at
+--- timestamp, for the last maximum rate and the last throttle time.
+export function computeCubicSuccess(lastMaxRate: number, lastThrottleTime: number, timestamp: number): number
+    const timeWindow = ((lastMaxRate * (1 - BETA)) / SCALE_CONSTANT) ^ (1.0 / 3)
+    return SCALE_CONSTANT * ((timestamp - lastThrottleTime - timeWindow) ^ 3) + lastMaxRate
+end
+
+--- Smithy-Java's computeCubicThrottle: the rate after a throttle.
+export function computeCubicThrottle(rateToUse: number): number
+    return rateToUse * BETA
+end
+
+--- One scope's bucket. Off until the first throttle: before it, a permit
+--- never waits.
+export record RateLimiterTokenBucket
+    @readonly clock: function(): number
+    fillRate: number = 0
+    maxCapacity: number = 0
+    currentCapacity: number = 0
+    lastTimestamp: number? = nil
+    enabled: boolean = false
+    measuredTxRate: number = 0
+    lastTxRateBucket: number = 0
+    lastMaxRate: number = 0
+    lastThrottleTime: number = 0
+    requestCount: integer = 0
+
+    function refill(self, timestamp: number): nil
+        if self.lastTimestamp ~= nil then
+            const fillAmount = (timestamp - (self.lastTimestamp as number)) * self.fillRate
+            self.currentCapacity = math.min(self.maxCapacity, self.currentCapacity + fillAmount)
+        end
+        self.lastTimestamp = timestamp
+        return nil
+    end
+
+    --- Spends one permit and returns the seconds to wait for it.
+    function acquirePermit(self): number
+        if not self.enabled then
+            return 0
+        end
+        self:refill(self.clock())
+        local waitTime = 0.0
+        if self.currentCapacity < 1.0 then
+            waitTime = (1.0 - self.currentCapacity) / self.fillRate
+        end
+        self.currentCapacity -= 1.0
+        return waitTime
+    end
+
+    function updateClientSendingRate(self, throttlingResponse: boolean): nil
+        self.requestCount += 1
+        const time = self.clock()
+        const timeBucket = math.floor(time * 2) / 2
+        if timeBucket > self.lastTxRateBucket then
+            const currentRate = self.requestCount / (timeBucket - self.lastTxRateBucket)
+            self.measuredTxRate = currentRate * SMOOTH + self.measuredTxRate * (1 - SMOOTH)
+            self.requestCount = 0
+            self.lastTxRateBucket = timeBucket
+        end
+        local calculatedRate: number
+        if throttlingResponse then
+            const rateToUse = self.enabled and math.min(self.measuredTxRate, self.fillRate) or self.measuredTxRate
+            self.lastMaxRate = rateToUse
+            self.lastThrottleTime = time
+            calculatedRate = computeCubicThrottle(rateToUse)
+            self.enabled = true
+        else
+            calculatedRate = computeCubicSuccess(self.lastMaxRate, self.lastThrottleTime, time)
+        end
+        const newRate = math.min(calculatedRate, 2 * self.measuredTxRate)
+        self:refill(time)
+        self.fillRate = math.max(newRate, MIN_FILL_RATE)
+        self.maxCapacity = math.max(newRate, MIN_CAPACITY)
+        self.currentCapacity = math.min(self.currentCapacity, self.maxCapacity)
+        return nil
+    end
+
+    function updateRateAfterThrottling(self): nil
+        return self:updateClientSendingRate(true)
+    end
+
+    function updateRateAfterSuccess(self): nil
+        return self:updateClientSendingRate(false)
+    end
+end

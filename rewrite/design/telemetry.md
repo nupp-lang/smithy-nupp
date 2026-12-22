@@ -50,7 +50,7 @@ A message's each `{}` takes the next parameter's text, as Smithy-Java's `Paramet
 | `debug(...)` with a sink that wants info and above | no `write` call |
 
 ### D2: A failing sink
-`isEnabled` and `log` call the sink under `pcall`. A sink whose `enabled` raises counts as not enabled; one whose `write` raises loses that line.
+`isEnabled` and `log` call the sink under `pcall`, and `log` formats the message inside it, since a parameter's `__tostring` may raise. A sink whose `enabled` raises counts as not enabled; one whose `write` raises, or a parameter whose `__tostring` raises, loses that line. With no sink set, `isEnabled` is false below warn and true from warn up.
 
 | Input | Expected |
 | --- | --- |
@@ -71,6 +71,8 @@ A logger holds only its name, so it has no close and no owner. The sink is modul
 ## Tests
 - `telemetrytest/loggersWriteFormattedLinesAtEnabledLevels`: D1 and every level method.
 - `telemetrytest/aFailingSinkChangesNoCallResult`: D2.
+- `telemetrytest/aRaisingParameterLosesOnlyItsLine`: D2's raising `__tostring`.
+- `telemetrytest/theDefaultSinkWantsWarnAndAbove`: T1.2.
 - `telemetrytest/attributesKeepOnlyTheAllowList`: D3.
 - Covers AR12.3 (logs): `smithy-nupp-rewrite-design-telemetry-code`, `telemetrytest/aFailingSinkChangesNoCallResult`.
 - Covers AR12.3 (attributes): `smithy-nupp-rewrite-design-telemetry-code`, `telemetrytest/attributesKeepOnlyTheAllowList`.

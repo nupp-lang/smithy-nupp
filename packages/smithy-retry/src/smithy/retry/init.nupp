@@ -10,6 +10,9 @@ rewrite package.
 ]]
 module smithy.retry
 
+const ratelimiter = require("smithy.retry.ratelimiter")
+const {type RateLimiterTokenBucket} = require("smithy.retry.ratelimiter")
+
 --- The acquire flag that marks a long-polling operation, as Smithy-Java's
 --- AcquireInitialTokenFlags.IS_LONG_POLLING.
 export const IS_LONG_POLLING: integer = 1
@@ -239,90 +242,6 @@ local function jittered(random: function(): number, baseMs: integer, maxMs: inte
     return math.max(1, scaled)
 end
 
--- The CUBIC client sending rate of one scope, as Smithy-Java's
--- RateLimiterTokenBucket. Times are seconds from clock.
-const MIN_FILL_RATE: number = 0.5
-const MIN_CAPACITY: number = 1.0
-const SMOOTH: number = 0.8
-const BETA: number = 0.7
-const SCALE_CONSTANT: number = 0.4
-
--- Smithy-Java's cubic rate after a success at timestamp, for a last
--- maximum rate and a last throttle time.
-local function cubicSuccess(lastMaxRate: number, lastThrottleTime: number, timestamp: number): number
-    const window = ((lastMaxRate * (1 - BETA)) / SCALE_CONSTANT) ^ (1.0 / 3)
-    return SCALE_CONSTANT * ((timestamp - lastThrottleTime - window) ^ 3) + lastMaxRate
-end
-
--- Smithy-Java's cubic rate after a throttle, for the rate in use.
-local function cubicThrottle(rateToUse: number): number
-    return rateToUse * BETA
-end
-
-local record RateBucket
-    fillRate: number = 0
-    maxCapacity: number = 0
-    currentCapacity: number = 0
-    lastTimestamp: number? = nil
-    enabled: boolean = false
-    measuredTxRate: number = 0
-    lastTxRateBucket: number = 0
-    lastMaxRate: number = 0
-    lastThrottleTime: number = 0
-    requestCount: integer = 0
-
-    function refill(self, now: number): nil
-        if self.lastTimestamp ~= nil then
-            const fill = (now - (self.lastTimestamp as number)) * self.fillRate
-            self.currentCapacity = math.min(self.maxCapacity, self.currentCapacity + fill)
-        end
-        self.lastTimestamp = now
-        return nil
-    end
-
-    -- Returns the seconds to wait before sending, and spends one permit.
-    function acquire(self, now: number): number
-        if not self.enabled then
-            return 0
-        end
-        self:refill(now)
-        local wait = 0.0
-        if self.currentCapacity < 1.0 then
-            wait = (1.0 - self.currentCapacity) / self.fillRate
-        end
-        self.currentCapacity -= 1.0
-        return wait
-    end
-
-    function update(self, now: number, throttled: boolean): nil
-        self.requestCount += 1
-        const bucket = math.floor(now * 2) / 2
-        if bucket > self.lastTxRateBucket then
-            const rate = self.requestCount / (bucket - self.lastTxRateBucket)
-            self.measuredTxRate = rate * SMOOTH + self.measuredTxRate * (1 - SMOOTH)
-            self.requestCount = 0
-            self.lastTxRateBucket = bucket
-        end
-        local calculated: number
-        if throttled then
-            const rateToUse = self.enabled and math.min(self.measuredTxRate, self.fillRate) or self.measuredTxRate
-            self.lastMaxRate = rateToUse
-            self.lastThrottleTime = now
-            calculated = cubicThrottle(rateToUse)
-            self.enabled = true
-        else
-            calculated = cubicSuccess(self.lastMaxRate, self.lastThrottleTime, now)
-        end
-        const newRate = math.min(calculated, 2 * self.measuredTxRate)
-        self:refill(now)
-        self.fillRate = math.max(newRate, MIN_FILL_RATE)
-        self.maxCapacity = math.max(newRate, MIN_CAPACITY)
-        self.currentCapacity = math.min(self.currentCapacity, self.maxCapacity)
-        return nil
-    end
-end
-
--- The shared state and rules of both strategies, as Smithy-Java's
 -- BaseRetryStrategy.
 local record Engine
     @readonly maxAttempts: integer
@@ -365,8 +284,10 @@ local record Engine
         return math.min(math.max(suggested as integer, delay), delay + SUGGESTED_DELAY_SLACK_MS)
     end
 
-    -- Returns the refreshed token, or the failure and its delay.
-    function refresh(self, request: RefreshRetryTokenRequest): (StrategyToken?, TokenAcquisitionFailed?)
+    -- Returns the refreshed token, or the failure and its delay. permit, the
+    -- adaptive strategy's, adds a send permit's wait to a long poll's delay,
+    -- as its computeBackoff override does in Smithy-Java.
+    function refresh(self, request: RefreshRetryTokenRequest, permit: (function(scope: string): integer)?): (StrategyToken?, TokenAcquisitionFailed?)
         const token = asStrategyToken(request.token)
         const quota = self.quotas:get(token.scope) as QuotaBucket
         const failure = request.failure
@@ -390,7 +311,8 @@ local record Engine
                 const refused = withToken(token, {nextAttempt = true, capacityRemaining = quota.capacity, capacityAcquired = 0, failure = failure})
                 return nil, TokenAcquisitionFailed(
                     message = `Request will be retried for long poll operation despite failing to acquire retry quota. ${message}`,
-                    token = refused, cause = failure, delayMs = self:backoff(request, refused)
+                    token = refused, cause = failure,
+                    delayMs = self:backoff(request, refused) + (permit ~= nil and (permit as function(scope: string): integer)(refused.scope) or 0)
                 )
             end
             return nil, TokenAcquisitionFailed(
@@ -438,6 +360,16 @@ local function engineOf(fields: {[string]: any}): Engine
     )
 end
 
+local function systemClock(): number
+    return os.time() + 0.0
+end
+
+-- A strategy's clock in seconds: its clock field, the test seam, or the
+-- system time.
+local function clockOf(strategy: any): function(): number
+    return (strategy.clock as (function(): number)?) ?? systemClock
+end
+
 -- The shared engine of a strategy, made on first use from its settings,
 -- with the adaptive strategy's per-scope rates beside it.
 -- Each strategy's engine and rates, by strategy, dropped with it.
@@ -450,7 +382,7 @@ local function stateOf(strategy: any): Engine
         rateStores[strategy] = ScopeStore(
             maxScopes = strategy.maxScopes as integer, entries = {}, order = {},
             create = function(): any
-                return RateBucket()
+                return ratelimiter.RateLimiterTokenBucket(clock = clockOf(strategy))
             end
         )
     end
@@ -509,8 +441,12 @@ export record StandardRetryStrategy is RetryStrategy, Claimable
     end
 end
 
-local function systemClock(): number
-    return os.time() + 0.0
+-- The whole milliseconds to wait for a send permit of scope, rounded up so
+-- an attempt never goes before its permit, as the adaptive strategy's
+-- acquirePermit in Smithy-Java.
+local function permitMs(strategy: any, scope: string): integer
+    const bucket = ratesOf(strategy):get(scope) as RateLimiterTokenBucket
+    return math.ceil(bucket:acquirePermit() * 1000) as integer
 end
 
 --- The adaptive retry strategy, as Smithy-Java's AdaptiveRetryStrategy: the
@@ -518,8 +454,10 @@ end
 --- per scope. Before the first throttle it adds no delay. After a throttle
 --- the scope's rate drops to 0.7 of the measured rate, and each success
 --- raises it on the CUBIC curve, at most twice the measured rate; every
---- attempt waits for a permit at that rate. clock returns seconds; nil reads
---- the system time.
+--- attempt waits for a permit at that rate, a long poll refused for quota
+--- included. clock returns seconds; nil reads the system time. random and
+--- clock are the strategy's test seam, as Smithy-Java's tests pass a Random
+--- supplier and a RateLimiterClock.
 export record AdaptiveRetryStrategy is RetryStrategy, Claimable
     @readonly attemptLimit: integer = 3
     @readonly backoffBaseDelayMs: integer = 50
@@ -532,47 +470,37 @@ export record AdaptiveRetryStrategy is RetryStrategy, Claimable
     @readonly random: (function(): number)? = nil
     @readonly clock: (function(): number)? = nil
 
-    function now(self): number
-        return (self.clock ?? systemClock)()
-    end
-
-    -- The whole milliseconds to wait for a send permit of scope, rounded up
-    -- so an attempt never goes before its permit.
-    function permitMs(self, scope: string): integer
-        stateOf(self)
-        const bucket = ratesOf(self):get(scope) as RateBucket
-        return math.ceil(bucket:acquire(self:now()) * 1000) as integer
-    end
-
     function claim(self, owner: any): nil
         return stateOf(self):claim(owner)
     end
 
     function acquireInitialToken(self, request: AcquireInitialTokenRequest): (AcquireInitialTokenResponse?, TokenAcquisitionFailed?)
         const engine = stateOf(self)
-        return engine:acquireInitial(request, self:permitMs(request.scope)), nil
+        return engine:acquireInitial(request, permitMs(self, request.scope)), nil
     end
 
     function refreshRetryToken(self, request: RefreshRetryTokenRequest): (RefreshRetryTokenResponse?, TokenAcquisitionFailed?)
         const engine = stateOf(self)
-        const token, failed = engine:refresh(request)
+        const token, failed = engine:refresh(request, function(scope: string): integer
+            return permitMs(self, scope)
+        end)
         if token == nil then
             return nil, failed
         end
         const refreshed = token as StrategyToken
         if isThrottle(request.failure) then
-            const bucket = ratesOf(self):get(refreshed.scope) as RateBucket
-            bucket:update(self:now(), true)
+            const bucket = ratesOf(self):get(refreshed.scope) as RateLimiterTokenBucket
+            bucket:updateRateAfterThrottling()
         end
-        const delay = engine:backoff(request, refreshed) + self:permitMs(refreshed.scope)
+        const delay = engine:backoff(request, refreshed) + permitMs(self, refreshed.scope)
         return RefreshRetryTokenResponse(token = refreshed, delayMs = delay), nil
     end
 
     function recordSuccess(self, request: RecordSuccessRequest): RecordSuccessResponse
         const engine = stateOf(self)
         const token = engine:success(request)
-        const bucket = ratesOf(self):get(token.scope) as RateBucket
-        bucket:update(self:now(), false)
+        const bucket = ratesOf(self):get(token.scope) as RateLimiterTokenBucket
+        bucket:updateRateAfterSuccess()
         return RecordSuccessResponse(token = token)
     end
 

@@ -58,6 +58,30 @@ function suite.aFailingSinkChangesNoCallResult(): nil
     telemetry.setLogSink(nil)
 end
 
+-- A parameter whose __tostring raises loses its line and nothing else.
+function suite.aRaisingParameterLosesOnlyItsLine(): nil
+    const lines: {string} = {}
+    telemetry.setLogSink(RecordingSink(lines = lines))
+    const log = telemetry.getLogger("smithy.client")
+    const bad = setmetatable({}, {__tostring = function(): string
+        error("tostring is broken")
+    end})
+    log:warn("value {}", {bad})
+    log:warn("after {}", {1})
+    test.eq(table.concat(lines, "|"), "warn smithy.client after 1")
+    telemetry.setLogSink(nil)
+end
+
+-- With no sink set, warn and above are wanted and info and below aren't.
+function suite.theDefaultSinkWantsWarnAndAbove(): nil
+    telemetry.setLogSink(nil)
+    const log = telemetry.getLogger("smithy.retry")
+    test.eq(log:isEnabled("debug"), false)
+    test.eq(log:isEnabled("info"), false)
+    test.eq(log:isEnabled("warn"), true)
+    test.eq(log:isEnabled("error"), true)
+end
+
 function suite.attributesKeepOnlyTheAllowList(): nil
     test.eq(table.concat(telemetry.ALLOWED_ATTRIBUTES, ","), "service,operation,attempt,outcome,retryReason,authScheme")
     const kept = telemetry.allowedAttributes({

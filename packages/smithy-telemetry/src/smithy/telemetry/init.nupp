@@ -77,7 +77,11 @@ export record InternalLogger
         if not self:isEnabled(level) then
             return nil
         end
-        pcall(current.write, current, self.name, level, format(message, params ?? {}))
+        -- Formatting runs a parameter's __tostring, which may raise too.
+        pcall(function(): nil
+            current:write(self.name, level, format(message, params ?? {}))
+            return nil
+        end)
         return nil
     end
 
