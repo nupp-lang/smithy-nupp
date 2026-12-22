@@ -767,11 +767,11 @@ graph TD
   - [ ] `smithy-nupp-rewrite-builds-0-1` Build the rows of levels 0 and 1 (**PARALLEL**)
     - [ ] `smithy-nupp-rewrite-build-retries` Build the standard and adaptive retry strategies
       - Implements: AR7.3
-      - Changes `packages/smithy-retry/src/`: the strategies sit beside the contract.
+      - Changes `packages/smithy-retry/src/smithy/retry/init.nupp`, `packages/smithy-retry/surface.json` and `packages/smithy-retry/tests/strategiestest.nupp`: the strategies sit beside the contract.
       - Depends on spec: `smithy-nupp-rewrite-design-core-schema`
+      - Door: one-way: `StandardRetryStrategy`, `AdaptiveRetryStrategy` and `Claimable` become public API of `smithy.retry` that the client and applications build, and cannot change inside a major version.
       - Uses: `smithy.retry`
-      - `StandardRetryStrategy` and `AdaptiveRetryStrategy` pass their own tests with a fake clock: Smithy-Java's defaults of 3 attempts, a 50 ms base delay, a 1000 ms throttling base delay, a 20 s maximum backoff, a retry cost of 14, a throttling retry cost of 5, 500 initial retry tokens and 128 scopes (`retries/src/main/java/software/amazon/smithy/java/retries/Constants.java` at `98f5aad`), and the adaptive strategy's client-side rate limit; `smithy-nupp-rewrite-build-oracle-runner` puts the new-retries SEP cases on the pass list.
-      - It decides whether a stateful strategy refuses a second owner, as Smithy-Java's `Claimable` does, as the `Not designed here:` line of `smithy-nupp-rewrite-design-core-schema` hands off, and adds `Claimable` to `smithy.retry` with a test of the refusal, or says in its pull request why not.
+      - `StandardRetryStrategy` and `AdaptiveRetryStrategy` pass their own tests with a fake clock: Smithy-Java's defaults of 3 attempts, a 50 ms base delay, a 1000 ms throttling base delay, a 20 s maximum backoff, a retry cost of 14, a throttling retry cost of 5, 500 initial retry tokens and 128 scopes (`retries/src/main/java/software/amazon/smithy/java/retries/Constants.java` at `98f5aad`), and the adaptive strategy's client-side rate limit; `smithy-nupp-rewrite-build-oracle-runner` puts the new-retries SEP cases on the pass list; and the strategies refuse a second owner, as Smithy-Java's `BaseRetryStrategy` implements `Claimable`, which `smithy.retry` adds with a test of the refusal, as the `Not designed here:` line of `smithy-nupp-rewrite-design-core-schema` hands off.
 - [ ] `smithy-nupp-rewrite-design-band-4` Write the client, credential chain and streaming specs, which build while level 2 does (**PARALLEL**) (**PHASE**)
   - [ ] `smithy-nupp-rewrite-design-core-client` Write the core client design spec and its stubs
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-core-client.md`
