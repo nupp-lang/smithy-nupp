@@ -1,0 +1,40 @@
+{
+  "margin_percent": 10,
+  "runs": 5,
+  "spread_percent": 5,
+  "quiet_load_percent": 10,
+  "runner": [
+    "ubuntu-24.04-arm"
+  ],
+  "toolchain_command": "cat nupp.pin.json",
+  "legacy": {
+    "repository": "nupp-lang/smithy-nupp",
+    "commit": "e9c0a2180800d9d6f4748c67e058fc961a77254d",
+    "command": "python3 \"$TRACKER_ROOT/scripts/bench/run.py\" --root \"$LEGACY_ROOT\""
+  },
+  "command": "python3 scripts/bench/run.py",
+  "env": {},
+  "benchmarks": {
+    "model-load-slice": {
+      "area": "smithy-nupp-rewrite-design-core-model"
+    },
+    "schema-registry-build": {
+      "area": "smithy-nupp-rewrite-design-core-schema"
+    },
+    "schema-member-lookup": {
+      "area": "smithy-nupp-rewrite-design-core-schema"
+    },
+    "json-encode-small": {
+      "area": "smithy-nupp-rewrite-build-codecs"
+    },
+    "json-encode-large": {
+      "area": "smithy-nupp-rewrite-build-codecs"
+    },
+    "json-decode-small": {
+      "area": "smithy-nupp-rewrite-build-codecs"
+    },
+    "json-decode-large": {
+      "area": "smithy-nupp-rewrite-build-codecs"
+    }
+  }
+}

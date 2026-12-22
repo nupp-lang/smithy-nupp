@@ -1,0 +1,149 @@
+--[[
+smithy.telemetry: the SDK's logger and the attribute rule of its metrics and
+traces. InternalLogger is Smithy-Java's logging facade: SDK code logs
+through it, and the application chooses where the lines go with a LogSink.
+A sink that fails never changes what the SDK call returns. Metrics and trace
+attributes keep only the names on the allow list, so their cardinality stays
+bounded and no URL, header, body, credential or error text leaves the call.
+It imports no other rewrite package.
+]]
+module smithy.telemetry
+
+--- The level of a log line, as Smithy-Java's InternalLogger.Level.
+export type Level = "trace" | "debug" | "info" | "warn" | "error" | "fatal"
+
+const RANKS: {[string]: integer} = {trace = 1, debug = 2, info = 3, warn = 4, error = 5, fatal = 6}
+
+--- Where log lines go: one call per line, with the logger's name, the level
+--- and the formatted message.
+export interface LogSink
+    --- Returns whether lines at level, from the logger named name, are wanted.
+    enabled: function(self: LogSink, name: string, level: Level): boolean
+    --- Writes one line.
+    write: function(self: LogSink, name: string, level: Level, message: string): nil
+end
+
+-- The default sink: warn and above to standard error.
+local record StderrSink is LogSink
+    function enabled(self, _: string, level: Level): boolean
+        return (RANKS[level] as integer) >= (RANKS.warn as integer)
+    end
+
+    function write(self, name: string, level: Level, message: string): nil
+        io.stderr:write(`[${level}] ${name}: ${message}\n`)
+        return nil
+    end
+end
+
+local current: LogSink = StderrSink()
+
+--- Sets the sink every logger writes to; nil restores the default, which
+--- writes warn and above to standard error.
+export function setLogSink(sink: LogSink?): nil
+    current = sink ?? StderrSink()
+    return nil
+end
+
+-- Replaces each "{}" of message with the next parameter's text, as
+-- Smithy-Java's ParameterFormatter; a "{}" with no parameter left stays.
+local function format(message: string, params: {any}): string
+    if #params == 0 then
+        return message
+    end
+    local index: integer = 0
+    return (message:gsub("{}", function(): string
+        index += 1
+        if index > #params then
+            return "{}"
+        end
+        return tostring(params[index])
+    end))
+end
+
+--- The SDK's logger, as Smithy-Java's InternalLogger: a named source of log
+--- lines that writes to the current LogSink. Logging never raises: a sink
+--- that raises loses its line and nothing else.
+export record InternalLogger
+    @readonly name: string
+
+    --- Returns whether the current sink wants lines at level.
+    function isEnabled(self, level: Level): boolean
+        const ok, wanted = pcall(current.enabled, current, self.name, level)
+        return ok and wanted == true
+    end
+
+    --- Writes message at level, each "{}" replaced by the next of params.
+    function log(self, level: Level, message: string, params: {any}?): nil
+        if not self:isEnabled(level) then
+            return nil
+        end
+        -- Formatting runs a parameter's __tostring, which may raise too.
+        pcall(function(): nil
+            current:write(self.name, level, format(message, params ?? {}))
+            return nil
+        end)
+        return nil
+    end
+
+    --- Returns isEnabled("debug"), as Smithy-Java's isDebugEnabled.
+    function isDebugEnabled(self): boolean
+        return self:isEnabled("debug")
+    end
+
+    function trace(self, message: string, params: {any}?): nil
+        return self:log("trace", message, params)
+    end
+
+    function debug(self, message: string, params: {any}?): nil
+        return self:log("debug", message, params)
+    end
+
+    function info(self, message: string, params: {any}?): nil
+        return self:log("info", message, params)
+    end
+
+    function warn(self, message: string, params: {any}?): nil
+        return self:log("warn", message, params)
+    end
+
+    function error(self, message: string, params: {any}?): nil
+        return self:log("error", message, params)
+    end
+
+    function fatal(self, message: string, params: {any}?): nil
+        return self:log("fatal", message, params)
+    end
+end
+
+--- Returns the logger named name, as Smithy-Java's InternalLogger.getLogger.
+export function getLogger(name: string): InternalLogger
+    return InternalLogger(name = name)
+end
+
+--- The attribute names a metric or trace may carry: the service, the
+--- operation, the attempt number, the outcome, the retry reason and the auth
+--- scheme. Every other name is dropped.
+export const ALLOWED_ATTRIBUTES: {string} = {"service", "operation", "attempt", "outcome", "retryReason", "authScheme"}
+
+const ALLOWED: {[string]: boolean} = {}
+for _, name in ipairs(ALLOWED_ATTRIBUTES) do
+    ALLOWED[name] = true
+end
+
+--- Returns the attributes of attributes whose names are allowed and whose
+--- values are a string of at most 128 bytes, an integer or a boolean.
+--- Anything else, such as a URL, a header, a body or error text under
+--- another name, or a long or table value, is dropped.
+export function allowedAttributes(attributes: {[string]: any}): {[string]: any}
+    const kept: {[string]: any} = {}
+    -- next, not pairs: a caller's __pairs could raise, and nothing here may.
+    for name, value in next, attributes do
+        if ALLOWED[name] then
+            const kind = math.type(value) or type(value)
+            if kind == "integer" or kind == "boolean" or (kind == "string" and #(value as string) <= 128) then
+                kept[name] = value
+            end
+        end
+    end
+    return kept
+end

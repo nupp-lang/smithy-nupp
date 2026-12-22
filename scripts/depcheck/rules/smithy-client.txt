@@ -1,0 +1,3 @@
+# smithy.client: the rewrite packages it may import beyond its ## Levels
+# row. The tests build the JSON codec.
+tests: smithy.codec

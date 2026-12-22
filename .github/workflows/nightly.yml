@@ -1,0 +1,186 @@
+name: Nightly
+
+# The full suite on Ubuntu ARM64 and macOS ARM64, the long fuzz and the
+# mutation score. Dispatch only for now: the assignment's hosted-minute cap
+# can't fund a daily run, so the schedule stays off until the owner turns it
+# on (foundation design note, D7 and its decision). A failed leg reruns
+# alone: gh workflow run nightly.yml -f legs=mutation
+on:
+  workflow_dispatch:
+    inputs:
+      fuzz:
+        description: "long: each target for the nightly time; checkpoint: 60 s in total, and no mutation leg"
+        default: long
+      legs:
+        description: "Legs to run, comma-separated with no spaces, such as test-macos,fuzz; empty runs all"
+        default: ''
+
+permissions:
+  contents: read
+
+# One run per branch at a time. A new dispatch waits rather than cancels:
+# it is usually a rerun of failed legs, and cancelling would throw away the
+# legs of the run in progress, which the checkpoint report combines with it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # A job's if: can't read the matrix, so plan turns legs into the test matrix.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      os: ${{ steps.pick.outputs.os }}
+    steps:
+      - id: pick
+        shell: bash
+        env:
+          LEGS: ${{ inputs.legs }}
+        run: |
+          all='["linux","macos"]'
+          echo "os=$(jq -c --arg l ",$LEGS," \
+            'map(select(. as $os | $l == ",," or ($l | contains(",test-\($os),"))))' <<<"$all")" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.os != '[]'
+    name: test-${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
+    runs-on: ${{ matrix.os == 'macos' && 'macos-14' || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 90
+    # macOS is never required: its failure opens an issue and blocks nothing.
+    continue-on-error: ${{ matrix.os == 'macos' }}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Read the compiler pin
+        id: pin
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/nupp.pin.json?ref=$GITHUB_SHA" |
+            jq -er '.compilerCommit | select(test("^[0-9a-f]{40}$"))')
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the pinned Nupp compiler
+        uses: actions/checkout@v4
+        with:
+          repository: nupp-lang/nupp
+          ref: ${{ steps.pin.outputs.commit }}
+
+      - name: Prepare and cache the pinned compiler
+        uses: ./.github/actions/prepare
+        with:
+          save: 'true'
+
+      - name: Check out smithy-nupp
+        uses: actions/checkout@v4
+        with:
+          path: smithy-nupp
+
+      - name: Run the full suite
+        working-directory: smithy-nupp
+        env:
+          NUPP_HOME: ${{ github.workspace }}
+        run: sh scripts/check-all.sh
+
+      - name: Open or comment on the macOS issue
+        if: failure() && matrix.os == 'macos'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Nightly macOS run fails"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Failed again: $RUN"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "The nightly macOS ARM64 leg failed: $RUN"
+          fi
+
+  fuzz:
+    if: inputs.legs == '' || contains(format(',{0},', inputs.legs), ',fuzz,')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Read the compiler pin
+        id: pin
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/nupp.pin.json?ref=$GITHUB_SHA" |
+            jq -er '.compilerCommit | select(test("^[0-9a-f]{40}$"))')
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the pinned Nupp compiler
+        uses: actions/checkout@v4
+        with:
+          repository: nupp-lang/nupp
+          ref: ${{ steps.pin.outputs.commit }}
+
+      - name: Prepare and cache the pinned compiler
+        uses: ./.github/actions/prepare
+        with:
+          save: 'true'
+
+      - name: Check out smithy-nupp
+        uses: actions/checkout@v4
+        with:
+          path: smithy-nupp
+
+      - name: Run every fuzz target
+        working-directory: smithy-nupp
+        env:
+          MODE: ${{ inputs.fuzz || 'long' }}
+          NUPP_HOME: ${{ github.workspace }}
+        run: sh scripts/fuzz.sh rewrite/check.json --mode "$MODE"
+
+  mutation:
+    # Nightly only: a checkpoint run, fuzz=checkpoint, skips it.
+    if: inputs.fuzz != 'checkpoint' && (inputs.legs == '' || contains(format(',{0},', inputs.legs), ',mutation,'))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - name: Read the compiler pin
+        id: pin
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/nupp.pin.json?ref=$GITHUB_SHA" |
+            jq -er '.compilerCommit | select(test("^[0-9a-f]{40}$"))')
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the pinned Nupp compiler
+        uses: actions/checkout@v4
+        with:
+          repository: nupp-lang/nupp
+          ref: ${{ steps.pin.outputs.commit }}
+
+      - name: Prepare and cache the pinned compiler
+        uses: ./.github/actions/prepare
+        with:
+          save: 'true'
+
+      - name: Check out smithy-nupp
+        uses: actions/checkout@v4
+        with:
+          path: smithy-nupp
+
+      # Ten changes per package keeps the leg inside its timeout.
+      - name: Score the tests against the 70 percent bar
+        working-directory: smithy-nupp
+        env:
+          NUPP_HOME: ${{ github.workspace }}
+        run: sh scripts/mutation.sh --limit 10 --bar 70

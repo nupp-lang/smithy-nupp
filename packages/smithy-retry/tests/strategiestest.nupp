@@ -1,0 +1,368 @@
+local test = require("assert")
+const retry = require("smithy.retry")
+const ratelimiter = require("smithy.retry.ratelimiter")
+local suite = {}
+
+local function near(actual: number, expected: number, epsilon: number, label: string): nil
+    if math.abs(actual - expected) > epsilon then
+        error(`${label}: expected ${expected}, got ${actual}`)
+    end
+    return nil
+end
+
+-- A failure that says how it may be retried, as an SdkError's RetryInfo does.
+local record Failure is retry.RetryInfo
+    @readonly safety: retry.RetrySafety = "yes"
+    @readonly throttle: boolean = false
+
+    function isRetrySafe(self): retry.RetrySafety
+        return self.safety
+    end
+
+    function isThrottle(self): boolean
+        return self.throttle
+    end
+
+    function retryAfterMs(self): integer?
+        return nil
+    end
+end
+
+-- A wrapper whose cause carries the RetryInfo.
+local record Wrapped
+    @readonly cause: any
+end
+
+local record ForeignToken is retry.RetryToken
+end
+
+-- A jitter of 1.0: random() returns 0.
+local function noJitter(): number
+    return 0.0
+end
+
+local function first(strategy: retry.RetryStrategy, scope: string?, flags: integer?): retry.RetryToken
+    const response = strategy:acquireInitialToken(retry.AcquireInitialTokenRequest(scope = scope ?? "s", flags = flags ?? 0))
+    return (response as retry.AcquireInitialTokenResponse).token
+end
+
+local function refresh(strategy: retry.RetryStrategy, token: retry.RetryToken, failure: any, suggested: integer?): (retry.RefreshRetryTokenResponse?, retry.TokenAcquisitionFailed?)
+    return strategy:refreshRetryToken(retry.RefreshRetryTokenRequest(token = token, failure = failure, suggestedDelayMs = suggested))
+end
+
+function suite.standardDefaultsAreSmithyJavas(): nil
+    const strategy = retry.StandardRetryStrategy()
+    test.eq(strategy.attemptLimit, 3)
+    test.eq(strategy:maxAttempts(), 3)
+    test.eq(strategy.backoffBaseDelayMs, 50)
+    test.eq(strategy.throttlingBackoffBaseDelayMs, 1000)
+    test.eq(strategy.backoffMaxBackoffMs, 20000)
+    test.eq(strategy.retryCost, 14)
+    test.eq(strategy.throttlingRetryCost, 5)
+    test.eq(strategy.initialRetryTokens, 500)
+    test.eq(strategy.maxScopes, 128)
+    const adaptive = retry.AdaptiveRetryStrategy()
+    test.eq(adaptive:maxAttempts(), 3)
+    test.eq(adaptive.retryCost, 14)
+    test.eq(adaptive.initialRetryTokens, 500)
+end
+
+function suite.backoffIsExponentialWithJitterAndCapped(): nil
+    const strategy = retry.StandardRetryStrategy(random = noJitter, attemptLimit = 12)
+    const response = strategy:acquireInitialToken(retry.AcquireInitialTokenRequest(scope = "s"))
+    test.eq((response as retry.AcquireInitialTokenResponse).delayMs, 0)
+    local token = (response as retry.AcquireInitialTokenResponse).token
+    const expected = {50, 100, 200, 400, 800, 1600, 3200, 6400, 12800, 20000, 20000}
+    for _, delay in ipairs(expected) do
+        const next = refresh(strategy, token, Failure()) as retry.RefreshRetryTokenResponse
+        test.eq(next.delayMs, delay)
+        token = next.token
+    end
+    -- A half jitter halves the delay; a jitter never takes it below 1 ms.
+    const half = retry.StandardRetryStrategy(random = function(): number return 0.5 end)
+    test.eq((refresh(half, first(half), Failure()) as retry.RefreshRetryTokenResponse).delayMs, 25)
+    const tiny = retry.StandardRetryStrategy(random = function(): number return 0.999999 end)
+    test.eq((refresh(tiny, first(tiny), Failure()) as retry.RefreshRetryTokenResponse).delayMs, 1)
+    -- Throttling uses its own base delay.
+    test.eq((refresh(strategy, first(strategy), Failure(throttle = true)) as retry.RefreshRetryTokenResponse).delayMs, 1000)
+end
+
+function suite.aSuggestedDelayIsHeldNearTheBackoff(): nil
+    const strategy = retry.StandardRetryStrategy(random = noJitter)
+    test.eq((refresh(strategy, first(strategy), Failure(), 10) as retry.RefreshRetryTokenResponse).delayMs, 50)
+    test.eq((refresh(strategy, first(strategy), Failure(), 3000) as retry.RefreshRetryTokenResponse).delayMs, 3000)
+    test.eq((refresh(strategy, first(strategy), Failure(), 60000) as retry.RefreshRetryTokenResponse).delayMs, 5050)
+end
+
+function suite.onlyARetrySafeFailureRetries(): nil
+    const strategy = retry.StandardRetryStrategy(random = noJitter)
+    for _, failure in ipairs({Failure(safety = "no"), Failure(safety = "maybe"), "plain text", {}}) do
+        const response, failed = refresh(strategy, first(strategy), failure)
+        test.eq(response, nil)
+        test.eq((failed as retry.TokenAcquisitionFailed).message, "Request attempt 1 encountered non-retryable failure")
+        test.eq(rawequal((failed as retry.TokenAcquisitionFailed).cause, failure), true)
+    end
+    -- A RetryInfo found through a failure's cause counts.
+    const wrapped, none = refresh(strategy, first(strategy), Wrapped(cause = Failure()))
+    test.eq(none, nil)
+    test.eq((wrapped as retry.RefreshRetryTokenResponse).delayMs, 50)
+end
+
+function suite.attemptsStopAtTheLimit(): nil
+    const strategy = retry.StandardRetryStrategy(random = noJitter)
+    local token = first(strategy)
+    token = (refresh(strategy, token, Failure()) as retry.RefreshRetryTokenResponse).token
+    token = (refresh(strategy, token, Failure()) as retry.RefreshRetryTokenResponse).token
+    const response, failed = refresh(strategy, token, Failure())
+    test.eq(response, nil)
+    test.contains((failed as retry.TokenAcquisitionFailed).message, "Retries have been exhausted")
+end
+
+function suite.theQuotaIsSpentAndRefilled(): nil
+    const strategy = retry.StandardRetryStrategy(random = noJitter, initialRetryTokens = 30, attemptLimit = 10)
+    local token = first(strategy)
+    token = (refresh(strategy, token, Failure()) as retry.RefreshRetryTokenResponse).token
+    token = (refresh(strategy, token, Failure()) as retry.RefreshRetryTokenResponse).token
+    -- 30 - 14 - 14 = 2 left, under the next retry's cost of 14.
+    const response, failed = refresh(strategy, token, Failure())
+    test.eq(response, nil)
+    test.contains((failed as retry.TokenAcquisitionFailed).message, "The cost of retrying (14) exceeds the available retry capacity (2/30).")
+    test.contains((failed as retry.TokenAcquisitionFailed).message, "Request will not be retried")
+    -- A throttling retry costs 5, which 2 still doesn't cover; a success
+    -- refills what the last retry spent.
+    strategy:recordSuccess(retry.RecordSuccessRequest(token = token))
+    const again = refresh(strategy, first(strategy), Failure())
+    test.eq(again ~= nil, true)
+    -- Quota is per scope.
+    test.eq(refresh(strategy, first(strategy, "other"), Failure()) ~= nil, true)
+end
+
+function suite.aLongPollingCallWaitsWhenTheQuotaIsGone(): nil
+    const strategy = retry.StandardRetryStrategy(random = noJitter, initialRetryTokens = 10)
+    const response, failed = refresh(strategy, first(strategy, "s", retry.IS_LONG_POLLING), Failure())
+    test.eq(response, nil)
+    test.contains((failed as retry.TokenAcquisitionFailed).message, "retried for long poll operation")
+    test.eq((failed as retry.TokenAcquisitionFailed).delayMs, 50)
+end
+
+function suite.theLeastRecentlyUsedScopeIsDropped(): nil
+    const strategy = retry.StandardRetryStrategy(random = noJitter, initialRetryTokens = 14, maxScopes = 1)
+    test.eq(refresh(strategy, first(strategy, "a"), Failure()) ~= nil, true)
+    -- "b" pushes "a" out, so "a" starts again with a full quota.
+    first(strategy, "b")
+    test.eq(refresh(strategy, first(strategy, "a"), Failure()) ~= nil, true)
+end
+
+function suite.aForeignTokenAndASecondOwnerAreRefused(): nil
+    const strategy = retry.StandardRetryStrategy()
+    test.raises(function(): nil
+        refresh(strategy, ForeignToken(), Failure())
+    end)
+    strategy:claim("client a")
+    test.contains(test.raises(function(): nil
+        strategy:claim("client b")
+    end), "already has an owner")
+    const adaptive = retry.AdaptiveRetryStrategy()
+    adaptive:claim("client a")
+    test.raises(function(): nil
+        adaptive:claim("client b")
+    end)
+end
+
+function suite.adaptiveLimitsTheSendingRateAfterAThrottle(): nil
+    local now = 100.0
+    const clock = function(): number return now end
+    const strategy = retry.AdaptiveRetryStrategy(random = noJitter, clock = clock)
+    -- Before any throttle no permit waits.
+    for _ = 1, 5 do
+        const response = strategy:acquireInitialToken(retry.AcquireInitialTokenRequest(scope = "s"))
+        test.eq((response as retry.AcquireInitialTokenResponse).delayMs, 0)
+        strategy:recordSuccess(retry.RecordSuccessRequest(token = (response as retry.AcquireInitialTokenResponse).token))
+        now += 0.5
+    end
+    -- A throttle turns the rate limit on: the next permits wait.
+    const throttled = refresh(strategy, first(strategy), Failure(throttle = true)) as retry.RefreshRetryTokenResponse
+    test.eq(throttled.delayMs >= 1000, true)
+    local waited = false
+    for _ = 1, 3 do
+        const response = strategy:acquireInitialToken(retry.AcquireInitialTokenRequest(scope = "s"))
+        if (response as retry.AcquireInitialTokenResponse).delayMs > 0 then
+            waited = true
+        end
+    end
+    test.eq(waited, true)
+    -- Another scope keeps its own rate.
+    const other = strategy:acquireInitialToken(retry.AcquireInitialTokenRequest(scope = "t"))
+    test.eq((other as retry.AcquireInitialTokenResponse).delayMs, 0)
+end
+
+-- Smithy-Java's RateLimiterTokenBucketTest at 98f5aad: a permit, then a
+-- success or a throttle, at each time; the measured rate and the fill rate
+-- after each, within 0.0001.
+function suite.theRateLimiterMatchesSmithyJavasTable(): nil
+    local now = 0.0
+    const bucket = ratelimiter.RateLimiterTokenBucket(clock = function(): number return now end)
+    const steps: {{number}} = {
+        {0.2, 0, 0.000000, 0.500000}, {0.4, 0, 0.000000, 0.500000}, {0.6, 0, 4.800000, 0.500000},
+        {0.8, 0, 4.800000, 0.500000}, {1.0, 0, 4.160000, 0.500000}, {1.2, 0, 4.160000, 0.691200},
+        {1.4, 0, 4.160000, 1.097600}, {1.6, 0, 5.632000, 1.638400}, {1.8, 0, 5.632000, 2.332800},
+        {2.0, 1, 4.326400, 3.028480}, {2.2, 0, 4.326400, 3.486639}, {2.4, 0, 4.326400, 3.821874},
+        {2.6, 0, 5.665280, 4.053386}, {2.8, 0, 5.665280, 4.200373}, {3.0, 0, 4.333056, 4.282037},
+        {3.2, 1, 4.333056, 2.997426}, {3.4, 0, 4.333056, 3.452226},
+    }
+    for _, step in ipairs(steps) do
+        now = step[1]
+        bucket:acquirePermit()
+        if step[2] == 1 then
+            bucket:updateRateAfterThrottling()
+        else
+            bucket:updateRateAfterSuccess()
+        end
+        near(bucket.measuredTxRate, step[3], 0.0001, `measured rate at ${now}`)
+        near(bucket.fillRate, step[4], 0.0001, `fill rate at ${now}`)
+    end
+    -- Long after the throttle the CUBIC rate (64.67) passes twice the
+    -- measured rate, which caps it.
+    now = 10.0
+    bucket:acquirePermit()
+    bucket:updateRateAfterSuccess()
+    near(bucket.measuredTxRate, 1.209468, 0.0001, "measured rate at 10")
+    near(bucket.fillRate, 2.418937, 0.0001, "fill rate at 10")
+end
+
+-- After a throttle measuring 0.008 requests a second the rate is under 1,
+-- so the bucket holds MIN_CAPACITY, 1 permit: 100 s later the first permit
+-- is free and the second waits (1 - 0) / 0.5 = 2 s.
+function suite.theBucketHoldsAtLeastOnePermit(): nil
+    local now = 100.0
+    const bucket = ratelimiter.RateLimiterTokenBucket(clock = function(): number return now end)
+    bucket:updateRateAfterThrottling()
+    near(bucket.maxCapacity, 1.0, 0.000001, "max capacity")
+    now = 200.0
+    near(bucket:acquirePermit(), 0.0, 0.000001, "first permit")
+    near(bucket:acquirePermit(), 2.0, 0.000001, "second permit")
+end
+
+-- Smithy-Java's SepCubicTest at 98f5aad, the SEP's CUBIC cases, within 0.001.
+function suite.theCubicRateMatchesTheSepCases(): nil
+    const success: {{number}} = {
+        {5, 7.0}, {6, 9.64893600966}, {7, 10.000030849917364}, {8, 10.453284520772092},
+        {9, 13.408697022224185}, {10, 21.26626835427364}, {11, 36.425998516920465},
+    }
+    for _, step in ipairs(success) do
+        near(ratelimiter.computeCubicSuccess(10, 5, step[1]), step[2], 0.001, `success at ${step[1]}`)
+    end
+    const mixed: {{number}} = {
+        {0, 5, 7.0}, {0, 6, 9.64893600966}, {1, 7, 6.754255206761999}, {1, 8, 4.727978644733399},
+        {0, 9, 6.606547753887045}, {0, 10, 6.763279816944947}, {0, 11, 7.598174833907107},
+        {0, 12, 11.511232804773524},
+    }
+    local lastMaxRate = 10.0
+    local lastThrottleTime = 5.0
+    local previous = 0.0
+    for _, step in ipairs(mixed) do
+        local rate: number
+        if step[1] == 1 then
+            rate = ratelimiter.computeCubicThrottle(previous)
+            lastMaxRate = previous
+            lastThrottleTime = step[2]
+        else
+            rate = ratelimiter.computeCubicSuccess(lastMaxRate, lastThrottleTime, step[2])
+        end
+        near(rate, step[3], 0.001, `mixed at ${step[2]}`)
+        previous = rate
+    end
+end
+
+-- On a frozen clock the first throttle measures 0.008 requests a second, so
+-- the fill rate is the 0.5 floor and each permit past the first waits 2 s
+-- more: 1000 + 2000 ms, then a long poll's 50 ms backoff plus 6000 ms.
+function suite.aLongPollRefusedForQuotaWaitsForAPermit(): nil
+    const strategy = retry.AdaptiveRetryStrategy(random = noJitter, clock = function(): number return 100.0 end, initialRetryTokens = 5)
+    const throttled = refresh(strategy, first(strategy), Failure(throttle = true)) as retry.RefreshRetryTokenResponse
+    test.eq(throttled.delayMs, 3000)
+    const response, failed = refresh(strategy, first(strategy, "s", retry.IS_LONG_POLLING), Failure())
+    test.eq(response, nil)
+    test.contains((failed as retry.TokenAcquisitionFailed).message, "retried for long poll operation")
+    test.eq((failed as retry.TokenAcquisitionFailed).delayMs, 6050)
+end
+
+-- A dropped scope's rate starts over, off; a kept one still waits.
+function suite.theLeastRecentlyUsedRateIsDropped(): nil
+    for _, case in ipairs({{1, 0}, {2, 4000}}) do
+        const strategy = retry.AdaptiveRetryStrategy(random = noJitter, clock = function(): number return 100.0 end, maxScopes = case[1])
+        test.eq((refresh(strategy, first(strategy, "a"), Failure(throttle = true)) as retry.RefreshRetryTokenResponse).delayMs, 3000)
+        first(strategy, "b")
+        const again = strategy:acquireInitialToken(retry.AcquireInitialTokenRequest(scope = "a"))
+        test.eq((again as retry.AcquireInitialTokenResponse).delayMs, case[2])
+    end
+end
+
+-- A throttling retry costs 5 and any other 14: 19 - 5 - 14 leaves 0.
+function suite.aThrottlingRetryCostsFive(): nil
+    const strategy = retry.StandardRetryStrategy(random = noJitter, initialRetryTokens = 19, attemptLimit = 10)
+    local token = first(strategy)
+    token = (refresh(strategy, token, Failure(throttle = true)) as retry.RefreshRetryTokenResponse).token
+    token = (refresh(strategy, token, Failure()) as retry.RefreshRetryTokenResponse).token
+    const response, failed = refresh(strategy, token, Failure(throttle = true))
+    test.eq(response, nil)
+    test.contains((failed as retry.TokenAcquisitionFailed).message, "The cost of retrying (5) exceeds the available retry capacity (0/19).")
+end
+
+-- A success with no retry spent still refills 1.
+function suite.aSuccessRefillsAtLeastOne(): nil
+    const strategy = retry.StandardRetryStrategy(random = noJitter, initialRetryTokens = 14, attemptLimit = 10)
+    refresh(strategy, first(strategy), Failure())
+    strategy:recordSuccess(retry.RecordSuccessRequest(token = first(strategy)))
+    const response, failed = refresh(strategy, first(strategy), Failure())
+    test.eq(response, nil)
+    test.contains((failed as retry.TokenAcquisitionFailed).message, "The cost of retrying (14) exceeds the available retry capacity (1/14).")
+end
+
+-- The exponent stops at RETRIES_ATTEMPTED_CEILING, 30: with a 1 ms base and
+-- Smithy-Java's largest backoff, 2^31 - 1 ms, attempt n waits 2^(n - 2) ms up
+-- to attempt 30 and 2^28 ms after it, so any other ceiling shows. With the
+-- defaults a high attempt keeps the 20 s maximum instead of an overflow.
+function suite.theBackoffExponentStopsAtThirty(): nil
+    const wide = retry.StandardRetryStrategy(
+        random = noJitter, attemptLimit = 40, initialRetryTokens = 100000,
+        backoffBaseDelayMs = 1, backoffMaxBackoffMs = 2147483647
+    )
+    local token = first(wide)
+    for attempt = 2, 40 do
+        const next = refresh(wide, token, Failure()) as retry.RefreshRetryTokenResponse
+        test.eq(next.delayMs, 1 << (math.min(attempt, 30) - 2))
+        token = next.token
+    end
+    const strategy = retry.StandardRetryStrategy(random = noJitter, attemptLimit = 70, initialRetryTokens = 100000)
+    token = first(strategy)
+    for attempt = 2, 70 do
+        const next = refresh(strategy, token, Failure()) as retry.RefreshRetryTokenResponse
+        if attempt >= 11 then
+            test.eq(next.delayMs, 20000)
+        end
+        token = next.token
+    end
+end
+
+-- The default clock is the monotonic one in seconds, with a sub-second part,
+-- not whole seconds.
+function suite.theDefaultClockIsSubSecond(): nil
+    const start = ratelimiter.systemClock()
+    local later = ratelimiter.systemClock()
+    while later == start do
+        later = ratelimiter.systemClock()
+    end
+    test.eq(later > start, true)
+    test.eq(later - start < 1.0, true)
+    local fractional = false
+    for _ = 1, 20 do
+        const reading = ratelimiter.systemClock()
+        if reading ~= math.floor(reading) then
+            fractional = true
+        end
+    end
+    test.eq(fractional, true)
+end
+
+return suite

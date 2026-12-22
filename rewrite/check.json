@@ -4,7 +4,7 @@
     {"name": "build", "command": null},
     {"name": "vet", "command": null},
     {"name": "unit tests of the changed packages", "command": null},
-    {"name": "depcheck", "command": null},
+    {"name": "depcheck", "command": "sh scripts/depcheck/run.sh"},
     {"name": "level imports", "command": null},
     {"name": "moved imports", "command": null},
     {"name": "author checks", "command": "python3 .github/rewrite/author_checks.py {check_json} --fast"}

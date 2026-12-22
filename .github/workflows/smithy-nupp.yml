@@ -130,6 +130,10 @@ jobs:
           sh scripts/test-wrapper.sh
           sh scripts/test-bootstrap.sh
           sh scripts/test-pkg.sh
+          sh scripts/test-fuzz.sh
+          sh scripts/test-coverage.sh
+          sh scripts/test-mutation.sh
+          sh scripts/test-bench.sh
 
       - name: Restore package compilation state
         uses: actions/cache@v4

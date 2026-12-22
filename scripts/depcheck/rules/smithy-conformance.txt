@@ -1,0 +1,4 @@
+# smithy.conformance: the rewrite packages it may import beyond its
+# ## Levels row. Its tests drive cases through the client stack with a test
+# invoker, as the oracle runner's tests do.
+tests: smithy.auth, smithy.aws, smithy.client, smithy.codec, smithy.dynamic, smithy.endpoints

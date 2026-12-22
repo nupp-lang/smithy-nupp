@@ -1,10 +1,17 @@
 --[[
 smithy.retry: the retry contract, after Smithy-Java's retries-api module:
 RetryStrategy and RetryToken, the request and response values of each call,
-RetryInfo and RetrySafety, and TokenAcquisitionFailed. Delays are whole
-milliseconds. It imports no other rewrite package.
+RetryInfo and RetrySafety, and TokenAcquisitionFailed; and the standard and
+adaptive strategies, after its retries module, which keep a retry quota per
+scope and wait an exponential delay with full jitter before each retry. The
+adaptive strategy also limits the client's sending rate after throttling,
+with the CUBIC rate rule. Delays are whole milliseconds. It imports no other
+rewrite package.
 ]]
 module smithy.retry
+
+const ratelimiter = require("smithy.retry.ratelimiter")
+const {type RateLimiterTokenBucket} = require("smithy.retry.ratelimiter")
 
 --- The acquire flag that marks a long-polling operation, as Smithy-Java's
 --- AcquireInitialTokenFlags.IS_LONG_POLLING.
@@ -107,4 +114,394 @@ end
 --- @raises string "unimplemented"
 export function noRetries(): RetryStrategy
     error("unimplemented")
+end
+
+-- The ceiling on retries counted in the exponent, as Smithy-Java's
+-- RETRIES_ATTEMPTED_CEILING: floor(log2(2^31 - 1)).
+const RETRIES_ATTEMPTED_CEILING: integer = 30
+-- The most a service's suggested delay may add to the computed backoff.
+const SUGGESTED_DELAY_SLACK_MS: integer = 5000
+
+--- Refuses a second owner, as Smithy-Java's Claimable: a stateful strategy
+--- keeps quota and rate state that two clients must not share.
+export interface Claimable
+    --- Records owner as the one owner of the strategy.
+    --- @raises string when the strategy already has an owner
+    claim: function(self: Claimable, owner: any): nil
+end
+
+-- What a failure says about itself, read through its RetryInfo or the
+-- RetryInfo of a failure it wraps as its cause, as Smithy-Java's getInfo.
+local function infoOf(failure: any): any
+    local current = failure
+    local depth = 0
+    while type(current) == "table" and depth < 32 do
+        if type((current as {[string]: any}).isRetrySafe) == "function" and type((current as {[string]: any}).isThrottle) == "function" then
+            return current
+        end
+        current = (current as {[string]: any}).cause
+        depth += 1
+    end
+    return nil
+end
+
+local function isThrottle(failure: any): boolean
+    const info = infoOf(failure)
+    return info ~= nil and (info:isThrottle() as boolean)
+end
+
+local function isRetrySafe(failure: any): boolean
+    const info = infoOf(failure)
+    return info ~= nil and (info:isRetrySafe() as RetrySafety) == "yes"
+end
+
+-- The token a strategy of this module issues: the scope, the flags, the
+-- 1-based attempt, the quota the last retry spent and what is left, and the
+-- failures so far.
+local record StrategyToken is RetryToken
+    @readonly scope: string
+    @readonly flags: integer
+    @readonly attempt: integer
+    @readonly capacityAcquired: integer
+    @readonly capacityRemaining: integer
+    @readonly failures: {any}
+end
+
+local function withToken(token: StrategyToken, changes: {[string]: any}): StrategyToken
+    const failures: {any} = {}
+    for index, failure in ipairs(token.failures) do
+        failures[index] = failure
+    end
+    if changes.failure ~= nil then
+        failures[#failures + 1] = changes.failure
+    end
+    return StrategyToken(
+        scope = token.scope, flags = token.flags,
+        attempt = token.attempt + ((changes.nextAttempt as boolean?) and 1 or 0),
+        capacityAcquired = (changes.capacityAcquired as integer?) ?? token.capacityAcquired,
+        capacityRemaining = (changes.capacityRemaining as integer?) ?? token.capacityRemaining,
+        failures = failures
+    )
+end
+
+local function asStrategyToken(token: RetryToken): StrategyToken
+    if not (token is StrategyToken) then
+        error("this retry token was not issued by this retry strategy", 3)
+    end
+    return token as StrategyToken
+end
+
+-- A scope's retry quota, as Smithy-Java's TokenBucket.
+local record QuotaBucket
+    @readonly maxCapacity: integer
+    capacity: integer
+end
+
+-- Per-scope state, the most recently used kept and the rest dropped past
+-- maxScopes, as Smithy-Java's TokenBucketStore.
+local record ScopeStore
+    @readonly maxScopes: integer
+    @readonly create: function(): any
+    entries: {[string]: any}
+    order: {string}
+
+    function get(self, scope: string): any
+        local value = self.entries[scope]
+        for index, name in ipairs(self.order) do
+            if name == scope then
+                table.remove(self.order, index)
+                break
+            end
+        end
+        if value == nil then
+            value = self.create()
+            self.entries[scope] = value
+        end
+        self.order[#self.order + 1] = scope
+        while #self.order > self.maxScopes do
+            self.entries[table.remove(self.order, 1) as string] = nil
+        end
+        return value
+    end
+end
+
+-- The exponential delay with full jitter of attempt, as Smithy-Java's
+-- ExponentialDelayWithJitter: none for the first attempt, else
+-- min(base * 2^(attempt - 2), max) times a jitter in (0, 1], at least 1.
+local function jittered(random: function(): number, baseMs: integer, maxMs: integer, attempt: integer): integer
+    if attempt <= 1 then
+        return 0
+    end
+    const retries = math.min(attempt, RETRIES_ATTEMPTED_CEILING)
+    const delay = math.min(baseMs * (1 << (retries - 2)), maxMs)
+    if delay <= 0 then
+        return 0
+    end
+    const jitter = 1.0 - random()
+    const scaled = math.floor(jitter * delay) as integer
+    return math.max(1, scaled)
+end
+
+-- BaseRetryStrategy.
+local record Engine
+    @readonly maxAttempts: integer
+    @readonly backoffBaseDelayMs: integer
+    @readonly throttlingBackoffBaseDelayMs: integer
+    @readonly backoffMaxBackoffMs: integer
+    @readonly retryCost: integer
+    @readonly throttlingRetryCost: integer
+    @readonly random: function(): number
+    @readonly quotas: ScopeStore
+    owner: any = nil
+
+    function claim(self, owner: any): nil
+        if owner == nil then
+            error("a retry strategy's owner must not be nil", 3)
+        end
+        if self.owner ~= nil then
+            error("this retry strategy already has an owner; build another for another client", 3)
+        end
+        self.owner = owner
+        return nil
+    end
+
+    function acquireInitial(self, request: AcquireInitialTokenRequest, delayMs: integer): AcquireInitialTokenResponse
+        const quota = self.quotas:get(request.scope) as QuotaBucket
+        const token = StrategyToken(
+            scope = request.scope, flags = request.flags, attempt = 1,
+            capacityAcquired = 0, capacityRemaining = quota.capacity, failures = {}
+        )
+        return AcquireInitialTokenResponse(token = token, delayMs = delayMs)
+    end
+
+    function backoff(self, request: RefreshRetryTokenRequest, token: StrategyToken): integer
+        const base = isThrottle(request.failure) and self.throttlingBackoffBaseDelayMs or self.backoffBaseDelayMs
+        const delay = jittered(self.random, base, self.backoffMaxBackoffMs, token.attempt)
+        const suggested = request.suggestedDelayMs
+        if suggested == nil then
+            return delay
+        end
+        return math.min(math.max(suggested as integer, delay), delay + SUGGESTED_DELAY_SLACK_MS)
+    end
+
+    -- Returns the refreshed token, or the failure and its delay. permit, the
+    -- adaptive strategy's, adds a send permit's wait to a long poll's delay,
+    -- as its computeBackoff override does in Smithy-Java.
+    function refresh(self, request: RefreshRetryTokenRequest, permit: (function(scope: string): integer)?): (StrategyToken?, TokenAcquisitionFailed?)
+        const token = asStrategyToken(request.token)
+        const quota = self.quotas:get(token.scope) as QuotaBucket
+        const failure = request.failure
+        if not isRetrySafe(failure) then
+            return nil, TokenAcquisitionFailed(
+                message = `Request attempt ${token.attempt} encountered non-retryable failure`,
+                token = withToken(token, {capacityRemaining = quota.capacity, failure = failure}), cause = failure
+            )
+        end
+        if token.attempt >= self.maxAttempts then
+            const refused = withToken(token, {capacityRemaining = quota.capacity, failure = failure})
+            return nil, TokenAcquisitionFailed(
+                message = `Request will not be retried. Retries have been exhausted (cost: 0, capacity: ${refused.capacityAcquired}/${refused.capacityRemaining})`,
+                token = refused, cause = failure
+            )
+        end
+        const cost = isThrottle(failure) and self.throttlingRetryCost or self.retryCost
+        if quota.capacity - cost < 0 then
+            const message = `The cost of retrying (${cost}) exceeds the available retry capacity (${quota.capacity}/${quota.maxCapacity}).`
+            if (token.flags & IS_LONG_POLLING) ~= 0 then
+                const refused = withToken(token, {nextAttempt = true, capacityRemaining = quota.capacity, capacityAcquired = 0, failure = failure})
+                return nil, TokenAcquisitionFailed(
+                    message = `Request will be retried for long poll operation despite failing to acquire retry quota. ${message}`,
+                    token = refused, cause = failure,
+                    delayMs = self:backoff(request, refused) + (permit ~= nil and (permit as function(scope: string): integer)(refused.scope) or 0)
+                )
+            end
+            return nil, TokenAcquisitionFailed(
+                message = `Request will not be retried to protect the caller and downstream service. ${message}`,
+                token = withToken(token, {capacityRemaining = quota.capacity, capacityAcquired = 0, failure = failure}),
+                cause = failure
+            )
+        end
+        quota.capacity -= cost
+        return withToken(token, {nextAttempt = true, capacityAcquired = cost, capacityRemaining = quota.capacity, failure = failure}), nil
+    end
+
+    function success(self, request: RecordSuccessRequest): StrategyToken
+        const token = asStrategyToken(request.token)
+        const quota = self.quotas:get(token.scope) as QuotaBucket
+        quota.capacity = math.min(quota.capacity + math.max(token.capacityAcquired, 1), quota.maxCapacity)
+        return withToken(token, {capacityRemaining = quota.capacity})
+    end
+end
+
+local function defaultRandom(): number
+    return math.random()
+end
+
+local function engineOf(fields: {[string]: any}): Engine
+    const initial = fields.initialRetryTokens as integer
+    const maxAttempts = fields.attemptLimit as integer
+    if maxAttempts < 1 then
+        error("attemptLimit must be at least 1", 3)
+    end
+    return Engine(
+        maxAttempts = maxAttempts,
+        backoffBaseDelayMs = fields.backoffBaseDelayMs as integer,
+        throttlingBackoffBaseDelayMs = fields.throttlingBackoffBaseDelayMs as integer,
+        backoffMaxBackoffMs = fields.backoffMaxBackoffMs as integer,
+        retryCost = fields.retryCost as integer,
+        throttlingRetryCost = fields.throttlingRetryCost as integer,
+        random = (fields.random as (function(): number)?) ?? defaultRandom,
+        quotas = ScopeStore(
+            maxScopes = fields.maxScopes as integer, entries = {}, order = {},
+            create = function(): any
+                return QuotaBucket(maxCapacity = initial, capacity = initial)
+            end
+        )
+    )
+end
+
+-- A strategy's clock in seconds: its clock field, the test seam, or the
+-- monotonic system clock.
+local function clockOf(strategy: any): function(): number
+    return (strategy.clock as (function(): number)?) ?? ratelimiter.systemClock
+end
+
+-- The shared engine of a strategy, made on first use from its settings,
+-- with the adaptive strategy's per-scope rates beside it.
+-- Each strategy's engine and rates, by strategy, dropped with it.
+const engines: {[any]: Engine} = setmetatable({}, {__mode = "k"}) as {[any]: Engine}
+const rateStores: {[any]: ScopeStore} = setmetatable({}, {__mode = "k"}) as {[any]: ScopeStore}
+
+local function stateOf(strategy: any): Engine
+    if engines[strategy] == nil then
+        engines[strategy] = engineOf(strategy as {[string]: any})
+        rateStores[strategy] = ScopeStore(
+            maxScopes = strategy.maxScopes as integer, entries = {}, order = {},
+            create = function(): any
+                return ratelimiter.RateLimiterTokenBucket(clock = clockOf(strategy))
+            end
+        )
+    end
+    return engines[strategy] as Engine
+end
+
+local function ratesOf(strategy: any): ScopeStore
+    stateOf(strategy)
+    return rateStores[strategy] as ScopeStore
+end
+
+--- The standard retry strategy, as Smithy-Java's StandardRetryStrategy. Its
+--- settings default to Smithy-Java's: attemptLimit 3, the field Smithy-Java's
+--- builder calls maxAttempts, since a field may not share a method's name, a 50 ms base delay, a 1000
+--- ms base delay after throttling, a 20 s most backoff, a retry cost of 14, a
+--- cost of 5 after throttling, 500 quota tokens per scope and 128 scopes.
+--- random returns a number in [0, 1) for the jitter. It retries a failure
+--- whose RetryInfo says "yes", while the attempt is below maxAttempts and
+--- the scope's quota covers the cost; a success refills what the last retry
+--- spent, at least 1. A service's suggested delay is held between the
+--- backoff and the backoff plus 5 s. It has one owner.
+export record StandardRetryStrategy is RetryStrategy, Claimable
+    @readonly attemptLimit: integer = 3
+    @readonly backoffBaseDelayMs: integer = 50
+    @readonly throttlingBackoffBaseDelayMs: integer = 1000
+    @readonly backoffMaxBackoffMs: integer = 20000
+    @readonly retryCost: integer = 14
+    @readonly throttlingRetryCost: integer = 5
+    @readonly initialRetryTokens: integer = 500
+    @readonly maxScopes: integer = 128
+    @readonly random: (function(): number)? = nil
+
+    function claim(self, owner: any): nil
+        return stateOf(self):claim(owner)
+    end
+
+    function acquireInitialToken(self, request: AcquireInitialTokenRequest): (AcquireInitialTokenResponse?, TokenAcquisitionFailed?)
+        return stateOf(self):acquireInitial(request, 0), nil
+    end
+
+    function refreshRetryToken(self, request: RefreshRetryTokenRequest): (RefreshRetryTokenResponse?, TokenAcquisitionFailed?)
+        const engine = stateOf(self)
+        const token, failed = engine:refresh(request)
+        if token == nil then
+            return nil, failed
+        end
+        return RefreshRetryTokenResponse(token = token as StrategyToken, delayMs = engine:backoff(request, token as StrategyToken)), nil
+    end
+
+    function recordSuccess(self, request: RecordSuccessRequest): RecordSuccessResponse
+        return RecordSuccessResponse(token = stateOf(self):success(request))
+    end
+
+    function maxAttempts(self): integer
+        return stateOf(self).maxAttempts
+    end
+end
+
+-- The whole milliseconds to wait for a send permit of scope, rounded up so
+-- an attempt never goes before its permit, as the adaptive strategy's
+-- acquirePermit in Smithy-Java.
+local function permitMs(strategy: any, scope: string): integer
+    const bucket = ratesOf(strategy):get(scope) as RateLimiterTokenBucket
+    return math.ceil(bucket:acquirePermit() * 1000) as integer
+end
+
+--- The adaptive retry strategy, as Smithy-Java's AdaptiveRetryStrategy: the
+--- standard strategy's rules and defaults, and a client-side sending rate
+--- per scope. Before the first throttle it adds no delay. After a throttle
+--- the scope's rate drops to 0.7 of the measured rate, and each success
+--- raises it on the CUBIC curve, at most twice the measured rate; every
+--- attempt waits for a permit at that rate, a long poll refused for quota
+--- included. clock returns seconds; nil reads the monotonic clock, with its
+--- sub-second part, as Smithy-Java's SystemClock. random and
+--- clock are the strategy's test seam, as Smithy-Java's tests pass a Random
+--- supplier and a RateLimiterClock.
+export record AdaptiveRetryStrategy is RetryStrategy, Claimable
+    @readonly attemptLimit: integer = 3
+    @readonly backoffBaseDelayMs: integer = 50
+    @readonly throttlingBackoffBaseDelayMs: integer = 1000
+    @readonly backoffMaxBackoffMs: integer = 20000
+    @readonly retryCost: integer = 14
+    @readonly throttlingRetryCost: integer = 5
+    @readonly initialRetryTokens: integer = 500
+    @readonly maxScopes: integer = 128
+    @readonly random: (function(): number)? = nil
+    @readonly clock: (function(): number)? = nil
+
+    function claim(self, owner: any): nil
+        return stateOf(self):claim(owner)
+    end
+
+    function acquireInitialToken(self, request: AcquireInitialTokenRequest): (AcquireInitialTokenResponse?, TokenAcquisitionFailed?)
+        const engine = stateOf(self)
+        return engine:acquireInitial(request, permitMs(self, request.scope)), nil
+    end
+
+    function refreshRetryToken(self, request: RefreshRetryTokenRequest): (RefreshRetryTokenResponse?, TokenAcquisitionFailed?)
+        const engine = stateOf(self)
+        const token, failed = engine:refresh(request, function(scope: string): integer
+            return permitMs(self, scope)
+        end)
+        if token == nil then
+            return nil, failed
+        end
+        const refreshed = token as StrategyToken
+        if isThrottle(request.failure) then
+            const bucket = ratesOf(self):get(refreshed.scope) as RateLimiterTokenBucket
+            bucket:updateRateAfterThrottling()
+        end
+        const delay = engine:backoff(request, refreshed) + permitMs(self, refreshed.scope)
+        return RefreshRetryTokenResponse(token = refreshed, delayMs = delay), nil
+    end
+
+    function recordSuccess(self, request: RecordSuccessRequest): RecordSuccessResponse
+        const engine = stateOf(self)
+        const token = engine:success(request)
+        const bucket = ratesOf(self):get(token.scope) as RateLimiterTokenBucket
+        bucket:updateRateAfterSuccess()
+        return RecordSuccessResponse(token = token)
+    end
+
+    function maxAttempts(self): integer
+        return stateOf(self).maxAttempts
+    end
 end

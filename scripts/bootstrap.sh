@@ -18,7 +18,7 @@ set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 
 # Fixed dependency order, shared with check-all.sh.
-PACKAGES="smithy-model smithy-retry smithy-compat smithy-http smithy-schema smithy-auth smithy-serverprotocol smithy-codec smithy-endpoints smithy-client smithy-binding smithy-dynamic smithy-transport smithy-aws smithy-codegen smithy-conformance"
+PACKAGES="smithy-model smithy-retry smithy-telemetry smithy-compat smithy-http smithy-schema smithy-auth smithy-serverprotocol smithy-codec smithy-endpoints smithy-client smithy-binding smithy-dynamic smithy-transport smithy-aws smithy-codegen smithy-conformance"
 
 # The src roots of a package's transitive architecture dependencies, in
 # dependency order.

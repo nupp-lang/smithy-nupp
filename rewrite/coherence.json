@@ -1,0 +1,45 @@
+{
+  "commands": [
+    {
+      "name": "build",
+      "run": "sh scripts/bootstrap.sh --verify"
+    },
+    {
+      "name": "test",
+      "run": "sh scripts/check-all.sh"
+    },
+    {
+      "name": "dependency check",
+      "run": "sh scripts/depcheck/run.sh"
+    }
+  ],
+  "validate": [],
+  "milestones": {
+    "smithy-nupp-rewrite-segment-checkpoint": [
+      [
+        "--area",
+        "smithy-nupp-rewrite-design-core-model"
+      ],
+      [
+        "--area",
+        "smithy-nupp-rewrite-design-core-schema"
+      ],
+      [
+        "--area",
+        "smithy-nupp-rewrite-build-codecs"
+      ]
+    ],
+    "smithy-nupp-rewrite-aws-slice-checkpoint": [
+      [
+        "--area",
+        "smithy-nupp-rewrite-build-codecs"
+      ]
+    ]
+  },
+  "nightly": "nightly.yml",
+  "coverage_tests": {
+    "command": "sh scripts/coverage-test.sh {test}",
+    "ran": "^(?:PASS|FAIL) {test}$",
+    "skipped": "^SKIP {test}$"
+  }
+}
