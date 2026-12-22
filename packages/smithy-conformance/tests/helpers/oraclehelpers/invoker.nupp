@@ -139,7 +139,7 @@ local function attempt(request: InvocationRequest, protocols: client.ProtocolReg
         endpointResolver = resolverFor(request),
         endpointBuiltIns = {["SDK::Endpoint"] = request.endpoint},
         supportedAuthSchemes = {UnsignedSigV4Scheme()},
-        identityResolvers = {auth.StaticIdentityResolver("aws.credentials", FixtureIdentity())},
+        identityResolvers = {auth.identityResolverOf("aws.credentials", FixtureIdentity())},
         context = fixtureContext(), typeRegistry = schema.TypeRegistry.builder():build()
     ))
 end

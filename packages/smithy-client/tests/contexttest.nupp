@@ -14,7 +14,7 @@ end
 
 function suite.staticIdentityResolverReturnsItsIdentityAndType(): nil
     const identity = FixedIdentity(name = "fixture")
-    const resolver = auth.StaticIdentityResolver("aws.credentials", identity)
+    const resolver = auth.identityResolverOf("aws.credentials", identity)
     test.eq(resolver:identityType(), "aws.credentials")
     const result = resolver:resolveIdentity(schema.Context.create())
     test.eq(result.identity, identity)

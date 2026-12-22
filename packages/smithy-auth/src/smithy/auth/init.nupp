@@ -15,8 +15,7 @@ export type Identity = identity.Identity
 export type IdentityResult = identity.IdentityResult
 export const IdentityResult = identity.IdentityResult
 export type IdentityResolver = identity.IdentityResolver
-export type StaticIdentityResolver = identity.StaticIdentityResolver
-export const StaticIdentityResolver = identity.StaticIdentityResolver
+export const identityResolverOf = identity.identityResolverOf
 export const chainIdentityResolvers = identity.chainIdentityResolvers
 
 export type Signer = signer.Signer

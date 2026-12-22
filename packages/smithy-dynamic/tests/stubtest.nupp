@@ -176,7 +176,7 @@ local function attempt(loaded: model.Model, service: string, registry: client.Pr
     return dynamic.DynamicClient.create(loaded, id(service), registry, client.ClientConfig(
         transport = TraceTransport(),
         endpointBuiltIns = builtIns ?? {["SDK::Endpoint"] = "https://slice.example"},
-        supportedAuthSchemes = {TestScheme()}, identityResolvers = {auth.StaticIdentityResolver("aws.credentials", TestIdentity())},
+        supportedAuthSchemes = {TestScheme()}, identityResolvers = {auth.identityResolverOf("aws.credentials", TestIdentity())},
         context = schema.Context.create(), typeRegistry = schema.TypeRegistry.builder():build()
     ))
 end

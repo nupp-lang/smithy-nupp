@@ -1,7 +1,8 @@
 --[[
 smithy.auth.identity: identities and the resolvers that find them, as
 Smithy-Java's auth-api identity package: Identity, IdentityResult,
-IdentityResolver, StaticIdentityResolver and the resolver chain.
+IdentityResolver, the fixed resolver of IdentityResolver.of and the resolver
+chain.
 ]]
 module smithy.auth.identity
 
@@ -38,12 +39,11 @@ export interface IdentityResolver
     invalidate: function(self: IdentityResolver, rejectedIdentity: Identity): nil
 end
 
---- The resolver Smithy-Java's IdentityResolver.of returns: one fixed
---- identity of one type. A test and configuration fixture, never a
---- credential source. Its fields are private, as Smithy-Java's are; the
---- type field is not named identityType, as Smithy-Java's is, since a
---- record field may not share a method's name (NUPP2118).
-export record StaticIdentityResolver is IdentityResolver
+-- The resolver identityResolverOf returns, as Smithy-Java's package-private
+-- StaticIdentityResolver: one fixed identity of one type. The type field is
+-- not named identityType, as Smithy-Java's is, since a record field may not
+-- share a method's name.
+local record StaticIdentityResolver is IdentityResolver
     @private type: string
     @private result: IdentityResult
 
@@ -67,6 +67,14 @@ export record StaticIdentityResolver is IdentityResolver
     function invalidate(self, rejectedIdentity: Identity): nil
         return nil
     end
+end
+
+--- Returns a resolver of one fixed identity, of the type named identityType,
+--- as Smithy-Java's IdentityResolver.of: a test and configuration fixture,
+--- never a credential source. It reads no request property, and invalidate
+--- does nothing.
+export function identityResolverOf(identityType: string, identity: Identity): IdentityResolver
+    return StaticIdentityResolver(identityType, identity)
 end
 
 --- Returns a resolver that asks each of resolvers in order and returns the

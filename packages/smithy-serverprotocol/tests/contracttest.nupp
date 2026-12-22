@@ -1,11 +1,27 @@
 local test = require("assert")
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
 const serverprotocol = require("smithy.serverprotocol")
 local suite = {}
 
--- The contract's error value holds its fixed message.
-function suite.contractValuesKeepTheirFields(): nil
-    const failure = serverprotocol.ServerProtocolError(message = "body is not valid JSON")
-    test.eq(failure.message, "body is not valid JSON")
+-- A test protocol: the contract has one required member besides the
+-- writer, and an implementation outside the package satisfies it.
+local record TestProtocol is serverprotocol.ServerProtocol
+    function protocolId(self): model.ShapeId
+        return model.ShapeId.parse("aws.protocols#restJson1") as model.ShapeId
+    end
+
+    function serializeOutput(self, _: schema.ApiOperation, _: schema.SerializableStruct, isError: boolean): http.HttpResponse
+        return http.HttpResponse(
+            status = isError and 500 or 200, headers = http.HttpHeaders.of({}) as http.HttpHeaders,
+            body = http.EmptyBody.instance(), transfer = http.TransferState.notSent()
+        )
+    end
+end
+
+function suite.aProtocolOutsideThePackageImplementsTheContract(): nil
+    test.eq(TestProtocol():protocolId():tostring(), "aws.protocols#restJson1")
 end
 
 return suite

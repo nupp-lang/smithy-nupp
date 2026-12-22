@@ -22,8 +22,8 @@ Not designed here: the event signer of an auth scheme, Smithy-Java's `AuthScheme
 
 ## Files
 Package: `smithy.auth` at `packages/smithy-auth/`. These changes land in this PR:
-- The auth contracts move from the client's `packages/smithy-client/src/smithy/client/auth.nupp` to `packages/smithy-auth/src/smithy/auth/`, split into `identity.nupp`, `signer.nupp` and `scheme.nupp` beside the new `cache.nupp`, with `init.nupp` exporting them. `smithy.client` stops exporting the auth names. The client's `auth.nupp` keeps the client's own auth choice, `selectAuth`, which moves there from `pipeline.nupp` unchanged and isn't exported. The users of the contracts, `pipeline.nupp` and the tests of `smithy-client`, `smithy.aws`'s `sigv4.nupp`, `smithy.dynamic`'s `client.nupp` and its `stubtest`, and the conformance invoker, import them from `smithy.auth`.
-- `Identity.expirationTime` and `IdentityResolver.invalidate` are members every implementor writes, so the landed identities and resolvers gain them: `AwsCredentialsIdentity` and the test identities return nil, and `StaticIdentityResolver` and the test resolver do nothing on `invalidate`.
+- The auth contracts move from the client's `packages/smithy-client/src/smithy/client/auth.nupp` to `packages/smithy-auth/src/smithy/auth/`, split into `identity.nupp`, `signer.nupp` and `scheme.nupp` beside the new `cache.nupp`, with `init.nupp` exporting them. `smithy.client` stops exporting the auth names. The client's `auth.nupp` keeps the client's own auth choice, `selectAuth`, which moves there from `pipeline.nupp` and isn't exported; it keeps its rule and takes the operation, the client's schemes and its resolvers in place of the whole call. The users of the contracts, `pipeline.nupp` and the tests of `smithy-client`, `smithy.aws`'s `sigv4.nupp`, `smithy.dynamic`'s `client.nupp` and its `stubtest`, and the conformance invoker, import them from `smithy.auth`.
+- `Identity.expirationTime` and `IdentityResolver.invalidate` are members every implementor writes, so the landed identities and resolvers gain them: `AwsCredentialsIdentity` and the test identities return nil, and the fixed resolver and the test resolver do nothing on `invalidate`. The landed `StaticIdentityResolver` record becomes internal, as Smithy-Java's package-private `StaticIdentityResolver` is, and `identityResolverOf` builds it, as Smithy-Java's `IdentityResolver.of` does; its users call `identityResolverOf`.
 - `scripts/bootstrap.sh`, `scripts/check-all.sh` and `scripts/test-bootstrap.sh` add `smithy-auth` after `smithy-schema`, and give it and every package that imports the client its root. `bootstrap.sh` regenerates the manifests.
 
 | Path | Holds | Lands with |
@@ -37,7 +37,7 @@ Package: `smithy.auth` at `packages/smithy-auth/`. These changes land in this PR
 | `packages/smithy-auth/tests/contracttest.nupp` | build | spec |
 
 - `packages/smithy-auth/surface.json` records the new surface, and `packages/smithy-client/surface.json` drops the auth names.
-- `packages/smithy-auth/tests/contracttest.nupp` checks the contract's values and the landed `StaticIdentityResolver` without calling a stub, so the package's test step runs before the stubs are filled.
+- `packages/smithy-auth/tests/contracttest.nupp` checks the contract's values, `SignResult`'s and `CachingIdentityResolver`'s defaults and the fixed resolver of `identityResolverOf` without calling a stub, so the package's test step runs before the stubs are filled.
 
 ## Symbols and signatures
 The stubs give every signature; this section says what they can't.
@@ -45,7 +45,7 @@ The stubs give every signature; this section says what they can't.
 - `Identity` (`identity.nupp`): Smithy-Java's `Identity`. `expirationTime` returns epoch seconds, or nil for an identity that doesn't expire. Smithy-Java gives it a default body; here every identity writes it, as every member of the landed interfaces is written by its implementor.
 - `IdentityResult` (`identity.nupp`): Smithy-Java's `IdentityResult`, as a record with `identity`, `error` and `resolver`. An error text and a resolver name hold no secret. Smithy-Java's `unwrap` is left out: a caller reads `identity` and `error`, since errors are values.
 - `IdentityResolver` (`identity.nupp`): Smithy-Java's `IdentityResolver`. `identityType` is a text, such as `"aws.credentials"`, because Nupp has no class identity. `invalidate` is written by every resolver; one that keeps no identity does nothing.
-- `StaticIdentityResolver` (`identity.nupp`): the resolver Smithy-Java's `IdentityResolver.of` returns. It is the landed record, unchanged but for `invalidate`.
+- `identityResolverOf` (`identity.nupp`): Smithy-Java's `IdentityResolver.of(identityType, identity)`, as a function, because a Nupp interface holds no function. It returns the landed fixed resolver, now an internal record, as Smithy-Java's `StaticIdentityResolver` is package-private. It isn't a stub: the landed record already does what it returns.
 - `chainIdentityResolvers` (`identity.nupp`): Smithy-Java's `IdentityResolver.chain`, as a function, because a Nupp interface holds no function. D1 gives its rules.
 - `Signer`, `SignResult` and `AuthException` (`signer.nupp`): Smithy-Java's types of the same names, moved unchanged, except that `SignResult.signature` defaults to `""`, as Smithy-Java's one-argument constructor does. `Signer` has no `close`: no signer holds a resource.
 - `nullSigner` (`signer.nupp`): Smithy-Java's `Signer.nullSigner`, as a function.
@@ -53,7 +53,7 @@ The stubs give every signature; this section says what they can't.
 - `AuthSchemeOption` and `AuthSchemeResolverParams` (`scheme.nupp`): Smithy-Java's records of the same names. A nil override is Smithy-Java's empty `Context`.
 - `AuthSchemeResolver` (`scheme.nupp`): Smithy-Java's `AuthSchemeResolver`. `defaultAuthSchemeResolver` and `noAuthSchemeResolver` are its `DEFAULT` and `NO_AUTH`, as functions, so no package-level value calls a stub.
 - `noAuthAuthScheme` (`scheme.nupp`): Smithy-Java's `AuthScheme.noAuthAuthScheme`. Its resolver is internal, its `identityType` is `"smithy.api#noAuth"`, and it never fails.
-- `CachingIdentityResolver` (`cache.nupp`): Smithy-Java's `CachingIdentityResolver`, built with named fields in place of its builder: `delegate`, `prefetchBuffer`, `mandatoryRefreshWindow`, `allowExpiredCredentials`, `refreshBackoffMin`, `refreshBackoffMax` and `clock`, with Smithy-Java's defaults. Durations are seconds. Smithy-Java's `staleRefreshDelay` is the backoff pair. Its `executor`, `proactiveRefresh` and `closeDelegate` are left out, since no refresh runs in the background, and so is `identityMatcher`: `invalidate` matches the cached identity itself. D3 gives the rules.
+- `CachingIdentityResolver` (`cache.nupp`): Smithy-Java's `CachingIdentityResolver`, built with named fields in place of its builder: `delegate`, `prefetchBuffer`, `mandatoryRefreshWindow`, `allowExpiredCredentials`, `refreshBackoffMin`, `refreshBackoffMax` and `clock`, with Smithy-Java's defaults. Durations are seconds. Smithy-Java's `staleRefreshDelay` is the backoff pair. Its `executor`, `proactiveRefresh` and `closeDelegate` are left out, since no refresh runs in the background, and so is `identityMatcher`: `invalidate` matches the cached identity itself. Its settings are readable fields, where Smithy-Java's builder only sets them, since the named fields are the builder. D3 gives the rules.
 
 ## Contracts
 ### D1: Identity resolution
@@ -61,7 +61,7 @@ A resolver returns an `IdentityResult` with an identity or an error, and a chain
 
 | Input | Expected |
 | --- | --- |
-| `StaticIdentityResolver("aws.credentials", i):resolveIdentity(c)`, twice | `identity` is `i` both times; `identityType()` is `"aws.credentials"` |
+| `identityResolverOf("aws.credentials", i):resolveIdentity(c)`, twice | `identity` is `i` both times; `identityType()` is `"aws.credentials"` |
 | `chainIdentityResolvers({a, b})` where `a` fails with `"none"` and `b` returns `i` | `identity` is `i`; `b` is asked after `a` |
 | `chainIdentityResolvers({a, b})` where `a` returns `i` | `identity` is `i`; `b` is not asked |
 | `chainIdentityResolvers({a, b})` where both fail, with `"x"` and `"y"` | `identity` is nil; `error` names `"x"` then `"y"`; `resolver` is `"IdentityResolverChain"` |
@@ -134,7 +134,7 @@ An identity is immutable. A `CachingIdentityResolver` owns its cached identity a
 - `cachetest/windows`: the window cases of D3, with a fake clock, in `packages/smithy-auth/tests/cachetest.nupp`.
 - `cachetest/failures`: the failure, backoff and invalidation cases of D3.
 - `authtest/perAttempt`: the cases of D4, through the one pipeline, in `packages/smithy-client/tests/authtest.nupp`, which the core client's tasks add, as Open items 1 says.
-- `contracttest/contractValuesKeepTheirFieldsAndDefaults`: the contract's values and `StaticIdentityResolver`, which run before the stubs are filled, in `packages/smithy-auth/tests/contracttest.nupp`.
+- `contracttest/contractValuesKeepTheirFieldsAndDefaults`: the contract's values, the fixed resolver, `SignResult`'s `""` signature and `CachingIdentityResolver`'s defaults (a 60 second mandatory window, a 300 to 600 second backoff, no prefetch buffer, no expired credentials and the system clock), which run before the stubs are filled, in `packages/smithy-auth/tests/contracttest.nupp`.
 - `authtest/noSecretInFailures`: an identity failure and a signing failure carry no identity, key or token in their text, in the same file.
 - Covers `C5`: `smithy-nupp-rewrite-design-core-client`, `authtest/perAttempt`, as Open items 1 says
 

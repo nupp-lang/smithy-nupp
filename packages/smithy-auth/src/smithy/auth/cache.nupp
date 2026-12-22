@@ -22,15 +22,16 @@ const {type Identity, type IdentityResolver, type IdentityResult} = require("smi
 --- failure. After a failure with a cached identity, no refresh runs for a
 --- delay drawn evenly from refreshBackoffMin to refreshBackoffMax seconds.
 --- Durations are seconds and clock returns epoch seconds; a nil clock
---- reads the system time.
+--- reads the system time. Its settings are readable, as the named fields
+--- that build it stand for Smithy-Java's builder.
 export record CachingIdentityResolver is IdentityResolver
-    @private delegate: IdentityResolver
-    @private prefetchBuffer: number? = nil
-    @private mandatoryRefreshWindow: number = 60
-    @private allowExpiredCredentials: boolean = false
-    @private refreshBackoffMin: number = 300
-    @private refreshBackoffMax: number = 600
-    @private clock: (function(): number)? = nil
+    @readonly delegate: IdentityResolver
+    @readonly prefetchBuffer: number? = nil
+    @readonly mandatoryRefreshWindow: number = 60
+    @readonly allowExpiredCredentials: boolean = false
+    @readonly refreshBackoffMin: number = 300
+    @readonly refreshBackoffMax: number = 600
+    @readonly clock: (function(): number)? = nil
 
     --- Returns delegate's identity type.
     --- @raises string "unimplemented"
