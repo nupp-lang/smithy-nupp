@@ -28,7 +28,7 @@ local function response(body: string): http.HttpResponse
     )
 end
 
-local function json(): codec.Codec
+local function json(): schema.Codec
     return codec.JsonCodec.new(codec.JsonSettings())
 end
 

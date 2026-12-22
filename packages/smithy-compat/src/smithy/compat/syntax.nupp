@@ -75,8 +75,9 @@ export function span(nodes: {Node}): string
     return table.concat(out)
 end
 
---- The module root a packages/ directory owns: smithy-endpoint-compiler owns
---- smithy.endpointcompiler. Nil for a directory outside the smithy- naming.
+--- The module root a packages/ directory owns: smithy-<name> owns
+--- smithy.<name>, with the hyphens of <name> dropped. Nil for a directory
+--- outside the smithy- naming.
 export function modulename(directory: string): string?
     const rest = directory:match("^smithy%-(.+)$")
     if rest == nil then

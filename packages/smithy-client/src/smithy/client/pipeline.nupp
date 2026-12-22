@@ -7,12 +7,12 @@ serializes, resolves an endpoint, signs, sends or deserializes.
 ]]
 module smithy.client.pipeline
 
-const model = require("smithy.model")
 const schema = require("smithy.schema")
 const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
 const {type ClientProtocol, type ProtocolFailure} = require("smithy.client.protocol")
-const {type AuthScheme, type IdentityResolver, type Identity} = require("smithy.client.auth")
+const {type AuthScheme, type IdentityResolver, type Identity} = require("smithy.auth")
+const {selectAuth} = require("smithy.client.auth")
 const {type Context} = require("smithy.schema")
 
 --- What failed, as one of the pipeline's phases. "modeled" is a modeled
@@ -121,7 +121,6 @@ export record ClientCall
     end
 end
 
-const NO_AUTH = model.ShapeId.parse("smithy.api#noAuth") as model.ShapeId
 -- Smithy-Java's UNRESOLVED endpoint: the request is serialized against it
 -- once, and each attempt applies the resolved endpoint.
 const UNRESOLVED = endpoints.Endpoint(url = "/", headers = {}, properties = {})
@@ -158,30 +157,6 @@ local function fromFailure(call: ClientCall, failure: ProtocolFailure): SdkError
     )
 end
 
--- The auth option the call uses, as smithy-java's default resolver orders
--- them: the operation's effectiveAuthSchemes(), or smithy.api#noAuth when it
--- has none. A scheme is usable when the client supports it and it finds a
--- resolver. Returns nil scheme and nil resolver for smithy.api#noAuth.
-local function selectAuth(call: ClientCall): (boolean, AuthScheme?, IdentityResolver?)
-    local options = call.operation:effectiveAuthSchemes()
-    if #options == 0 then
-        options = {NO_AUTH}
-    end
-    for _, id in ipairs(options) do
-        if id:tostring() == NO_AUTH:tostring() then
-            return true, nil, nil
-        end
-        for _, scheme in ipairs(call.supportedAuthSchemes) do
-            if scheme:schemeId():tostring() == id:tostring() then
-                const resolver = scheme:identityResolver(call.identityResolvers)
-                if resolver ~= nil then
-                    return true, scheme, resolver
-                end
-            end
-        end
-    end
-    return false, nil, nil
-end
 
 --- The one invocation path, as smithy-java's ClientPipeline: one protocol
 --- over one transport, which it owns from the client's construction.
@@ -227,7 +202,7 @@ export record ClientPipeline
         if endpoint == nil then
             return nil, failed(call, "endpoint", unresolved?.kind ?? "NoMatch")
         end
-        const supported, scheme, resolver = selectAuth(call)
+        const supported, scheme, resolver = selectAuth(operation, call.supportedAuthSchemes, call.identityResolvers)
         if not supported then
             return nil, failed(call, "auth", "no supported auth scheme")
         end

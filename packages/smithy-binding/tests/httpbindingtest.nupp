@@ -2,9 +2,7 @@ local test = require("assert")
 const model = require("smithy.model")
 const schema = require("smithy.schema")
 const http = require("smithy.http")
-const endpoints = require("smithy.endpoints")
 const codec = require("smithy.codec")
-const client = require("smithy.client")
 const binding = require("smithy.binding")
 local suite = {}
 
@@ -137,7 +135,7 @@ local function operation(name: string): Operation
     )
 end
 
-local function json(): codec.Codec
+local function json(): schema.Codec
     return codec.JsonCodec.new(codec.JsonSettings())
 end
 
@@ -147,7 +145,7 @@ local function serializer(name: string, omitEmpty: boolean?): binding.RequestSer
         :operation(operation(name))
         :payloadCodec(json())
         :payloadMediaType("application/json")
-        :endpoint(endpoints.Endpoint(url = "https://slice.example", headers = {}, properties = {}))
+        :endpoint("https://slice.example")
         :omitEmptyPayload(omitEmpty ?? true)
 end
 
@@ -166,7 +164,7 @@ local function text(body: http.HttpBody): string
     return ""
 end
 
-local function request(name: string, members: {[string]: schema.Document}, omitEmpty: boolean?): (http.HttpRequest?, client.ProtocolError?)
+local function request(name: string, members: {[string]: schema.Document}, omitEmpty: boolean?): (http.HttpRequest?, schema.SerdeError?)
     return serializer(name, omitEmpty):shapeValue(doc(name, members)):serializeRequest()
 end
 
@@ -204,18 +202,18 @@ end
 
 function suite.testAMissingRequiredLabelNamesTheMember(): nil
     const problem = refused("Get", {name = schema.Document.of("n")})
-    test.eq(problem.member, "id")
+    test.eq(problem.path, "id")
     test.eq(problem.reason, "a required label is missing")
 end
 
 function suite.testAnEmptyLabelValueIsRefusedLikeAMissingOne(): nil
     -- smithy-java's PathSerializer emptyLabel refuses an empty string too.
     const problem = refused("Get", {id = schema.Document.of("")})
-    test.eq(problem.member, "id")
+    test.eq(problem.path, "id")
     test.eq(problem.reason, "a label is empty")
     -- An empty label with other members written is refused the same way.
     const withOthers = refused("Get", {name = schema.Document.of("n"), id = schema.Document.of("")})
-    test.eq(withOthers.member, "id")
+    test.eq(withOthers.path, "id")
     -- A label of one character is not empty.
     const one = request("Get", {id = schema.Document.of("x")}) as http.HttpRequest
     test.eq(one.uri:path(), "/things/x")
@@ -240,15 +238,15 @@ end
 
 function suite.testAMemberOutsideTheSliceIsRefusedNotDropped(): nil
     const prefix = refused("Prefix", {meta = schema.Document.of({a = SECRET})})
-    test.eq(prefix.member, "meta")
+    test.eq(prefix.path, "meta")
     const params = refused("Params", {extra = schema.Document.of({a = SECRET})})
-    test.eq(params.member, "extra")
+    test.eq(params.path, "extra")
     const payload = refused("Payload", {data = schema.Document.of(SECRET)})
-    test.eq(payload.member, "data")
+    test.eq(payload.path, "data")
     const tags = refused("Tags", {tags = schema.Document.of({SECRET})})
-    test.eq(tags.member, "tags")
+    test.eq(tags.path, "tags")
     const greedy = refused("Files", {path = schema.Document.of(SECRET)})
-    test.eq(greedy.member, "path")
+    test.eq(greedy.path, "path")
     test.eq(greedy.reason, "a greedy label is outside the slice")
     -- No reason holds the value the caller gave.
     for _, problem in ipairs({prefix, params, payload, tags, greedy}) do
@@ -284,13 +282,13 @@ end
 
 function suite.testTheEndpointIsJoinedAndAPathOnlyEndpointStaysRelative(): nil
     const base = serializer("Put"):shapeValue(doc("Put", {}))
-    const joined = base:endpoint(endpoints.Endpoint(url = "https://h.example/base", headers = {}, properties = {})):serializeRequest() as http.HttpRequest
+    const joined = base:endpoint("https://h.example/base"):serializeRequest() as http.HttpRequest
     test.eq(joined.uri:host(), "h.example")
     test.eq(joined.uri:path(), "/base/things")
     -- The pipeline's unresolved endpoint is "/": the path is the operation's.
-    const unresolved = base:endpoint(endpoints.Endpoint(url = "/", headers = {}, properties = {})):serializeRequest() as http.HttpRequest
+    const unresolved = base:endpoint("/"):serializeRequest() as http.HttpRequest
     test.eq(unresolved.uri:path(), "/things")
-    const bad = base:endpoint(endpoints.Endpoint(url = "not a url", headers = {}, properties = {})):serializeRequest()
+    const bad = base:endpoint("not a url"):serializeRequest()
     test.eq(bad, nil)
 end
 
@@ -312,7 +310,7 @@ local function response(status: integer, headers: {{string}}, body: string): htt
 end
 
 -- Reads one response into the named operation's output, a#Get's when nil.
-local function readOutput(reply: http.HttpResponse, mediaType: string?, name: string?): (schema.Document, client.ProtocolError?)
+local function readOutput(reply: http.HttpResponse, mediaType: string?, name: string?): (schema.Document, schema.SerdeError?)
     const builder = operation(name ?? "Get"):outputBuilder()
     local reader = binding.HttpBinding():responseDeserializer():payloadCodec(json())
     if mediaType ~= nil then
@@ -367,7 +365,7 @@ function suite.testBigNumbersKeepEveryDigitInALabelAQueryAHeaderAndTheBody(): ni
     -- A bigInteger header with a fraction is refused, naming the member.
     const fraction = response(200, {{"X-Whole", "1.5"}}, "")
     const _, refusal = readOutput(fraction, nil, "Big")
-    test.eq(refusal?.member, "whole")
+    test.eq(refusal?.path, "whole")
 end
 
 function suite.testAStreamBodyOfUnknownLengthIsReadToItsEnd(): nil
@@ -431,19 +429,19 @@ function suite.testABodyThatDoesNotParseIsAProblem(): nil
     local _, problem = readOutput(reply, "application/json")
     reply:close()
     test.eq(problem?.reason, "the response body does not parse")
-    test.eq(problem?.cause ~= nil, true)
+    test.eq(problem?.path, "")
 end
 
 function suite.testAHeaderValueThatDoesNotParseNamesTheMemberNotTheValue(): nil
     const reply = response(200, {{"X-Total", SECRET}}, "")
     local _, problem = readOutput(reply, nil)
     reply:close()
-    test.eq(problem?.member, "total")
+    test.eq(problem?.path, "total")
     test.eq((problem?.reason as string):find(SECRET, 1, true), nil)
     const flag = response(200, {{"X-Flag", "yes"}}, "")
     local _, bad = readOutput(flag, nil)
     flag:close()
-    test.eq(bad?.member, "flag")
+    test.eq(bad?.path, "flag")
 end
 
 function suite.testAnOutputWithAMemberOutsideTheSliceIsRefused(): nil

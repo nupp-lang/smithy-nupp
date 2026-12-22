@@ -5,6 +5,7 @@ const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
 const codec = require("smithy.codec")
 const client = require("smithy.client")
+const auth = require("smithy.auth")
 const {type ClientConfig} = require("smithy.client.pipeline")
 local suite = {}
 
@@ -78,7 +79,7 @@ local record TestProtocol is client.ClientProtocol
     @readonly outcome: string = "ok"
     @readonly errorSchema: schema.Schema? = nil
 
-    function payloadCodec(self): codec.Codec
+    function payloadCodec(self): schema.Codec
         return codec.JsonCodec.new(codec.JsonSettings())
     end
 
@@ -141,10 +142,13 @@ local record TestResolver is endpoints.EndpointResolver
     end
 end
 
-local record TestIdentity is client.Identity
+local record TestIdentity is auth.Identity
+    function expirationTime(self): number?
+        return nil
+    end
 end
 
-local record TestIdentityResolver is client.IdentityResolver
+local record TestIdentityResolver is auth.IdentityResolver
     @readonly type: string
     @readonly fails: boolean = false
 
@@ -152,30 +156,34 @@ local record TestIdentityResolver is client.IdentityResolver
         return self.type
     end
 
-    function resolveIdentity(self, _: schema.Context): client.IdentityResult
+    function resolveIdentity(self, _: schema.Context): auth.IdentityResult
         trace[#trace + 1] = `identity ${self.type}`
         if self.fails then
-            return client.IdentityResult(error = `no credentials for ${SECRET}`)
+            return auth.IdentityResult(error = `no credentials for ${SECRET}`)
         end
-        return client.IdentityResult(identity = TestIdentity())
+        return auth.IdentityResult(identity = TestIdentity())
+    end
+
+    function invalidate(self, _: auth.Identity): nil
+        return nil
     end
 end
 
-local record TestSigner is client.Signer
+local record TestSigner is auth.Signer
     @readonly mode: string = "ok"
 
-    function sign(self, request: http.HttpRequest, _: client.Identity, _: schema.Context): (client.SignResult?, client.AuthException?)
+    function sign(self, request: http.HttpRequest, _: auth.Identity, _: schema.Context): (auth.SignResult?, auth.AuthException?)
         trace[#trace + 1] = "sign"
         if self.mode == "fail" then
-            return nil, client.AuthException(message = "signing failed")
+            return nil, auth.AuthException(message = "signing failed")
         elseif self.mode == "cancel" then
             coroutine.checkpoint()
         end
-        return client.SignResult(signedRequest = request, signature = SIGNATURE), nil
+        return auth.SignResult(signedRequest = request, signature = SIGNATURE), nil
     end
 end
 
-local record TestScheme is client.AuthScheme
+local record TestScheme is auth.AuthScheme
     @readonly id: model.ShapeId
     @readonly type: string
     @readonly signs: TestSigner
@@ -184,7 +192,7 @@ local record TestScheme is client.AuthScheme
         return self.id
     end
 
-    function identityResolver(self, resolvers: {client.IdentityResolver}): client.IdentityResolver?
+    function identityResolver(self, resolvers: {auth.IdentityResolver}): auth.IdentityResolver?
         trace[#trace + 1] = `auth selection ${self.id:tostring()}`
         for _, resolver in ipairs(resolvers) do
             if resolver:identityType() == self.type then
@@ -194,7 +202,7 @@ local record TestScheme is client.AuthScheme
         return nil
     end
 
-    function signer(self): client.Signer
+    function signer(self): auth.Signer
         return self.signs
     end
 
@@ -241,8 +249,8 @@ end
 
 local record Case
     @readonly auth: {model.ShapeId} = {}
-    @readonly schemes: {client.AuthScheme} = {}
-    @readonly resolvers: {client.IdentityResolver} = {}
+    @readonly schemes: {auth.AuthScheme} = {}
+    @readonly resolvers: {auth.IdentityResolver} = {}
     @readonly protocol: TestProtocol? = nil
     @readonly resolverFails: boolean = false
     @readonly transportFails: boolean = false
@@ -251,11 +259,11 @@ end
 
 const SIGV4 = "aws.auth#sigv4"
 
-local function sigv4(signs: TestSigner?): {client.AuthScheme}
+local function sigv4(signs: TestSigner?): {auth.AuthScheme}
     return {TestScheme(id = id(SIGV4), type = "aws.credentials", signs = signs ?? TestSigner())}
 end
 
-local function credentials(fails: boolean?): {client.IdentityResolver}
+local function credentials(fails: boolean?): {auth.IdentityResolver}
     return {TestIdentityResolver(type = "aws.credentials", fails = fails ?? false)}
 end
 
@@ -321,8 +329,8 @@ end
 
 function suite.noAuthResolvesNoIdentityAndSignsNothing(): nil
     const registry = schemas()
-    for _, auth in ipairs({{}, {id("smithy.api#noAuth")}}) do
-        const output, problem, seen = run(Case(auth = auth, schemes = sigv4(nil), resolvers = credentials(nil)), registry)
+    for _, options in ipairs({{}, {id("smithy.api#noAuth")}}) do
+        const output, problem, seen = run(Case(auth = options, schemes = sigv4(nil), resolvers = credentials(nil)), registry)
         test.eq(output, "the output")
         test.eq(problem, nil)
         test.eq(table.concat(seen, " | "), "serialize / | endpoint | set endpoint https://slice.example | send | deserialize 200 | response closed | transport closed")
@@ -331,7 +339,7 @@ end
 
 function suite.aSchemeWithNoResolverIsSkippedForTheNext(): nil
     const registry = schemas()
-    const schemes: {client.AuthScheme} = {
+    const schemes: {auth.AuthScheme} = {
         TestScheme(id = id("a#first"), type = "none.registered", signs = TestSigner()),
         TestScheme(id = id(SIGV4), type = "aws.credentials", signs = TestSigner()),
     }

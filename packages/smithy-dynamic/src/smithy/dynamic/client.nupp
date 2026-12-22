@@ -13,7 +13,7 @@ const {type ClientProtocol, type ProtocolRegistry} = require("smithy.client.prot
 const endpoints = require("smithy.endpoints")
 const {ClientCall, ClientConfig, ClientPipeline, SdkError} = require("smithy.client.pipeline")
 const {type ClientConfig, type ClientPipeline, type SdkError} = require("smithy.client.pipeline")
-const {type AuthScheme, type IdentityResolver} = require("smithy.client.auth")
+const {type AuthScheme, type IdentityResolver} = require("smithy.auth")
 const {type Context} = require("smithy.schema")
 
 -- The service view of a loaded operation, as smithy-java's module-private
@@ -362,7 +362,7 @@ export record DynamicClient
                 config:close()
                 return nil, refused("endpoint", "no endpoint ruleset", name)
             end
-            const functions = endpoints.FunctionTable.standard()
+            const functions = endpoints.RulesExtension.standard()
             const ruleset, unparsed = endpoints.RuleSetParser.parse(raw, functions)
             if ruleset == nil then
                 config:close()

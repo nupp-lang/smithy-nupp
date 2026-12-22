@@ -4,9 +4,6 @@
   "exports": [
     { "name": "AmznErrorHeaderExtractor", "signature": "const = http.AmznErrorHeaderExtractor" },
     { "name": "AmznErrorHeaderExtractor", "signature": "type = record { function hasHeader(self, headers: http.HttpHeaders): boolean; function errorCode(self, headers: http.HttpHeaders): string?; function resolveId(self, headers: http.HttpHeaders, serviceNamespace: string, registry: schema.TypeRegistry): model.ShapeId? }" },
-    { "name": "AuthException", "signature": "const = auth.AuthException" },
-    { "name": "AuthException", "signature": "type = record { @readonly message: string }" },
-    { "name": "AuthScheme", "signature": "type = record { schemeId: function(self: AuthScheme): model.ShapeId; identityResolver: function(self: AuthScheme, resolvers: {IdentityResolver}): IdentityResolver?; signer: function(self: AuthScheme): Signer; getSignerProperties: function(self: AuthScheme, context: Context): Context; getIdentityProperties: function(self: AuthScheme, context: Context): Context }" },
     { "name": "ClientCall", "signature": "const = pipeline.ClientCall" },
     { "name": "ClientCall", "signature": "type = record { @private operation: schema.ApiOperation; @private input: schema.SerializableShape; @private endpointResolver: endpoints.EndpointResolver; @private endpointParameters: {[string]: any}; @private endpointBuiltIns: {[string]: any}; @private supportedAuthSchemes: {AuthScheme}; @private identityResolvers: {IdentityResolver}; @private context: Context; @private typeRegistry: schema.TypeRegistry }" },
     { "name": "ClientConfig", "signature": "const = pipeline.ClientConfig" },
@@ -20,10 +17,6 @@
     { "name": "HttpClientProtocol", "signature": "type = record { function setServiceEndpoint(self, request: http.HttpRequest, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?) }" },
     { "name": "HttpErrorDeserializer", "signature": "const = http.HttpErrorDeserializer" },
     { "name": "HttpErrorDeserializer", "signature": "type = record { @readonly codec: Codec; @readonly serviceId: model.ShapeId; @readonly knownErrorFactory: KnownErrorFactory? = nil; @readonly unknownErrorFactory: UnknownErrorFactory? = nil; @readonly headerErrorExtractor: HeaderErrorExtractor? = nil; @readonly errorPayloadParser: ErrorPayloadParser? = nil; @readonly requestIdHeader: string? = nil; @readonly maxBodyBytes: integer? = nil; function createError(self, operation: schema.ApiOperation, typeRegistry: schema.TypeRegistry, response: http.HttpResponse): ProtocolFailure }" },
-    { "name": "Identity", "signature": "type = record {}" },
-    { "name": "IdentityResolver", "signature": "type = record { identityType: function(self: IdentityResolver): string; resolveIdentity: function(self: IdentityResolver, requestProperties: Context): IdentityResult }" },
-    { "name": "IdentityResult", "signature": "const = auth.IdentityResult" },
-    { "name": "IdentityResult", "signature": "type = record { @readonly identity: Identity? = nil; @readonly error: string? = nil }" },
     { "name": "KnownErrorFactory", "signature": "type = record { createError: function(self: KnownErrorFactory, codec: Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?); function createErrorFromDocument(self, codec: Codec, response: http.HttpResponse, payload: string, document: schema.Document, builder: schema.ShapeBuilder<any>): (any?, ProtocolError?) }" },
     { "name": "ProtocolError", "signature": "const = protocol.ProtocolError" },
     { "name": "ProtocolError", "signature": "type = record { @readonly reason: string; @readonly member: string? = nil; @readonly cause: SerdeError? = nil }" },
@@ -34,11 +27,6 @@
     { "name": "SdkError", "signature": "const = pipeline.SdkError" },
     { "name": "SdkError", "signature": "type = record { @readonly category: SdkErrorCategory; @readonly reason: string; @readonly operation: string; @readonly httpStatus: integer? = nil; @readonly code: string? = nil; @readonly requestId: string? = nil; @readonly schema: schema.Schema? = nil; @readonly value: any? = nil; @readonly document: schema.Document? = nil }" },
     { "name": "SdkErrorCategory", "signature": "type = \"serialization\" | \"endpoint\" | \"auth\" | \"identity\" | \"signing\" | \"transport\" | \"deserialization\" | \"modeled\" | \"service\"" },
-    { "name": "SignResult", "signature": "const = auth.SignResult" },
-    { "name": "SignResult", "signature": "type = record { @readonly signedRequest: http.HttpRequest; @readonly signature: string }" },
-    { "name": "Signer", "signature": "type = record { sign: function(self: Signer, request: http.HttpRequest, identity: Identity, properties: Context): (SignResult?, AuthException?) }" },
-    { "name": "StaticIdentityResolver", "signature": "const = auth.StaticIdentityResolver" },
-    { "name": "StaticIdentityResolver", "signature": "type = record { @private type: string; @private result: IdentityResult; function identityType(self): string; function resolveIdentity(self, requestProperties: Context): IdentityResult }" },
     { "name": "UnknownErrorFactory", "signature": "type = record { createError: function(self: UnknownErrorFactory, status: integer, code: string?, requestId: string?, response: http.HttpResponse): ProtocolFailure }" }
   ]
 }

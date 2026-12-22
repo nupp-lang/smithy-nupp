@@ -16,7 +16,7 @@ end
 local record StubProtocol is client.ClientProtocol
     @readonly id: model.ShapeId
 
-    function payloadCodec(self): codec.Codec
+    function payloadCodec(self): schema.Codec
         return codec.JsonCodec.new(codec.JsonSettings())
     end
 

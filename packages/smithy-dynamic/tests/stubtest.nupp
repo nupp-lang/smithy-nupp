@@ -5,6 +5,7 @@ const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
 const codec = require("smithy.codec")
 const client = require("smithy.client")
+const auth = require("smithy.auth")
 const dynamic = require("smithy.dynamic")
 local suite = {}
 
@@ -64,7 +65,7 @@ end
 local record TestProtocol is client.ClientProtocol
     @readonly id: model.ShapeId
 
-    function payloadCodec(self): codec.Codec
+    function payloadCodec(self): schema.Codec
         return codec.JsonCodec.new(codec.JsonSettings())
     end
 
@@ -94,32 +95,35 @@ local record TestProtocol is client.ClientProtocol
             trace[#trace + 1] = `registry ${name} ${errors:createBuilder(id(name)) ~= nil}`
         end
         trace[#trace + 1] = `service ${operation:service():schema().id:tostring()}`
-        const auth = operation:effectiveAuthSchemes()
-        trace[#trace + 1] = `auth ${#auth > 0 and auth[1]:tostring() or "none"}`
+        const schemes = operation:effectiveAuthSchemes()
+        trace[#trace + 1] = `auth ${#schemes > 0 and schemes[1]:tostring() or "none"}`
         return schema.Document.ofStruct(operation:outputSchema(), {}), nil
     end
 end
 
-local record TestIdentity is client.Identity
-end
-
-local record TestSigner is client.Signer
-    function sign(self, request: http.HttpRequest, _: client.Identity, _: schema.Context): (client.SignResult?, client.AuthException?)
-        trace[#trace + 1] = "sign"
-        return client.SignResult(signedRequest = request, signature = "SIG"), nil
+local record TestIdentity is auth.Identity
+    function expirationTime(self): number?
+        return nil
     end
 end
 
-local record TestScheme is client.AuthScheme
+local record TestSigner is auth.Signer
+    function sign(self, request: http.HttpRequest, _: auth.Identity, _: schema.Context): (auth.SignResult?, auth.AuthException?)
+        trace[#trace + 1] = "sign"
+        return auth.SignResult(signedRequest = request, signature = "SIG"), nil
+    end
+end
+
+local record TestScheme is auth.AuthScheme
     function schemeId(self): model.ShapeId
         return id(SIGV4)
     end
 
-    function identityResolver(self, resolvers: {client.IdentityResolver}): client.IdentityResolver?
+    function identityResolver(self, resolvers: {auth.IdentityResolver}): auth.IdentityResolver?
         return resolvers[1]
     end
 
-    function signer(self): client.Signer
+    function signer(self): auth.Signer
         return TestSigner()
     end
 
@@ -172,7 +176,7 @@ local function attempt(loaded: model.Model, service: string, registry: client.Pr
     return dynamic.DynamicClient.create(loaded, id(service), registry, client.ClientConfig(
         transport = TraceTransport(),
         endpointBuiltIns = builtIns ?? {["SDK::Endpoint"] = "https://slice.example"},
-        supportedAuthSchemes = {TestScheme()}, identityResolvers = {client.StaticIdentityResolver("aws.credentials", TestIdentity())},
+        supportedAuthSchemes = {TestScheme()}, identityResolvers = {auth.identityResolverOf("aws.credentials", TestIdentity())},
         context = schema.Context.create(), typeRegistry = schema.TypeRegistry.builder():build()
     ))
 end

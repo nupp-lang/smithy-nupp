@@ -12,17 +12,16 @@ The slice routes smithy.api#http, httpLabel, httpQuery and httpHeader
 members of scalar types and every other member through the codec. A member
 with httpPrefixHeaders, httpQueryParams, httpPayload or httpResponseCode, a
 list, map, structure, blob, timestamp or document in a label, query or
-header, or a greedy label is outside the slice: it is a ProtocolError naming
-the member, never a silent drop. Every ProtocolError reason is a fixed text.
+header, or a greedy label is outside the slice: it is a SerdeError naming
+the member, never a silent drop. Every SerdeError reason is a fixed text.
 ]]
 module smithy.binding.httpbinding
 
 const schema = require("smithy.schema")
 const http = require("smithy.http")
-const endpoints = require("smithy.endpoints")
-const {type Codec} = require("smithy.codec")
-const {ProtocolError} = require("smithy.client.protocol")
-const {type ProtocolError} = require("smithy.client.protocol")
+const {type Codec} = require("smithy.schema")
+const {SerdeError} = require("smithy.schema")
+const {type SerdeError} = require("smithy.schema")
 
 const HTTP_TRAIT = "smithy.api#http"
 const LABEL_TRAIT = "smithy.api#httpLabel"
@@ -145,11 +144,11 @@ local record Router is schema.ShapeSerializer
     query: {{string}}
     headers: {{string}}
     body: {function(serializer: schema.ShapeSerializer): nil}
-    problem: ProtocolError?
+    problem: SerdeError?
 
     function fail(self, reason: string, member: string?): nil
         if self.problem == nil then
-            self.problem = ProtocolError(reason = reason, member = member)
+            self.problem = SerdeError(path = member ?? "", reason = reason)
         end
         return nil
     end
@@ -322,7 +321,7 @@ end
 -- percent-encoded value in labels, and the literal query it ends with. A
 -- greedy label, a label with no value and a label whose value is empty are
 -- each a problem naming it, as smithy-java's PathSerializer emptyLabel.
-local function expand(pattern: string, labels: {[string]: string}): (string?, {string}, ProtocolError?)
+local function expand(pattern: string, labels: {[string]: string}): (string?, {string}, SerdeError?)
     const mark = pattern:find("?", 1, true)
     const path = mark ~= nil and pattern:sub(1, (mark as integer) - 1) or pattern
     const literal: {string} = {}
@@ -341,18 +340,18 @@ local function expand(pattern: string, labels: {[string]: string}): (string?, {s
         end
         const close = path:find("}", open as integer, true)
         if close == nil then
-            return nil, literal, ProtocolError(reason = "the URI pattern has an unclosed label")
+            return nil, literal, SerdeError(path = "", reason = "the URI pattern has an unclosed label")
         end
         parts[#parts + 1] = path:sub(at, (open as integer) - 1)
         const name = path:sub((open as integer) + 1, (close as integer) - 1)
         if name:sub(-1) == "+" then
-            return nil, literal, ProtocolError(reason = "a greedy label is outside the slice", member = name:sub(1, -2))
+            return nil, literal, SerdeError(path = name:sub(1, -2), reason = "a greedy label is outside the slice")
         end
         const value = labels[name]
         if value == nil then
-            return nil, literal, ProtocolError(reason = "a required label is missing", member = name)
+            return nil, literal, SerdeError(path = name, reason = "a required label is missing")
         elseif value == "" then
-            return nil, literal, ProtocolError(reason = "a label is empty", member = name)
+            return nil, literal, SerdeError(path = name, reason = "a label is empty")
         end
         parts[#parts + 1] = encode(value as string)
         at = (close as integer) + 1
@@ -385,8 +384,9 @@ export record RequestSerializer
         return RequestSerializer(values = copy(self.values, "shapeValue", value))
     end
 
-    --- Returns a copy whose URI is relative to endpoint.
-    function endpoint(self, endpoint: endpoints.Endpoint): RequestSerializer
+    --- Returns a copy whose URI is relative to endpoint, the endpoint's URL
+    --- text, as Smithy-Java's RequestSerializer.endpoint takes a SmithyUri.
+    function endpoint(self, endpoint: string): RequestSerializer
         return RequestSerializer(values = copy(self.values, "endpoint", endpoint))
     end
 
@@ -398,24 +398,24 @@ export record RequestSerializer
     --- Builds the request: method and URI from the operation's
     --- smithy.api#http trait, labels, query and headers from their members,
     --- and the other members as the body. A missing required label, or a
-    --- member with a binding trait outside the segment, is a ProtocolError
+    --- member with a binding trait outside the segment, is a SerdeError
     --- naming the member.
-    function serializeRequest(self): (http.HttpRequest?, ProtocolError?)
+    function serializeRequest(self): (http.HttpRequest?, SerdeError?)
         const operation = self.values.operation as schema.ApiOperation?
         const codec = self.values.payloadCodec as Codec?
         const value = self.values.shapeValue as schema.SerializableShape?
         if operation == nil then
-            return nil, ProtocolError(reason = "the serializer has no operation")
+            return nil, SerdeError(path = "", reason = "the serializer has no operation")
         elseif codec == nil then
-            return nil, ProtocolError(reason = "the serializer has no payload codec")
+            return nil, SerdeError(path = "", reason = "the serializer has no payload codec")
         elseif value == nil then
-            return nil, ProtocolError(reason = "the serializer has no shape value")
+            return nil, SerdeError(path = "", reason = "the serializer has no shape value")
         end
         const rule = (operation as schema.ApiOperation):schema().traits:get(HTTP_TRAIT) as schema.Document?
         const method = rule ~= nil and (rule as schema.Document):getMember("method") or nil
         const uri = rule ~= nil and (rule as schema.Document):getMember("uri") or nil
         if method == nil or uri == nil then
-            return nil, ProtocolError(reason = "the operation has no http trait")
+            return nil, SerdeError(path = "", reason = "the operation has no http trait")
         end
         const router = Router(depth = 0, shape = nil, labels = {}, query = {}, headers = {}, body = {}, problem = nil)
         const shape = value as schema.SerializableShape
@@ -424,21 +424,20 @@ export record RequestSerializer
             return nil, router.problem
         end
         if router.shape == nil then
-            return nil, ProtocolError(reason = "the value is not a structure")
+            return nil, SerdeError(path = "", reason = "the value is not a structure")
         end
         const path, literal, problem = expand((uri as schema.Document):asString(), router.labels)
         if path == nil then
             return nil, problem
         end
-        local endpoint = self.values.endpoint as endpoints.Endpoint?
-        const text = endpoint ~= nil and (endpoint as endpoints.Endpoint).url or PLACEHOLDER_BASE
+        const text = (self.values.endpoint as string?) ?? PLACEHOLDER_BASE
         local base = io.URI.of(text)
         if base == nil and text:sub(1, 1) == "/" then
             const placeholder = io.URI.of(PLACEHOLDER_BASE) as io.URI
             base = placeholder:withpath(text)
         end
         if base == nil then
-            return nil, ProtocolError(reason = "endpoint URL does not parse")
+            return nil, SerdeError(path = "", reason = "endpoint URL does not parse")
         end
         const pairs: {string} = {}
         for _, item in ipairs(literal) do
@@ -454,7 +453,7 @@ export record RequestSerializer
         const builder = http.HttpRequestBuilder((method as schema.Document):asString(), target)
         for _, item in ipairs(router.headers) do
             if builder:addHeader(item[1], item[2]) ~= nil then
-                return nil, ProtocolError(reason = "a header member does not build", member = item[3])
+                return nil, SerdeError(path = item[3], reason = "a header member does not build")
             end
         end
         local hasBody = false
@@ -462,7 +461,7 @@ export record RequestSerializer
             const serializer = (codec as Codec):createSerializer()
             serializer:writeStruct(router.shape as schema.Schema, BodyStruct(shape = router.shape as schema.Schema, writes = router.body))
             if serializer:failure() ~= nil then
-                return nil, ProtocolError(reason = "the body does not serialize", cause = serializer:failure())
+                return nil, SerdeError(path = (serializer:failure())?.path ?? "", reason = "the body does not serialize")
             end
             const body = http.ByteBody(serializer:output())
             builder:setBody(body)
@@ -470,19 +469,19 @@ export record RequestSerializer
             -- one, as smithy-java's RequestSerializer.serializeRequest.
             builder.headers = builder.headers:without("Content-Length")
             if builder:addHeader("Content-Length", tostring(body:length())) ~= nil then
-                return nil, ProtocolError(reason = "the content length is not a header value")
+                return nil, SerdeError(path = "", reason = "the content length is not a header value")
             end
             hasBody = true
         end
         const mediaType = self.values.payloadMediaType as string?
         if mediaType ~= nil and (hasBody or self.values.omitEmptyPayload ~= true) and builder.headers:firstValue("content-type") == nil then
             if builder:addHeader("Content-Type", mediaType as string) ~= nil then
-                return nil, ProtocolError(reason = "the media type is not a header value")
+                return nil, SerdeError(path = "", reason = "the media type is not a header value")
             end
         end
         const built = builder:build()
         if built == nil then
-            return nil, ProtocolError(reason = "the request does not build")
+            return nil, SerdeError(path = "", reason = "the request does not build")
         end
         return built, nil
     end
@@ -537,7 +536,7 @@ local function mediaTypeMatches(actual: string, expected: string): boolean
 end
 
 -- Raises a failure of the shape a serde failure has, which deserialize turns
--- into a ProtocolError naming member.
+-- into a SerdeError naming member.
 local function refuse(member: string, message: string): nil
     error({path = member, trait = "binding", message = message})
 end
@@ -697,7 +696,7 @@ local record ResponseReader is schema.ShapeDeserializer
     @readonly response: http.HttpResponse
     @readonly codec: Codec?
     @readonly mediaType: string?
-    problem: ProtocolError?
+    problem: SerdeError?
 
     function outside(self): nil
         error({path = "", trait = "binding", message = "the response is not read as a structure"})
@@ -709,7 +708,7 @@ local record ResponseReader is schema.ShapeDeserializer
         for _, member in ipairs(target.members) do
             const placement = placementOf(member)
             if placement.kind == "outside" then
-                self.problem = ProtocolError(reason = "the member has a binding outside the slice", member = member.name)
+                self.problem = SerdeError(path = member.name, reason = "the member has a binding outside the slice")
                 return nil
             elseif placement.kind == "body" then
                 hasBody = true
@@ -730,12 +729,12 @@ local record ResponseReader is schema.ShapeDeserializer
         const wanted = self.mediaType
         const actual = self.headers:firstValue("content-type")
         if wanted ~= nil and actual ~= nil and not mediaTypeMatches(actual as string, wanted as string) then
-            self.problem = ProtocolError(reason = "the response Content-Type is not the protocol's")
+            self.problem = SerdeError(path = "", reason = "the response Content-Type is not the protocol's")
             return nil
         end
         const text = bodytext(self.response.body)
         if text == nil then
-            self.problem = ProtocolError(reason = "the response body is too large")
+            self.problem = SerdeError(path = "", reason = "the response body is too large")
             return nil
         end
         if (text as string) == "" then
@@ -743,14 +742,14 @@ local record ResponseReader is schema.ShapeDeserializer
         end
         const codec = self.codec
         if codec == nil then
-            self.problem = ProtocolError(reason = "the deserializer has no payload codec")
+            self.problem = SerdeError(path = "", reason = "the deserializer has no payload codec")
             return nil
         end
         const reader = (codec as Codec):createDeserializer(text as string)
         const pair: {any} = {state, consumer}
         reader:readStruct(target, pair, BODY_MEMBERS)
         if reader:failure() ~= nil then
-            self.problem = ProtocolError(reason = "the response body does not parse", cause = reader:failure())
+            self.problem = SerdeError(path = (reader:failure())?.path ?? "", reason = "the response body does not parse")
         end
         return nil
     end
@@ -889,13 +888,13 @@ export record ResponseDeserializer
     --- from the body into the builder. It reads the body once and leaves
     --- the response open.
     --- @raises any error the builder raises that is not a serde failure.
-    function deserialize(self): ProtocolError?
+    function deserialize(self): SerdeError?
         const builder = (self.values.outputShapeBuilder ?? self.values.errorShapeBuilder) as schema.ShapeBuilder<any>?
         const response = self.values.response as http.HttpResponse?
         if builder == nil then
-            return ProtocolError(reason = "the deserializer has no output or error builder")
+            return SerdeError(path = "", reason = "the deserializer has no output or error builder")
         elseif response == nil then
-            return ProtocolError(reason = "the deserializer has no response")
+            return SerdeError(path = "", reason = "the deserializer has no response")
         end
         const reader = ResponseReader(
             headers = (response as http.HttpResponse).headers, response = response as http.HttpResponse,
@@ -912,7 +911,7 @@ export record ResponseDeserializer
                 error(raised, 0)
             end
             const member = (failure as {[string]: any}).path as string
-            return ProtocolError(reason = "the response does not read into the shape", member = member ~= "" and member or nil)
+            return SerdeError(path = member, reason = "the response does not read into the shape")
         end
         return reader.problem
     end

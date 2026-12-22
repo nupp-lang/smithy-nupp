@@ -2,14 +2,13 @@
 smithy.client: the client runtime. So far it holds the protocol contracts
 of smithy-java's client-core (smithy.client.protocol) and client-http
 (smithy.client.http). It imports smithy.model, smithy.schema, smithy.http,
-smithy.endpoints and smithy.codec, never smithy.binding, smithy.dynamic or
+smithy.auth and smithy.endpoints, never smithy.binding, smithy.dynamic or
 smithy.aws.
 ]]
 module smithy.client
 
 const protocol = require("smithy.client.protocol")
 const http = require("smithy.client.http")
-const auth = require("smithy.client.auth")
 const pipeline = require("smithy.client.pipeline")
 
 export type ClientProtocol = protocol.ClientProtocol
@@ -29,18 +28,6 @@ export type AmznErrorHeaderExtractor = http.AmznErrorHeaderExtractor
 export const AmznErrorHeaderExtractor = http.AmznErrorHeaderExtractor
 export type ErrorPayloadParser = http.ErrorPayloadParser
 export const DEFAULT_ERROR_PAYLOAD_PARSER = http.DEFAULT_ERROR_PAYLOAD_PARSER
-export type Identity = auth.Identity
-export type IdentityResult = auth.IdentityResult
-export const IdentityResult = auth.IdentityResult
-export type IdentityResolver = auth.IdentityResolver
-export type StaticIdentityResolver = auth.StaticIdentityResolver
-export const StaticIdentityResolver = auth.StaticIdentityResolver
-export type Signer = auth.Signer
-export type SignResult = auth.SignResult
-export const SignResult = auth.SignResult
-export type AuthException = auth.AuthException
-export const AuthException = auth.AuthException
-export type AuthScheme = auth.AuthScheme
 export type SdkErrorCategory = pipeline.SdkErrorCategory
 export type SdkError = pipeline.SdkError
 export const SdkError = pipeline.SdkError

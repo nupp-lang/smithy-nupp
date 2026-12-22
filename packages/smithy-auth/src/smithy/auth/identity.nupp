@@ -1,0 +1,89 @@
+--[[
+smithy.auth.identity: identities and the resolvers that find them, as
+Smithy-Java's auth-api identity package: Identity, IdentityResult,
+IdentityResolver, the fixed resolver of IdentityResolver.of and the resolver
+chain.
+]]
+module smithy.auth.identity
+
+const {type Context} = require("smithy.schema")
+
+--- A resolved identity, such as AWS credentials, as Smithy-Java's Identity.
+export interface Identity
+    --- Returns when the identity expires, in epoch seconds, or nil when it
+    --- doesn't, as Smithy-Java's Identity.expirationTime.
+    expirationTime: function(self: Identity): number?
+end
+
+--- The outcome of one identity resolution, as Smithy-Java's
+--- IdentityResult: an identity, or an error text that holds no secret.
+--- resolver names the resolver that failed, as Smithy-Java's resolver(),
+--- and is nil with an identity.
+export record IdentityResult
+    @readonly identity: Identity? = nil
+    @readonly error: string? = nil
+    @readonly resolver: string? = nil
+end
+
+--- Resolves an identity of one type, as Smithy-Java's IdentityResolver.
+--- identityType names the type it returns, such as "aws.credentials";
+--- Nupp has no class identity, so it is a text.
+export interface IdentityResolver
+    identityType: function(self: IdentityResolver): string
+    resolveIdentity: function(self: IdentityResolver, requestProperties: Context): IdentityResult
+
+    --- Tells the resolver that a service rejected rejectedIdentity, so a
+    --- caching resolver refreshes before it returns that identity again, as
+    --- Smithy-Java's IdentityResolver.invalidate. A resolver that keeps no
+    --- identity does nothing.
+    invalidate: function(self: IdentityResolver, rejectedIdentity: Identity): nil
+end
+
+-- The resolver identityResolverOf returns, as Smithy-Java's package-private
+-- StaticIdentityResolver: one fixed identity of one type. The type field is
+-- not named identityType, as Smithy-Java's is, since a record field may not
+-- share a method's name.
+local record StaticIdentityResolver is IdentityResolver
+    @private type: string
+    @private result: IdentityResult
+
+    --- Holds identity, of the type named identityType.
+    constructor(self, identityType: string, identity: Identity)
+        self.type = identityType
+        self.result = IdentityResult(identity = identity)
+    end
+
+    --- Returns the identity type it was built with.
+    function identityType(self): string
+        return self.type
+    end
+
+    --- Returns an IdentityResult of its identity; it reads no property.
+    function resolveIdentity(self, requestProperties: Context): IdentityResult
+        return self.result
+    end
+
+    --- Does nothing: the identity is fixed.
+    function invalidate(self, rejectedIdentity: Identity): nil
+        return nil
+    end
+end
+
+--- Returns a resolver of one fixed identity, of the type named identityType,
+--- as Smithy-Java's IdentityResolver.of: a test and configuration fixture,
+--- never a credential source. It reads no request property, and invalidate
+--- does nothing.
+export function identityResolverOf(identityType: string, identity: Identity): IdentityResolver
+    return StaticIdentityResolver(identityType, identity)
+end
+
+--- Returns a resolver that asks each of resolvers in order and returns the
+--- first result with no error, as Smithy-Java's IdentityResolver.chain. When
+--- every resolver fails, the result's error lists each failure in order and
+--- its resolver is "IdentityResolverChain". Its identityType is the first
+--- resolver's, and invalidate tells every resolver.
+--- @raises string "unimplemented"
+--- @raises string when resolvers is empty
+export function chainIdentityResolvers(resolvers: {IdentityResolver}): IdentityResolver
+    error("unimplemented")
+end

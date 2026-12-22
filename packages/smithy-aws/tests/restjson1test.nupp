@@ -482,7 +482,7 @@ local record RecordingKnownFactory is client.KnownErrorFactory
     calls: {string}
     @readonly raises: string? = nil
 
-    function createError(self, json: codec.Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, client.ProtocolError?)
+    function createError(self, json: schema.Codec, response: http.HttpResponse, builder: schema.ShapeBuilder<any>): (any?, client.ProtocolError?)
         self.calls[#self.calls + 1] = `known ${builder:schema().id:tostring()}`
         if self.raises == "plain" then
             error("the factory failed")

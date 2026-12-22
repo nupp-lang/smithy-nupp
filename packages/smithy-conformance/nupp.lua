@@ -5,6 +5,7 @@ return {
         "../smithy-schema/src",
         "../smithy-http/src",
         "tests/helpers",
+        "../smithy-auth/src",
         "../smithy-endpoints/src",
         "../smithy-codec/src",
         "../smithy-client/src",

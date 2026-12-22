@@ -12,6 +12,7 @@ const operation = require("smithy.schema.operation")
 const registry = require("smithy.schema.registry")
 const extension = require("smithy.schema.extension")
 const serialization = require("smithy.schema.serialization")
+const codec = require("smithy.schema.codec")
 const typeregistry = require("smithy.schema.typeregistry")
 const value = require("smithy.schema.value")
 const document = require("smithy.schema.document")
@@ -79,3 +80,9 @@ export const errorFault = errors.errorFault
 export const httpStatusCode = errors.httpStatusCode
 export type BigDecimal = bigdecimal.BigDecimal
 export const BigDecimal = bigdecimal.BigDecimal
+
+export type Codec = codec.Codec
+export type MessageSerializer = codec.MessageSerializer
+export type MessageDeserializer = codec.MessageDeserializer
+export type SerdeError = codec.SerdeError
+export const SerdeError = codec.SerdeError

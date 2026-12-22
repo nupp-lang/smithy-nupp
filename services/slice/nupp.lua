@@ -4,6 +4,7 @@ return {
         "../../packages/smithy-model/src",
         "../../packages/smithy-schema/src",
         "../../packages/smithy-http/src",
+        "../../packages/smithy-auth/src",
         "../../packages/smithy-codec/src",
         "../../packages/smithy-endpoints/src",
         "../../packages/smithy-client/src",

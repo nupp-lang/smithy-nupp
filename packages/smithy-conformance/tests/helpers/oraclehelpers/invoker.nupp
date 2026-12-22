@@ -16,6 +16,7 @@ const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
 const codec = require("smithy.codec")
 const client = require("smithy.client")
+const auth = require("smithy.auth")
 const aws = require("smithy.aws")
 const sigv4 = require("smithy.aws.sigv4")
 const dynamic = require("smithy.dynamic")
@@ -63,12 +64,15 @@ end
 
 -- The fixture identity, a test double: it is neither compared nor printed,
 -- and the signer stand-in reads nothing from it.
-local record FixtureIdentity is client.Identity
+local record FixtureIdentity is auth.Identity
+    function expirationTime(self): number?
+        return nil
+    end
 end
 
-local record UnsignedSigner is client.Signer
-    function sign(self, request: http.HttpRequest, _: client.Identity, _: schema.Context): (client.SignResult?, client.AuthException?)
-        return client.SignResult(signedRequest = request, signature = ""), nil
+local record UnsignedSigner is auth.Signer
+    function sign(self, request: http.HttpRequest, _: auth.Identity, _: schema.Context): (auth.SignResult?, auth.AuthException?)
+        return auth.SignResult(signedRequest = request, signature = ""), nil
     end
 end
 
@@ -79,12 +83,12 @@ end
 -- NO_AUTH when it names none (HttpClientRequestProtocolTestProvider.java
 -- lines 93-95); a case here has no authScheme and the invoker's request holds
 -- no case, and both stay as landed, so the service decides.
-local record UnsignedSigV4Scheme is client.AuthScheme
+local record UnsignedSigV4Scheme is auth.AuthScheme
     function schemeId(self): model.ShapeId
         return model.ShapeId.parse(SIGV4) as model.ShapeId
     end
 
-    function identityResolver(self, resolvers: {client.IdentityResolver}): client.IdentityResolver?
+    function identityResolver(self, resolvers: {auth.IdentityResolver}): auth.IdentityResolver?
         for _, resolver in ipairs(resolvers) do
             if resolver:identityType() == "aws.credentials" then
                 return resolver
@@ -93,7 +97,7 @@ local record UnsignedSigV4Scheme is client.AuthScheme
         return nil
     end
 
-    function signer(self): client.Signer
+    function signer(self): auth.Signer
         return UnsignedSigner()
     end
 
@@ -135,7 +139,7 @@ local function attempt(request: InvocationRequest, protocols: client.ProtocolReg
         endpointResolver = resolverFor(request),
         endpointBuiltIns = {["SDK::Endpoint"] = request.endpoint},
         supportedAuthSchemes = {UnsignedSigV4Scheme()},
-        identityResolvers = {client.StaticIdentityResolver("aws.credentials", FixtureIdentity())},
+        identityResolvers = {auth.identityResolverOf("aws.credentials", FixtureIdentity())},
         context = fixtureContext(), typeRegistry = schema.TypeRegistry.builder():build()
     ))
 end

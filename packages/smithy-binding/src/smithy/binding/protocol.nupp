@@ -9,14 +9,27 @@ module smithy.binding.protocol
 const schema = require("smithy.schema")
 const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
-const {type Codec} = require("smithy.codec")
+const {type Codec} = require("smithy.schema")
 const {ProtocolFailure} = require("smithy.client.protocol")
 const {type ProtocolError, type ProtocolFailure} = require("smithy.client.protocol")
 const {type HttpClientProtocol, type HttpErrorDeserializer, type KnownErrorFactory} = require("smithy.client.http")
 const {HttpBinding} = require("smithy.binding.httpbinding")
+const {ProtocolError} = require("smithy.client.protocol")
+const {type SerdeError} = require("smithy.schema")
 const {type HttpBinding} = require("smithy.binding.httpbinding")
 
 --- An HTTP protocol that routes members with the HTTP binding traits.
+-- The client's form of a binding failure: the reason, the member the path
+-- names, or none when the failure isn't a member's, and the failure itself
+-- as the cause.
+local function protocolError(failure: SerdeError?): ProtocolError?
+    if failure == nil then
+        return nil
+    end
+    const path = (failure as SerdeError).path
+    return ProtocolError(reason = (failure as SerdeError).reason, member = path ~= "" and path or nil, cause = failure)
+end
+
 export interface HttpBindingClientProtocol is HttpClientProtocol
     --- The shared HttpBinding, as smithy-java's protected httpBinding(). Nupp
     --- has no protected member, so it is an interface method.
@@ -41,14 +54,15 @@ export interface HttpBindingClientProtocol is HttpClientProtocol
     --- payload codec, which sets Content-Type to payloadMediaType when a body
     --- is present, or when omitEmptyPayload is false.
     function createRequest(self, operation: schema.ApiOperation, input: schema.SerializableShape, endpoint: endpoints.Endpoint): (http.HttpRequest?, ProtocolError?)
-        return self:httpBinding():requestSerializer()
+        const request, failure = self:httpBinding():requestSerializer()
             :operation(operation)
             :payloadCodec(self:payloadCodec())
             :payloadMediaType(self:payloadMediaType())
             :shapeValue(input)
-            :endpoint(endpoint)
+            :endpoint(endpoint.url)
             :omitEmptyPayload(self:omitEmptyPayload())
             :serializeRequest()
+        return request, protocolError(failure)
     end
 
     --- Reads a 2xx response into operation:outputBuilder() through the
@@ -70,7 +84,7 @@ export interface HttpBindingClientProtocol is HttpClientProtocol
             response:close()
             return nil, ProtocolFailure(
                 httpStatus = response.status, code = nil, schema = nil, document = nil,
-                requestId = response.headers:firstValue(requestId ?? "x-amzn-requestid"), parseError = problem
+                requestId = response.headers:firstValue(requestId ?? "x-amzn-requestid"), parseError = protocolError(problem)
             )
         end
         return builder:errorCorrection():build(), nil
@@ -104,7 +118,7 @@ export record HttpBindingErrorFactory is KnownErrorFactory
             :response(response)
             :deserialize()
         if problem ~= nil then
-            return nil, problem
+            return nil, protocolError(problem)
         end
         return builder:errorCorrection():build(), nil
     end

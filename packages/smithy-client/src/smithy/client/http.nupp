@@ -11,7 +11,7 @@ const model = require("smithy.model")
 const schema = require("smithy.schema")
 const http = require("smithy.http")
 const endpoints = require("smithy.endpoints")
-const {type Codec} = require("smithy.codec")
+const {type Codec} = require("smithy.schema")
 const {ProtocolError, ProtocolFailure} = require("smithy.client.protocol")
 const {type ProtocolError, type ProtocolFailure, type ClientProtocol} = require("smithy.client.protocol")
 

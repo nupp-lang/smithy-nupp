@@ -1,0 +1,36 @@
+--[[
+smithy.serverprotocol: the server-protocol contract, as Smithy-Java's
+server-core ServerProtocol read for its protocol serde alone: a protocol's
+shape ID and how it writes an operation's output or modeled error as a
+response, for an operation its caller names. Reading a request stays inside
+the server protocols. It resolves no operation and runs no service: the SDK
+builds no service framework.
+]]
+module smithy.serverprotocol
+
+const model = require("smithy.model")
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+
+--- One protocol's server side, as Smithy-Java's ServerProtocol: it shares
+--- its shape ID with the client protocol it pairs with.
+export interface ServerProtocol
+    --- Returns the protocol's shape ID, such as aws.protocols#restJson1.
+    protocolId: function(self: ServerProtocol): model.ShapeId
+    --- Writes value as the response of operation: its output, or with
+    --- isError a modeled error, with the status, headers and body the
+    --- protocol gives it.
+    serializeOutput: function(self: ServerProtocol, operation: schema.ApiOperation, value: schema.SerializableStruct, isError: boolean): http.HttpResponse
+end
+
+--- Writes failure as the error response of operation through protocol, as
+--- Smithy-Java's ServerProtocol.serializeError: a modeled error of the
+--- operation's errorSchemas or of the service's errors as itself; a
+--- SerdeError, a request that couldn't be read, as
+--- smithy.framework#MalformedRequestException with the SerdeError's
+--- reason; and any other value as smithy.framework#InternalFailureException
+--- with the message "Internal Service Exception".
+--- @raises string "unimplemented"
+export function serializeError(protocol: ServerProtocol, operation: schema.ApiOperation, failure: any): http.HttpResponse
+    error("unimplemented")
+end
