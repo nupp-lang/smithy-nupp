@@ -18,6 +18,9 @@ on:
 permissions:
   contents: read
 
+# One run per branch at a time. A new dispatch waits rather than cancels:
+# it is usually a rerun of failed legs, and cancelling would throw away the
+# legs of the run in progress, which the checkpoint report combines with it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -108,13 +111,39 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
+      - name: Read the compiler pin
+        id: pin
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/nupp.pin.json?ref=$GITHUB_SHA" |
+            jq -er '.compilerCommit | select(test("^[0-9a-f]{40}$"))')
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the pinned Nupp compiler
+        uses: actions/checkout@v4
+        with:
+          repository: nupp-lang/nupp
+          ref: ${{ steps.pin.outputs.commit }}
+
+      - name: Prepare and cache the pinned compiler
+        uses: ./.github/actions/prepare
+        with:
+          save: 'true'
+
       - name: Check out smithy-nupp
         uses: actions/checkout@v4
+        with:
+          path: smithy-nupp
 
       - name: Run every fuzz target
+        working-directory: smithy-nupp
         env:
           FUZZ: ${{ inputs.fuzz || 'long' }}
-        run: sh scripts/fuzz.sh
+          NUPP_HOME: ${{ github.workspace }}
+        run: sh scripts/fuzz.sh rewrite/check.json
 
   mutation:
     # Nightly only: a checkpoint run, fuzz=checkpoint, skips it.

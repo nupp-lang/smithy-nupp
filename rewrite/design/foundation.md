@@ -31,8 +31,9 @@ Not designed here: the oracle runner's pass lists and the vectors' fetch script,
 | `packages/smithy-conformance/passlists/<oracle>.txt` | pass list per oracle | `smithy-nupp-rewrite-build-oracle-runner`, then each task that passes a case |
 | `fetch.sh` and `verify.sh` in a `vectors` folder under `scripts/`, and a `MANIFEST.json` beside each oracle's files | vectors | `smithy-nupp-rewrite-build-oracle-runner` |
 | `rewrite/perf-gate.json`, `scripts/bench/run.py` | benchmark module, over the landed `packages/<package>/bench/` files | `smithy-nupp-rewrite-design-foundation-code` |
-| `.github/workflows/nightly.yml`, `scripts/fuzz.sh` | nightly workflow and its fuzz leg | `smithy-nupp-rewrite-design-foundation-code` |
+| `.github/workflows/nightly.yml`, `scripts/fuzz.sh`, `scripts/fuzz.py` | nightly workflow and its fuzz leg | `smithy-nupp-rewrite-design-foundation-code` |
 | `rewrite/coherence.json`, `scripts/coverage-test.sh` | coherence configuration | `smithy-nupp-rewrite-design-foundation-code` |
+| `scripts/test-fuzz.sh`, `scripts/test-coverage.sh`, run by `.github/workflows/smithy-nupp.yml` | tests of the fuzz and coverage scripts | `smithy-nupp-rewrite-design-foundation-code` |
 
 The build configuration is landed and stays: `nupp.pin.json`, `bin/nupp`, `scripts/pinned-compiler.sh`, `scripts/bootstrap.sh`, `scripts/check-all.sh`, `scripts/pkg.sh`, `scripts/package-command.sh` and `.github/workflows/smithy-nupp.yml`.
 
@@ -98,7 +99,7 @@ Each oracle's files are vendored under the tests of the package that runs them, 
 With no legacy SDK, the gate's `legacy` side is this repository at a baseline commit, measured by the same script with `--root` on that checkout. It starts at `e9c0a21`, the merge base of this phase, and `smithy-nupp-rewrite-segment-checkpoint` moves it to its own head when it records the baseline the architecture names.
 
 ### D7: The nightly workflow
-`.github/workflows/nightly.yml` runs on `workflow_dispatch` with two inputs: `fuzz`, `long` by default or `checkpoint` (every fuzz target within 60 seconds in total), and `legs`, a comma list of job names with no spaces, empty to run every leg, as the guide's rules.md 'Failed legs' says. Its legs are `test-linux` (Ubuntu 24.04 ARM64, `sh scripts/check-all.sh`), `test-macos` (macOS ARM64, `sh scripts/check-all.sh`; its failure opens an issue or comments on the open one and blocks no pull request, D10 of the architecture), `fuzz` (`sh scripts/fuzz.sh`, every target of `rewrite/check.json`'s fuzz list, 300 seconds each or 60 in total; none yet), and `mutation` (Ubuntu 24.04 ARM64, `sh scripts/mutation.sh --limit 10 --bar 70`, ten changes per package to stay inside its 120-minute timeout), which a checkpoint run skips. A `plan` job turns `legs` into the test matrix, so `-f legs=mutation` reruns only the mutation leg and `-f legs=test-macos,fuzz` those two. It has no `schedule` trigger yet, as the hosted-minutes decision below says.
+`.github/workflows/nightly.yml` runs on `workflow_dispatch` with two inputs: `fuzz`, `long` by default or `checkpoint` (every fuzz target within 60 seconds in total), and `legs`, a comma list of job names with no spaces, empty to run every leg, as the guide's rules.md 'Failed legs' says. Its legs are `test-linux` (Ubuntu 24.04 ARM64, `sh scripts/check-all.sh`), `test-macos` (macOS ARM64, `sh scripts/check-all.sh`; its failure opens an issue or comments on the open one and blocks no pull request, D10 of the architecture), `fuzz` (Ubuntu 24.04 ARM64 with the pinned compiler, `sh scripts/fuzz.sh rewrite/check.json`: every target of `rewrite/check.json`'s fuzz list, 300 seconds each or 60 in total, with `{case}`, `{path}` and `{seconds}` filled by `run_capped.py`'s own `fill`, `{path}` the first path or `.`; a list that exits non-zero fails the leg with its status; none yet), and `mutation` (Ubuntu 24.04 ARM64, `sh scripts/mutation.sh --limit 10 --bar 70`, ten changes per package to stay inside its 120-minute timeout), which a checkpoint run skips. A `plan` job turns `legs` into the test matrix, so `-f legs=mutation` reruns only the mutation leg and `-f legs=test-macos,fuzz` those two. It has no `schedule` trigger yet, as the hosted-minutes decision below says. Its concurrency group is one run per branch with `cancel-in-progress: false`: a new dispatch is usually a rerun of failed legs, and cancelling would throw away the legs of the run in progress that the checkpoint report combines with it.
 
 | Input | Expected |
 | --- | --- |
@@ -108,7 +109,7 @@ With no legacy SDK, the gate's `legacy` side is this repository at a baseline co
 | `fuzz=checkpoint`, `legs` empty | every leg but `mutation` |
 
 ### D8: The coherence configuration
-`rewrite/coherence.json` holds what `.github/rewrite/run_coherence.py` reads: the commands `sh scripts/bootstrap.sh --verify`, `sh scripts/check-all.sh` and `sh scripts/depcheck/run.sh`; `validate`, empty until the generator's regenerate-and-compare command; each checkpoint's `check_perf.py` milestones, by the benchmarked rows; `"nightly": "nightly.yml"`; and `coverage_tests`, whose command, `sh scripts/coverage-test.sh {test}`, runs one coverage test ID, `<suite>/<case>`, with `--case` in the package whose `tests/` holds the suite and prints `PASS`, `FAIL` or `SKIP` and the ID, and nothing for a test no package holds.
+`rewrite/coherence.json` holds what `.github/rewrite/run_coherence.py` reads: the commands `sh scripts/bootstrap.sh --verify`, `sh scripts/check-all.sh` and `sh scripts/depcheck/run.sh`; `validate`, empty until the generator's regenerate-and-compare command; each checkpoint's `check_perf.py` milestones, by the benchmarked rows; `"nightly": "nightly.yml"`; and `coverage_tests`, whose command, `sh scripts/coverage-test.sh {test}`, runs one coverage test ID, `<suite>/<case>`, with `--case` in the package whose `tests/` holds the suite. It reads the pinned runner's summary line, `<n> tests, <p> passed, <s> skipped, [<x> not executed, ]<f> failed (<ms>ms)` from `tests/run.lua` of the compiler at the pin, colored only on a terminal, and prints `FAIL` for a failed count or a non-zero exit, `PASS` for a passed one, `SKIP` for a skipped one, and nothing for a test no package holds or a run with no summary, which then keeps the run's exit status.
 
 ## Lifecycle and failure
 Every tool here writes only under a scratch folder it removes on exit, except `mutation.sh`'s output and the files a fetch writes. The dependency check reads files and writes nothing. A tool that can't start its compiler or Python exits non-zero with the reason; none retries.
@@ -129,6 +130,7 @@ The `Modeled protocol tests` of `smithy-lang/smithy` at `981f95a2cae567752b70749
 
 ## Commands
 - `sh scripts/depcheck/run.sh` and `sh scripts/test-depcheck.sh`
+- `sh scripts/test-fuzz.sh` and `sh scripts/test-coverage.sh`
 - `sh scripts/pkg.sh smithy-compat test`
 - `sh scripts/mutation.sh --limit 6 --bar 0 smithy-retry`
 - `sh scripts/bootstrap.sh --verify` and `sh scripts/check-all.sh`

@@ -306,18 +306,50 @@ function suite.aSuccessRefillsAtLeastOne(): nil
     test.contains((failed as retry.TokenAcquisitionFailed).message, "The cost of retrying (14) exceeds the available retry capacity (1/14).")
 end
 
--- Past attempt 30 the exponent stops growing, so a high attempt keeps the
--- maximum backoff instead of an overflowed one.
+-- The exponent stops at RETRIES_ATTEMPTED_CEILING, 30: with a 1 ms base and
+-- Smithy-Java's largest backoff, 2^31 - 1 ms, attempt n waits 2^(n - 2) ms up
+-- to attempt 30 and 2^28 ms after it, so any other ceiling shows. With the
+-- defaults a high attempt keeps the 20 s maximum instead of an overflow.
 function suite.theBackoffExponentStopsAtThirty(): nil
+    const wide = retry.StandardRetryStrategy(
+        random = noJitter, attemptLimit = 40, initialRetryTokens = 100000,
+        backoffBaseDelayMs = 1, backoffMaxBackoffMs = 2147483647
+    )
+    local token = first(wide)
+    for attempt = 2, 40 do
+        const next = refresh(wide, token, Failure()) as retry.RefreshRetryTokenResponse
+        test.eq(next.delayMs, 1 << (math.min(attempt, 30) - 2))
+        token = next.token
+    end
     const strategy = retry.StandardRetryStrategy(random = noJitter, attemptLimit = 70, initialRetryTokens = 100000)
-    local token = first(strategy)
-    for attempt = 1, 69 do
+    token = first(strategy)
+    for attempt = 2, 70 do
         const next = refresh(strategy, token, Failure()) as retry.RefreshRetryTokenResponse
-        if attempt >= 10 then
+        if attempt >= 11 then
             test.eq(next.delayMs, 20000)
         end
         token = next.token
     end
+end
+
+-- The default clock is the monotonic one in seconds, with a sub-second part,
+-- not whole seconds.
+function suite.theDefaultClockIsSubSecond(): nil
+    const start = ratelimiter.systemClock()
+    local later = ratelimiter.systemClock()
+    while later == start do
+        later = ratelimiter.systemClock()
+    end
+    test.eq(later > start, true)
+    test.eq(later - start < 1.0, true)
+    local fractional = false
+    for _ = 1, 20 do
+        const reading = ratelimiter.systemClock()
+        if reading ~= math.floor(reading) then
+            fractional = true
+        end
+    end
+    test.eq(fractional, true)
 end
 
 return suite

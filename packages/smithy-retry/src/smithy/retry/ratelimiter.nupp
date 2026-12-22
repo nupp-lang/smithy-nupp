@@ -13,6 +13,12 @@ const SMOOTH: number = 0.8
 const BETA: number = 0.7
 const SCALE_CONSTANT: number = 0.4
 
+--- Smithy-Java's SystemClock: seconds on the monotonic clock, with the
+--- sub-second part. os.monotonic returns fractional milliseconds.
+export function systemClock(): number
+    return os.monotonic() / 1000.0
+end
+
 --- Smithy-Java's computeCubicSuccess: the rate after a success at
 --- timestamp, for the last maximum rate and the last throttle time.
 export function computeCubicSuccess(lastMaxRate: number, lastThrottleTime: number, timestamp: number): number

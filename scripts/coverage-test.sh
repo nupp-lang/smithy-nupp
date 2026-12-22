@@ -1,8 +1,10 @@
 #!/bin/sh
 # Runs one test of the coverage record, <suite>/<case>, in the package whose
 # tests/ holds <suite>.nupp, and prints one line run_coherence.py reads:
-# "PASS <id>", "FAIL <id>" or "SKIP <id>". A test no package holds, or a case
-# the suite lacks, prints nothing, so the row reads as missing.
+# "PASS <id>", "FAIL <id>" or "SKIP <id>". A test no package holds, a case
+# the suite lacks, or a run with no summary line prints nothing, so the row
+# reads as missing; a run with no summary that exits non-zero still fails
+# its command.
 #
 #   sh scripts/coverage-test.sh depchecktest/sidePairs
 set -eu
@@ -29,20 +31,23 @@ else
     status=$?
 fi
 cat "$LOG"
-# The runner's summary: "<n> tests, <p> passed, <s> skipped, <f> failed".
-summary=$(grep -E '^[0-9]+ tests, [0-9]+ passed, [0-9]+ skipped, [0-9]+ failed' "$LOG" | tail -1 || true)
-total=$(printf '%s' "$summary" | awk '{print $1}')
-passed=$(printf '%s' "$summary" | awk '{print $3}')
-skipped=$(printf '%s' "$summary" | awk '{print $5}')
-if [ -z "$total" ] || [ "$total" -eq 0 ]; then
-    exit 0
-fi
-if [ "$status" -ne 0 ]; then
+# The pinned runner's summary (tests/run.lua of the compiler):
+# "<n> tests, <p> passed, <s> skipped, [<x> not executed, ]<f> failed (<ms>ms)",
+# colored only on a terminal; any color is stripped first.
+ESC=$(printf '\033')
+summary=$(sed "s/$ESC\[[0-9;]*m//g" "$LOG" |
+    grep -E '^[0-9]+ tests, [0-9]+ passed, [0-9]+ skipped, ([0-9]+ not executed, )?[0-9]+ failed' | tail -1 || true)
+[ -n "$summary" ] || exit "$status"
+passed=$(printf '%s\n' "$summary" | awk '{print $3}')
+skipped=$(printf '%s\n' "$summary" | awk '{print $5}')
+failed=$(printf '%s\n' "$summary" | sed -E 's/.* ([0-9]+) failed.*/\1/')
+if [ "$status" -ne 0 ] || [ "$failed" -gt 0 ]; then
     echo "FAIL $id"
+    [ "$status" -ne 0 ] || status=1
     exit "$status"
 fi
-if [ "$passed" -eq 0 ] && [ "$skipped" -gt 0 ]; then
-    echo "SKIP $id"
-else
+if [ "$passed" -gt 0 ]; then
     echo "PASS $id"
+elif [ "$skipped" -gt 0 ]; then
+    echo "SKIP $id"
 fi

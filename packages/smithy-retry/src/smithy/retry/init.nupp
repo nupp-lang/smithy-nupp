@@ -360,14 +360,10 @@ local function engineOf(fields: {[string]: any}): Engine
     )
 end
 
-local function systemClock(): number
-    return os.time() + 0.0
-end
-
 -- A strategy's clock in seconds: its clock field, the test seam, or the
--- system time.
+-- monotonic system clock.
 local function clockOf(strategy: any): function(): number
-    return (strategy.clock as (function(): number)?) ?? systemClock
+    return (strategy.clock as (function(): number)?) ?? ratelimiter.systemClock
 end
 
 -- The shared engine of a strategy, made on first use from its settings,
@@ -455,7 +451,8 @@ end
 --- the scope's rate drops to 0.7 of the measured rate, and each success
 --- raises it on the CUBIC curve, at most twice the measured rate; every
 --- attempt waits for a permit at that rate, a long poll refused for quota
---- included. clock returns seconds; nil reads the system time. random and
+--- included. clock returns seconds; nil reads the monotonic clock, with its
+--- sub-second part, as Smithy-Java's SystemClock. random and
 --- clock are the strategy's test seam, as Smithy-Java's tests pass a Random
 --- supplier and a RateLimiterClock.
 export record AdaptiveRetryStrategy is RetryStrategy, Claimable
