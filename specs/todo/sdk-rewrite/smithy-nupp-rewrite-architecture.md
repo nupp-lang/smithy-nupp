@@ -448,7 +448,7 @@ With no legacy SDK every verdict is `rewrite`; the evidence cell names the lande
 | `C7` | `smithy-nupp-rewrite-design-codegen` | Generated types serialize through runtime codecs without a generated client | `smithy-nupp-rewrite-design-codegen` | `codegentest/standaloneTypes` |
 | `C8` | `smithy-nupp-rewrite-design-core-schema` | A program can list the operations and members of a loaded service from schemas | `smithy-nupp-rewrite-design-core-schema` | `convertertest/introspection` |
 | `C10` | `smithy-nupp-rewrite-design-core-client` | Configuration values report their source and resolve by one precedence | `smithy-nupp-rewrite-design-core-client`, `smithy-nupp-rewrite-design-aws-shared` | `clienttest/precedenceCases` |
-| `C13` | `smithy-nupp-rewrite-design-foundation` | Every oracle pass list case passes in CI | `smithy-nupp-rewrite-design-foundation-code` | `conformancetest/passLists` |
+| `C13` | `smithy-nupp-rewrite-design-foundation` | Every oracle pass list case passes in CI | `smithy-nupp-rewrite-build-oracle-runner` | `conformancetest/passLists` |
 | `MCC1`–`MCC19` | `smithy-nupp-rewrite-design-credential-chain` | The chain assembles at construction in slot order, and the suite's cases pass, including failures and invalidation | `smithy-nupp-rewrite-design-credential-chain` | `credentialstest/chainSuite` |
 ## Rollback
 Each increment reverts as one pull request revert: a row's phase pull request changes one row's packages, its `surface.json` and its stubs together, so a revert restores the landed surface and `smithy.compat verify` passes. A moved landed type leaves no copy behind, so a revert moves it back whole. Generated output reverts with its generator change.
@@ -750,18 +750,18 @@ graph TD
       - Adds: `rewrite/design/telemetry.md`, `smithy.telemetry`, `packages/smithy-telemetry/`, `scripts/depcheck/rules/smithy-telemetry.txt`
       - Door: one-way: `InternalLogger` and the telemetry attribute rules become public API that the client and applications import, and cannot change inside a major version.
       - Uses: none
-      - The note designs the logger, the attribute rules, and metrics and tracing as client interceptors, and the commit lands their stubs, which build.
+      - The note designs the logger, the attribute rules, and metrics and tracing as client interceptors, and the commit lands their stubs, which build, with the package listed after `smithy-retry` in `scripts/bootstrap.sh`, `scripts/check-all.sh` and `scripts/test-bootstrap.sh`.
   - [ ] `smithy-nupp-rewrite-code-0-1` Build the designed packages (**PARALLEL**)
     - [ ] `smithy-nupp-rewrite-design-foundation-code` Build the foundation design's tooling
       - Implements: AR11.1
       - Adds: `smithy.compat`, `packages/smithy-compat/`, `scripts/depcheck/rules/smithy-compat.txt`
-      - Changes `scripts/depcheck/run.sh`, `scripts/depcheck/` and `scripts/mutation.sh`: the dependency check's command, its rules folder and the mutation script.
+      - Changes `scripts/depcheck/run.sh`, `scripts/depcheck/`, `scripts/mutation.sh`, `scripts/test-depcheck.sh`, `packages/smithy-compat/tests/depchecktest.nupp` and `rewrite/check.json`: the dependency check's command and script, its rules folder with the rules files the check needs today for `smithy-client`, `smithy-aws` and `smithy-conformance`, which their row tasks own, its tests, the mutation script and the commit hook's `depcheck` step.
       - Door: one-way: the compatibility checks' exports become public API that tests and tools import, and cannot change inside a major version.
       - Uses: none
-      - The dependency check fails a real import that the levels table does not name, with a test for each side pair, and the mutation script runs; it reads each package's `src` against its `## Levels` row and rules file, and its `tests` against those and the rules file's `tests:` lines, which name imports only the tests make, such as a JSON codec.
+      - The dependency check fails a real import that the levels table does not name, with a test for each side pair (`depchecktest/sidePairs`), and a generator or a third-party module in the minimum install (`depchecktest/minimumInstall`), and the mutation script runs on code lines; it reads each package's `src` against its `## Levels` row and rules file, and its `tests` against those and the rules file's `tests:` lines, which name imports only the tests make, such as a JSON codec.
     - [ ] `smithy-nupp-rewrite-design-telemetry-code` Build the telemetry design's package
       - Implements: AR12.3
-      - Changes `packages/smithy-telemetry/src/`
+      - Changes `packages/smithy-telemetry/src/` and `packages/smithy-telemetry/tests/`
       - Uses: `smithy.telemetry`
       - Every stub of the telemetry note has its body, and tests prove the attribute allow list and that a failing sink changes no call result.
   - [ ] `smithy-nupp-rewrite-builds-0-1` Build the rows of levels 0 and 1 (**PARALLEL**)
@@ -819,7 +819,7 @@ graph TD
       - Depends on spec: `smithy-nupp-rewrite-design-http`
       - Changes `packages/smithy-model/src/smithy/model/node.nupp`, `packages/smithy-model/src/smithy/model/knowledgeindex.nupp` and `packages/smithy-model/tests/modeltest.nupp`: the `smithy.model` follow-ups the review of pull request 109 left: `Node.from` refuses NaN and infinity, and `modeltest` adds a nested cycle (`/b/a`) and an array cycle (`/0`), as D1 of `smithy-nupp-rewrite-design-core-model` states; `OperationIndex.errors` lists a repeated error ID once, in the operation's and the service's lists, as its D3 states; and `knowledgeindex.nupp` imports `ShapeId` once, a code cleanup no row states. Those D1 and D3 rows are this task's acceptance, not the acceptance of that spec's ticked tasks.
       - Uses: `smithy.model`, `smithy.schema`, `smithy.http`, `smithy.retry`, `JsonCodec` in `packages/smithy-codec/src/smithy/codec/json.nupp`
-      - The runner reads a pass list per oracle, reports each case off the list without failing and imports neither side; each test that calls it supplies the invoker that drives the case through the dynamic client and the one pipeline; and `conformancetest/modelValidationFiles` puts the model validation files on the pass list, vendored into `packages/smithy-model/tests/errorfiles/smithy/` at `981f95a2cae567752b70749c1f04502c076a7a63` with a manifest of each file's source path and SHA-256, each structural case run through the `ModelAssembler` the dynamic client loads with and compared on event ID, severity and shape ID, as Open items 1 of `smithy-nupp-rewrite-design-core-model` hands off; and `conformancetest/documentTypeCases` puts the `shared/schema-serde/new-document-type-test-cases.json` cases on the pass list through the landed `Document` and the JSON codec, as Open items 1 of `smithy-nupp-rewrite-design-core-schema` hands off; and `conformancetest/retryCases` puts the `shared/new-retries.md` SEP cases on the pass list through the retry strategies `smithy-nupp-rewrite-build-retries` lands, with a fake clock.
+      - The runner reads a pass list per oracle, reports each case off the list without failing and imports neither side; each test that calls it supplies the invoker that drives the case through the dynamic client and the one pipeline; and `conformancetest/modelValidationFiles` puts the model validation files on the pass list, vendored into `packages/smithy-model/tests/errorfiles/smithy/` at `981f95a2cae567752b70749c1f04502c076a7a63` with a manifest of each file's source path and SHA-256, each structural case run through the `ModelAssembler` the dynamic client loads with and compared on event ID, severity and shape ID, as Open items 1 of `smithy-nupp-rewrite-design-core-model` hands off; and `conformancetest/documentTypeCases` puts the `shared/schema-serde/new-document-type-test-cases.json` cases on the pass list through the landed `Document` and the JSON codec, as Open items 1 of `smithy-nupp-rewrite-design-core-schema` hands off; and `conformancetest/retryCases` puts the `shared/new-retries.md` SEP cases on the pass list through the retry strategies `smithy-nupp-rewrite-build-retries` lands, with a fake clock; and the pass lists, `conformancetest/passLists` and the vectors' fetch and offline manifest check follow D4 and D5 of the foundation design note, as its Open items 2 hands off.
   - [ ] `smithy-nupp-rewrite-builds-2` Build the rows of level 2 (**PARALLEL**)
     - [ ] `smithy-nupp-rewrite-build-codecs-json` Build the JSON codec to its protocol tests
       - Implements: AR4.2
@@ -935,8 +935,8 @@ graph TD
   - Depends on spec: `smithy-nupp-rewrite-design-mock`
   - Depends on spec: `smithy-nupp-rewrite-design-aws-shared`
   - Uses: none
-  - Adds `rewrite/validation/segment.md`
-  - `rewrite/validation/segment.md` meets every coherence and segment criterion of the stage guide and of the segment section.
+  - Adds `rewrite/validation/segment.md`, `rewrite/coherence.json`, `rewrite/perf-gate.json` and `.github/workflows/nightly.yml`
+  - `rewrite/validation/segment.md` meets every coherence and segment criterion of the stage guide and of the segment section, and the coherence configuration, the benchmark module and the nightly workflow land first, to D8, D6 and D7 of the foundation design note, as its Open items 1 hands off.
 - [ ] `smithy-nupp-rewrite-level-5` Build level 5 (**PHASE**)
   - [ ] `smithy-nupp-rewrite-builds-5` Build the rows of level 5 (**PARALLEL**)
     - [ ] `smithy-nupp-rewrite-build-protocols-rpcv2` Build rpcv2Cbor to its protocol tests

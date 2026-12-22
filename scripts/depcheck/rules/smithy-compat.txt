@@ -1,0 +1,3 @@
+# smithy.compat: the rewrite packages it may import, one per line, from
+# the architecture's ## Levels table. It imports none; the imports under
+# tests/fixtures/ are boundary-check data, which the check skips.

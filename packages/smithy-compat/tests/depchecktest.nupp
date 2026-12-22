@@ -1,0 +1,51 @@
+local test = require("assert")
+local suite = {}
+
+-- Runs a group of scripts/test-depcheck.sh, which builds small trees and runs
+-- the dependency check on each, and returns its output and exit code.
+local function group(name: string): (string, integer)
+    -- process-boundary: the dependency check is a script the commit hook runs.
+    const child = io.popen(`sh ../../scripts/test-depcheck.sh ${name} 2>&1`, "r")
+    if child == nil then
+        error("cannot start scripts/test-depcheck.sh")
+    end
+    const output = child:read("*a") ?? ""
+    const _ok, _how, code = child:close()
+    return output, (code ?? 1) as integer
+end
+
+-- The dependency check fails an import the levels table does not name, and
+-- each forbidden side pair: shared to client, shared to server, client to
+-- server, server to client, and any package but a mock to a mock one.
+function suite.sidePairs(): nil
+    const output, code = group("sidePairs")
+    test.eq(output, "test-depcheck.sh: ok\n")
+    test.eq(code, 0)
+end
+
+-- The rules files' tests: and interim lines, test fixtures and a package with
+-- no row.
+function suite.rulesLines(): nil
+    const output, code = group("rulesLines")
+    test.eq(output, "test-depcheck.sh: ok\n")
+    test.eq(code, 0)
+end
+
+-- The minimum install holds no generator and imports no third-party module,
+-- in small trees and in this checkout.
+function suite.minimumInstall(): nil
+    const output, code = group("minimumInstall")
+    test.eq(output, "test-depcheck.sh: ok\n")
+    test.eq(code, 0)
+    -- process-boundary: the check over this checkout, as the hook runs it.
+    const child = io.popen("sh ../../scripts/depcheck/run.sh 2>&1", "r")
+    if child == nil then
+        error("cannot start scripts/depcheck/run.sh")
+    end
+    const checkout = child:read("*a") ?? ""
+    const ok = child:close()
+    test.eq(checkout, "depcheck: every import keeps the levels table and the side rule\n")
+    test.eq(ok, true)
+end
+
+return suite

@@ -1,0 +1,80 @@
+local test = require("assert")
+const telemetry = require("smithy.telemetry")
+local suite = {}
+
+-- A sink that records lines at or above a level.
+local record RecordingSink is telemetry.LogSink
+    @readonly lines: {string}
+    @readonly least: integer = 1
+
+    function enabled(self, _: string, level: telemetry.Level): boolean
+        const ranks: {[string]: integer} = {trace = 1, debug = 2, info = 3, warn = 4, error = 5, fatal = 6}
+        return (ranks[level] as integer) >= self.least
+    end
+
+    function write(self, name: string, level: telemetry.Level, message: string): nil
+        self.lines[#self.lines + 1] = `${level} ${name} ${message}`
+        return nil
+    end
+end
+
+-- A sink that raises on every call.
+local record FailingSink is telemetry.LogSink
+    function enabled(self, _: string, _: telemetry.Level): boolean
+        return true
+    end
+
+    function write(self, _: string, _: telemetry.Level, _: string): nil
+        error("the sink is broken")
+    end
+end
+
+function suite.loggersWriteFormattedLinesAtEnabledLevels(): nil
+    const lines: {string} = {}
+    telemetry.setLogSink(RecordingSink(lines = lines, least = 3))
+    const log = telemetry.getLogger("smithy.retry")
+    log:debug("dropped {}", {1})
+    log:info("attempt {} of {}", {2, 3})
+    log:warn("no params {}")
+    log:error("extra {}", {"a", "b"})
+    log:fatal("stopped")
+    test.eq(table.concat(lines, "|"), "info smithy.retry attempt 2 of 3|warn smithy.retry no params {}|error smithy.retry extra a|fatal smithy.retry stopped")
+    test.eq(log:isDebugEnabled(), false)
+    test.eq(log:isEnabled("info"), true)
+    telemetry.setLogSink(nil)
+end
+
+function suite.aFailingSinkChangesNoCallResult(): nil
+    telemetry.setLogSink(FailingSink())
+    const log = telemetry.getLogger("smithy.client")
+    -- A call that logs on its way returns what it would without the log.
+    local function call(): string
+        log:warn("attempt {} failed", {1})
+        log:info("retrying")
+        return "the output"
+    end
+    test.eq(call(), "the output")
+    test.eq(log:isEnabled("warn"), true)
+    telemetry.setLogSink(nil)
+end
+
+function suite.attributesKeepOnlyTheAllowList(): nil
+    test.eq(table.concat(telemetry.ALLOWED_ATTRIBUTES, ","), "service,operation,attempt,outcome,retryReason,authScheme")
+    const kept = telemetry.allowedAttributes({
+        service = "Slice", operation = "GetItem", attempt = 2, outcome = "success", retryReason = "throttle",
+        authScheme = "aws.auth#sigv4", url = "https://h.example/a?token=x", header = "Bearer abc",
+        body = "{}", error = "free text", ratio = 0.5,
+    })
+    const names: {string} = {}
+    for name in pairs(kept) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    test.eq(table.concat(names, ","), "attempt,authScheme,operation,outcome,retryReason,service")
+    -- A long or table value is dropped even under an allowed name.
+    test.eq(telemetry.allowedAttributes({operation = string.rep("x", 129)}).operation, nil)
+    test.eq(telemetry.allowedAttributes({service = {"Slice"}}).service, nil)
+    test.eq(telemetry.allowedAttributes({attempt = 1.5}).attempt, nil)
+end
+
+return suite

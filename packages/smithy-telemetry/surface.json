@@ -1,0 +1,13 @@
+{
+  "formatVersion": 1,
+  "package": "smithy.telemetry",
+  "exports": [
+    { "name": "ALLOWED_ATTRIBUTES", "signature": "const = {string} = {\"service\", \"operation\", \"attempt\", \"outcome\", \"retryReason\", \"authScheme\"}" },
+    { "name": "InternalLogger", "signature": "record { @readonly name: string; function isEnabled(self, level: Level): boolean; function log(self, level: Level, message: string, params: {any}?): nil; function isDebugEnabled(self): boolean; function trace(self, message: string, params: {any}?): nil; function debug(self, message: string, params: {any}?): nil; function info(self, message: string, params: {any}?): nil; function warn(self, message: string, params: {any}?): nil; function error(self, message: string, params: {any}?): nil; function fatal(self, message: string, params: {any}?): nil }" },
+    { "name": "Level", "signature": "type = \"trace\" | \"debug\" | \"info\" | \"warn\" | \"error\" | \"fatal\"" },
+    { "name": "LogSink", "signature": "record { enabled: function(self: LogSink, name: string, level: Level): boolean; write: function(self: LogSink, name: string, level: Level, message: string): nil }" },
+    { "name": "allowedAttributes", "signature": "function(attributes: {[string]: any}): {[string]: any}" },
+    { "name": "getLogger", "signature": "function(name: string): InternalLogger" },
+    { "name": "setLogSink", "signature": "function(sink: LogSink?): nil" }
+  ]
+}

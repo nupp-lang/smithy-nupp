@@ -1,0 +1,7 @@
+# smithy.aws: its landed imports beyond its ## Levels row, until the tasks
+# of increment 3 move restjson.nupp and sigv4.nupp out, as the
+# architecture's ## Levels says. The tests build the JSON codec.
+smithy.binding
+smithy.client
+smithy.model
+tests: smithy.codec
