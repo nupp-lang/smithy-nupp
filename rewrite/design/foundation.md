@@ -18,7 +18,7 @@ This note owns the `testing-conformance` area of the architecture's `## Major co
 
 Out of scope: a second test runner beside `nupp test`, and a fuzz harness of its own, which the `author` block of `rewrite/check.json` runs through `run_capped.py`.
 
-Not designed here: the oracle runner's pass lists and the vectors' fetch script, which `smithy-nupp-rewrite-build-oracle-runner` builds to D4 and D5; the benchmark module, the nightly workflow and `coherence.json` in `rewrite/`, which `smithy-nupp-rewrite-segment-checkpoint` lands to D6, D7 and D8 before its first coherence run, as Open items 1 says.
+Not designed here: the oracle runner's pass lists and the vectors' fetch script, which `smithy-nupp-rewrite-build-oracle-runner` builds to D4 and D5, as Open items 2 says; the regenerate-and-compare command under `coherence.json`'s `validate`, which `smithy-nupp-rewrite-design-codegen-code` adds with the generator, as Open items 1 says.
 
 ## Files
 | Path | Holds | Lands with |
@@ -30,9 +30,9 @@ Not designed here: the oracle runner's pass lists and the vectors' fetch script,
 | `rewrite/check.json` | the commit hook's steps | each step's command once its code exists; `depcheck` with `smithy-nupp-rewrite-design-foundation-code` |
 | `packages/smithy-conformance/passlists/<oracle>.txt` | pass list per oracle | `smithy-nupp-rewrite-build-oracle-runner`, then each task that passes a case |
 | `fetch.sh` and `verify.sh` in a `vectors` folder under `scripts/`, and a `MANIFEST.json` beside each oracle's files | vectors | `smithy-nupp-rewrite-build-oracle-runner` |
-| `perf-gate.json` in `rewrite/`, `packages/<package>/bench/` | benchmark module | `smithy-nupp-rewrite-segment-checkpoint` |
-| `nightly.yml` in `.github/workflows/` | nightly workflow | `smithy-nupp-rewrite-segment-checkpoint` |
-| `coherence.json` in `rewrite/` | coherence configuration | `smithy-nupp-rewrite-segment-checkpoint` |
+| `rewrite/perf-gate.json`, `scripts/bench/run.py` | benchmark module, over the landed `packages/<package>/bench/` files | `smithy-nupp-rewrite-design-foundation-code` |
+| `.github/workflows/nightly.yml`, `scripts/fuzz.sh` | nightly workflow and its fuzz leg | `smithy-nupp-rewrite-design-foundation-code` |
+| `rewrite/coherence.json`, `scripts/coverage-test.sh` | coherence configuration | `smithy-nupp-rewrite-design-foundation-code` |
 
 The build configuration is landed and stays: `nupp.pin.json`, `bin/nupp`, `scripts/pinned-compiler.sh`, `scripts/bootstrap.sh`, `scripts/check-all.sh`, `scripts/pkg.sh`, `scripts/package-command.sh` and `.github/workflows/smithy-nupp.yml`.
 
@@ -87,13 +87,28 @@ Each oracle has one pass list, `packages/smithy-conformance/passlists/<oracle>.t
 Each oracle's files are vendored under the tests of the package that runs them, at the commit the `## Quality gates` oracle table pins, with a `MANIFEST.json` of each file's source path and SHA-256. `fetch.sh`, in a `vectors` folder under `scripts/`, writes them and the manifest; `verify.sh` beside it checks the files against the manifest offline, and pull request CI runs it when a pull request changes a vector or either script.
 
 ### D6: The benchmark module
-`perf-gate.json` in `rewrite/` names each benchmark with the `## Component specs` row it measures, its command, `sh scripts/pkg.sh <package> bench`, and its margin: call overhead and allocations within 10 percent of the baseline the segment checkpoint records, as `## Quality gates` says. Each benchmark lives in `packages/<package>/bench/` and `.github/workflows/perf.yml` runs it through `.github/rewrite/check_perf.py`.
+`rewrite/perf-gate.json` maps each benchmark ID to the `## Component specs` row it measures, with a 10 percent margin over 5 runs, as `## Quality gates` says. Its `command`, `python3 scripts/bench/run.py`, runs `sh scripts/pkg.sh <package> bench --file <file> --json` once per bench file the IDs in `BENCH_IDS` need, and writes each ID's median `ns_per_op` and its allocated bytes per operation as `allocs_per_op` to `BENCH_OUT`, since Nupp's bench counts bytes, not allocations. `.github/workflows/perf.yml` runs it through `.github/rewrite/check_perf.py` at a milestone only.
+
+| ID | Package, bench file | Suite, variant | Row |
+| --- | --- | --- | --- |
+| `model-load-slice` | `smithy-model`, `bench/load.bench.nupp` | `loader`, `loadSliceModel` | `smithy-nupp-rewrite-design-core-model` |
+| `schema-registry-build`, `schema-member-lookup` | `smithy-schema`, `bench/registry.bench.nupp` | `registry`, `registryBuild` and `memberLookup` | `smithy-nupp-rewrite-design-core-schema` |
+| `json-encode-small`, `json-encode-large`, `json-decode-small`, `json-decode-large` | `smithy-codec`, `bench/jsoncodec.bench.nupp` | `encode`, `encodeSdk` and `decode`, `decodeSdk`, at 1024 and 65536 bytes | `smithy-nupp-rewrite-build-codecs` |
+
+With no legacy SDK, the gate's `legacy` side is this repository at a baseline commit, measured by the same script with `--root` on that checkout. It starts at `e9c0a21`, the merge base of this phase, and `smithy-nupp-rewrite-segment-checkpoint` moves it to its own head when it records the baseline the architecture names.
 
 ### D7: The nightly workflow
-`nightly.yml` in `.github/workflows/` runs on a schedule and on `workflow_dispatch` with two inputs: `fuzz`, `long` by default or `checkpoint` (every fuzz target within 60 seconds in total), and `legs`, a comma list of job names with no spaces, empty on the schedule to run every leg, as the guide's rules.md 'Failed legs' says. Its legs are `test-linux` (Ubuntu 24.04 ARM64, `sh scripts/check-all.sh`), `test-macos` (macOS ARM64, `sh scripts/check-all.sh`; its failure opens an issue or comments on the open one and blocks no pull request, D10 of the architecture), `fuzz`, and `mutation` (Ubuntu 24.04 ARM64, `sh scripts/mutation.sh` against the 70 percent bar), which a checkpoint run skips. A `plan` job turns `legs` into the test matrix, so `-f legs=mutation` reruns only the mutation leg and `-f legs=test-macos,fuzz` those two.
+`.github/workflows/nightly.yml` runs on `workflow_dispatch` with two inputs: `fuzz`, `long` by default or `checkpoint` (every fuzz target within 60 seconds in total), and `legs`, a comma list of job names with no spaces, empty to run every leg, as the guide's rules.md 'Failed legs' says. Its legs are `test-linux` (Ubuntu 24.04 ARM64, `sh scripts/check-all.sh`), `test-macos` (macOS ARM64, `sh scripts/check-all.sh`; its failure opens an issue or comments on the open one and blocks no pull request, D10 of the architecture), `fuzz` (`sh scripts/fuzz.sh`, every target of `rewrite/check.json`'s fuzz list, 300 seconds each or 60 in total; none yet), and `mutation` (Ubuntu 24.04 ARM64, `sh scripts/mutation.sh --limit 10 --bar 70`, ten changes per package to stay inside its 120-minute timeout), which a checkpoint run skips. A `plan` job turns `legs` into the test matrix, so `-f legs=mutation` reruns only the mutation leg and `-f legs=test-macos,fuzz` those two. It has no `schedule` trigger yet, as the hosted-minutes decision below says.
+
+| Input | Expected |
+| --- | --- |
+| `legs` empty | `test-linux`, `test-macos`, `fuzz` and `mutation` |
+| `legs=mutation` | `mutation` only |
+| `legs=test-macos,fuzz` | those two |
+| `fuzz=checkpoint`, `legs` empty | every leg but `mutation` |
 
 ### D8: The coherence configuration
-`coherence.json` in `rewrite/` holds what `.github/rewrite/run_coherence.py` reads: the commands `sh scripts/bootstrap.sh --verify`, `sh scripts/check-all.sh` and `sh scripts/depcheck/run.sh`; the regenerate-and-compare command under `validate`; each checkpoint's `check_perf.py` milestones; `"nightly": "nightly.yml"`; and `coverage_tests`, which runs one test ID of the coverage record, `<suite>/<case>`, through `nupp test --case=<suite>/<case>` in the package whose `tests/` holds the suite.
+`rewrite/coherence.json` holds what `.github/rewrite/run_coherence.py` reads: the commands `sh scripts/bootstrap.sh --verify`, `sh scripts/check-all.sh` and `sh scripts/depcheck/run.sh`; `validate`, empty until the generator's regenerate-and-compare command; each checkpoint's `check_perf.py` milestones, by the benchmarked rows; `"nightly": "nightly.yml"`; and `coverage_tests`, whose command, `sh scripts/coverage-test.sh {test}`, runs one coverage test ID, `<suite>/<case>`, with `--case` in the package whose `tests/` holds the suite and prints `PASS`, `FAIL` or `SKIP` and the ID, and nothing for a test no package holds.
 
 ## Lifecycle and failure
 Every tool here writes only under a scratch folder it removes on exit, except `mutation.sh`'s output and the files a fetch writes. The dependency check reads files and writes nothing. A tool that can't start its compiler or Python exits non-zero with the reason; none retries.
@@ -122,14 +137,22 @@ The `Modeled protocol tests` of `smithy-lang/smithy` at `981f95a2cae567752b70749
 - The dependency check is a Python script beside the commit hook's other checks, not a `smithy.compat` command: the hook runs it on every commit, and Python starts in well under a second where a Nupp program first compiles. `ImportBoundaryCheck` stays for the architecture's named forbidden edges.
 - The minimum install is the closure of the generated test clients' imports: those clients are what an application installs, and the closure follows the `## Levels` table as it grows.
 - The mutation script changes code lines only: a change in a comment or a string tests nothing and would lower the score without finding a weak test.
-- The nightly workflow, the benchmark module and the coherence configuration land with the first checkpoint, the first task that runs them, so no scheduled run spends hosted minutes on levels that aren't built.
+- The nightly workflow lands with no schedule: the assignment's 3000 hosted-minute cap can't fund the guide's daily set. At this phase 1790 minutes are spent and 1210 are left; a full suite run takes 39 to 63 minutes on Ubuntu ARM64, 50 below, and macOS counts 10 times:
+
+| Nightly plan | Minutes | Cap lasts |
+| --- | --- | --- |
+| Daily, the guide's set: Linux, macOS, mutation, fuzz | about 612 a night | 2 nights |
+| Daily, Linux only | about 112 a night | about 11 nights |
+| Weekly, Linux only, macOS by dispatch | about 112 a week | about 10 weeks, with no other spend |
+
+  Pull request CI already spends about 100 minutes a code PR, one full build on the PR and one on `main`, so the roughly 10 to 15 phase PRs left need about 1000 to 2000 minutes by themselves. The schedule turns on once the cap allows it, which is the owner's call; until then a leg runs only when dispatched.
 
 ## Task order
-`smithy-nupp-rewrite-design-foundation` lands this note, `smithy-nupp-rewrite-design-foundation-code` the dependency check, its tests and the mutation script, `smithy-nupp-rewrite-build-oracle-runner` D4 and D5, and `smithy-nupp-rewrite-segment-checkpoint` D6, D7 and D8.
+`smithy-nupp-rewrite-design-foundation` lands this note, `smithy-nupp-rewrite-design-foundation-code` the dependency check, its tests, the mutation script, D6, D7 and D8, and `smithy-nupp-rewrite-build-oracle-runner` D4 and D5.
 
 ## Breaking changes from previous version
 None: the landed exports of `smithy.compat` and `smithy.conformance` stay.
 
 ## Open items
-1. `smithy-nupp-rewrite-segment-checkpoint` lands `perf-gate.json` in `rewrite/` with the first benchmarks, `nightly.yml` in `.github/workflows/` and `coherence.json` in `rewrite/` to D6, D7 and D8 before its first `run_coherence.py` run, and records the nightly schedule's hosted minutes against the assignment's cap from then on.
+1. `smithy-nupp-rewrite-design-codegen-code` adds the regenerate-and-compare command under `rewrite/coherence.json`'s `validate` when it lands the generator.
 2. `smithy-nupp-rewrite-build-oracle-runner` builds the pass lists and `conformancetest/passLists` to D4, and the vectors' scripts and manifests to D5.

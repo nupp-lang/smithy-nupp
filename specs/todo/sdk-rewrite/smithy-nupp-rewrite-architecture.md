@@ -755,10 +755,10 @@ graph TD
     - [x] `smithy-nupp-rewrite-design-foundation-code` Build the foundation design's tooling
       - Implements: AR11.1
       - Adds: `smithy.compat`, `packages/smithy-compat/`, `scripts/depcheck/rules/smithy-compat.txt`
-      - Changes `scripts/depcheck/run.sh`, `scripts/depcheck/`, `scripts/mutation.sh`, `scripts/test-depcheck.sh`, `packages/smithy-compat/tests/depchecktest.nupp` and `rewrite/check.json`: the dependency check's command and script, its rules folder with the rules files the check needs today for `smithy-client`, `smithy-aws` and `smithy-conformance`, which their row tasks own, its tests, the mutation script and the commit hook's `depcheck` step.
+      - Changes `scripts/depcheck/run.sh`, `scripts/depcheck/`, `scripts/mutation.sh`, `scripts/test-depcheck.sh`, `packages/smithy-compat/tests/depchecktest.nupp`, `rewrite/check.json`, `.github/workflows/nightly.yml`, `scripts/fuzz.sh`, `scripts/bench/run.py`, `rewrite/perf-gate.json`, `scripts/coverage-test.sh` and `rewrite/coherence.json`: the dependency check's command and script, its rules folder with the rules files the check needs today for `smithy-client`, `smithy-aws` and `smithy-conformance`, which their row tasks own, its tests, the mutation script, the commit hook's `depcheck` step, the nightly workflow with its fuzz script, the benchmark module and the coherence configuration.
       - Door: one-way: the compatibility checks' exports become public API that tests and tools import, and cannot change inside a major version.
       - Uses: none
-      - The dependency check fails a real import that the levels table does not name, with a test for each side pair (`depchecktest/sidePairs`), and a generator or a third-party module in the minimum install (`depchecktest/minimumInstall`), and the mutation script runs on code lines; it reads each package's `src` against its `## Levels` row and rules file, and its `tests` against those and the rules file's `tests:` lines, which name imports only the tests make, such as a JSON codec.
+      - The dependency check fails a real import that the levels table does not name, with a test for each side pair (`depchecktest/sidePairs`), and a generator or a third-party module in the minimum install (`depchecktest/minimumInstall`), and the mutation script runs on code lines; the nightly workflow has the `fuzz` and `legs` inputs, runs on dispatch only until the owner turns on its schedule, and runs the mutation leg against the 70 percent bar; `rewrite/perf-gate.json` maps each benchmark to its row; and `rewrite/coherence.json` holds the coherence commands, milestones and `coverage_tests`; it reads each package's `src` against its `## Levels` row and rules file, and its `tests` against those and the rules file's `tests:` lines, which name imports only the tests make, such as a JSON codec.
     - [x] `smithy-nupp-rewrite-design-telemetry-code` Build the telemetry design's package
       - Implements: AR12.3
       - Changes `packages/smithy-telemetry/src/` and `packages/smithy-telemetry/tests/`
@@ -935,8 +935,8 @@ graph TD
   - Depends on spec: `smithy-nupp-rewrite-design-mock`
   - Depends on spec: `smithy-nupp-rewrite-design-aws-shared`
   - Uses: none
-  - Adds `rewrite/validation/segment.md`, `rewrite/coherence.json`, `rewrite/perf-gate.json` and `.github/workflows/nightly.yml`
-  - `rewrite/validation/segment.md` meets every coherence and segment criterion of the stage guide and of the segment section, and the coherence configuration, the benchmark module and the nightly workflow land first, to D8, D6 and D7 of the foundation design note, as its Open items 1 hands off.
+  - Adds `rewrite/validation/segment.md`
+  - `rewrite/validation/segment.md` meets every coherence and segment criterion of the stage guide and of the segment section.
 - [ ] `smithy-nupp-rewrite-level-5` Build level 5 (**PHASE**)
   - [ ] `smithy-nupp-rewrite-builds-5` Build the rows of level 5 (**PARALLEL**)
     - [ ] `smithy-nupp-rewrite-build-protocols-rpcv2` Build rpcv2Cbor to its protocol tests
