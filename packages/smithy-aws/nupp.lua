@@ -7,6 +7,8 @@ return {
         "../smithy-auth/src",
         "../smithy-endpoints/src",
         "../smithy-codec/src",
+        "../smithy-retry/src",
+        "../smithy-credentials/src",
         "../smithy-binding/src",
         "../smithy-client/src",
         "../smithy-transport/src",

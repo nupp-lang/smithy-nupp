@@ -1,0 +1,57 @@
+local test = require("assert")
+const credentials = require("smithy.credentials")
+local suite = {}
+
+local function environment(values: {[string]: string}): function(name: string): string?
+    return function(name: string): string?
+        return values[name]
+    end
+end
+
+-- The slot order, each slot's detection and module suggestion, and the
+-- providers' names and feature IDs, all without calling a stub.
+function suite.slotsKeepTheirOrderAndSignals(): nil
+    test.eq(table.concat(credentials.STANDARD_PROVIDERS, ","), table.concat({
+        "ENVIRONMENT", "WEB_IDENTITY_TOKEN_ENV", "SHARED_CONFIG", "PROFILE_SESSION_KEYS",
+        "PROFILE_STATIC_KEYS", "PROFILE_ASSUME_ROLE", "PROFILE_WEB_IDENTITY", "PROFILE_SSO_SESSION",
+        "PROFILE_LEGACY_SSO", "PROFILE_LOGIN", "PROFILE_CREDENTIAL_PROCESS", "ECS_CONTAINER",
+        "EC2_INSTANCE_METADATA",
+    }, ","))
+    const none = environment({})
+    for _, slot in ipairs(credentials.STANDARD_PROVIDERS) do
+        test.eq(credentials.isDetected(slot, none), false)
+    end
+    test.eq(credentials.isDetected("ENVIRONMENT", environment({AWS_ACCESS_KEY_ID = "id"})), true)
+    test.eq(credentials.isDetected("WEB_IDENTITY_TOKEN_ENV", environment({AWS_WEB_IDENTITY_TOKEN_FILE = "f"})), false)
+    test.eq(credentials.isDetected("WEB_IDENTITY_TOKEN_ENV", environment({AWS_WEB_IDENTITY_TOKEN_FILE = "f", AWS_ROLE_ARN = "r"})), true)
+    test.eq(credentials.isDetected("ECS_CONTAINER", environment({AWS_CONTAINER_CREDENTIALS_RELATIVE_URI = "/v2"})), true)
+    test.eq(credentials.isDetected("EC2_INSTANCE_METADATA", environment({AWS_EC2_METADATA_DISABLED = "false"})), false)
+    test.eq(credentials.moduleSuggestion("ENVIRONMENT"), nil)
+    test.eq(credentials.moduleSuggestion("PROFILE_CREDENTIAL_PROCESS"), nil)
+    test.eq(credentials.moduleSuggestion("EC2_INSTANCE_METADATA"), "smithy-awscreds")
+
+    const constraint = credentials.beforeSlot("ENVIRONMENT")
+    test.eq(constraint.kind, "before")
+    test.eq(constraint.slot, "ENVIRONMENT")
+    test.eq(credentials.afterSlot("ECS_CONTAINER").kind, "after")
+    test.eq(credentials.standardSlot("SHARED_CONFIG").kind, "standard")
+
+    const names: {string} = {}
+    for _, provider in ipairs({
+        credentials.EnvironmentCredentialProvider(), credentials.SharedConfigProvider(),
+        credentials.SessionKeysHandler(), credentials.StaticKeysHandler(), credentials.CredentialProcessHandler(),
+    }) do
+        const ids: {string} = {}
+        for _, feature in ipairs(provider:featureIds()) do
+            ids[#ids + 1] = feature.id
+        end
+        names[#names + 1] = `${provider:name()}=${provider:ordering().slot}:${table.concat(ids, "")}`
+    end
+    test.eq(table.concat(names, " "), "Environment=ENVIRONMENT:g SharedConfig=SHARED_CONFIG: "
+        .. "ProfileSessionKeys=PROFILE_SESSION_KEYS:n ProfileStaticKeys=PROFILE_STATIC_KEYS:n "
+        .. "ProfileCredentialProcess=PROFILE_CREDENTIAL_PROCESS:vw")
+    test.eq(credentials.AWS_CREDENTIALS, "aws.credentials")
+    test.eq(credentials.EnvironmentVariableIdentityResolver(environment = none):identityType(), "aws.credentials")
+end
+
+return suite

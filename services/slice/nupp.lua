@@ -9,6 +9,8 @@ return {
         "../../packages/smithy-endpoints/src",
         "../../packages/smithy-client/src",
         "../../packages/smithy-binding/src",
+        "../../packages/smithy-retry/src",
+        "../../packages/smithy-credentials/src",
         "../../packages/smithy-aws/src",
         "../../packages/smithy-dynamic/src",
         "../../packages/smithy-client/tests/helpers",

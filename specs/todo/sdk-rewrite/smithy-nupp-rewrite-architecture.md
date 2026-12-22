@@ -785,7 +785,7 @@ graph TD
     - Writes spec: `specs/todo/sdk-rewrite/smithy-nupp-rewrite-design-credential-chain.md`
     - Implements: AR6.1
     - Adds: `smithy.credentials`, `packages/smithy-credentials/`, `scripts/depcheck/rules/smithy-credentials.txt`
-    - Changes `packages/smithy-aws/src/smithy/aws/sigv4.nupp`: moves `AwsCredentialsIdentity` into `smithy.credentials`, and the file imports it from there.
+    - Changes `packages/smithy-aws/src/smithy/aws/sigv4.nupp`, `packages/smithy-auth/src/smithy/auth/nonrecoverable.nupp`, `packages/smithy-auth/src/smithy/auth/init.nupp` and `packages/smithy-auth/surface.json`: moves `AwsCredentialsIdentity` into `smithy.credentials`, and the file imports it from there, and adds `NonRecoverableIdentityException` to `smithy.auth`, where Smithy-Java's `auth-api` holds it.
     - Door: one-way: the credential chain, its standard and process sources and the AWS credentials identity become public API that signers and applications import, and cannot change inside a major version.
     - Uses: `smithy.auth`, `smithy.retry`, `smithy.schema`, `smithy.http`
     - The spec designs the chain, its slots, caching and invalidation to MCC1 to MCC19 with the static, environment and process sources, lands the suite's runner first among its tasks, and the PR lands its stubs, which build; it also designs a non-recoverable identity failure, Smithy-Java's `NonRecoverableIdentityException`, as the `Not designed here:` line of `smithy-nupp-rewrite-design-contracts` hands off.

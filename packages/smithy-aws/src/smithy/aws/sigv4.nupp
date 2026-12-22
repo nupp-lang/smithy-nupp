@@ -1,9 +1,8 @@
 --[[
 smithy.aws.sigv4: the SigV4 slice the segment's request needs, as
-smithy-java's aws-auth-api AwsCredentialsIdentity and aws-sigv4
-SigV4AuthScheme, SigV4Signer and SigV4Settings: header signing of one
-request with fixed credentials and a clock from the client's context.
-Credential sources, session tokens, presigning, chunked payloads and SigV4a
+smithy-java's aws-sigv4 SigV4AuthScheme, SigV4Signer and SigV4Settings:
+header signing of one request with credentials from smithy.credentials and
+a clock from the client's context. Presigning, chunked payloads and SigV4a
 belong to the provider design.
 ]]
 module smithy.aws.sigv4
@@ -15,29 +14,7 @@ const {type Identity, type IdentityResolver, type Signer, type AuthScheme, type 
 -- pattern may not name it twice (NUPP2006), so it is imported twice.
 const {Context} = require("smithy.schema")
 const {type Context, type ContextKey} = require("smithy.schema")
-
---- AWS credentials, as smithy-java's AwsCredentialsIdentity. The secret
---- key lives in a private closure, so a field dump, such as an assertion's
---- failure text, shows a function and never the key.
-export record AwsCredentialsIdentity is Identity
-    @readonly accessKeyId: string
-    @private secret: function(): string
-
-    constructor(self, accessKeyId: string, secretAccessKey: string)
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
-    end
-
-    --- Returns nil: these credentials don't expire.
-    function expirationTime(self): number?
-        return nil
-    end
-
-    --- Returns the secret key, as smithy-java's secretAccessKey().
-    --- @raises string "unimplemented: smithy-nupp-rewrite-segment-sigv4" until that task lands.
-    function secretAccessKey(self): string
-        error("unimplemented: smithy-nupp-rewrite-segment-sigv4")
-    end
-end
+const {type AwsCredentialsIdentity} = require("smithy.credentials")
 
 --- The context keys SigV4 reads, as smithy-java's SigV4Settings with the
 --- RegionSetting and ClockSetting keys it extends: REGION and SIGNING_NAME

@@ -10,6 +10,7 @@ const identity = require("smithy.auth.identity")
 const signer = require("smithy.auth.signer")
 const scheme = require("smithy.auth.scheme")
 const cache = require("smithy.auth.cache")
+const nonrecoverable = require("smithy.auth.nonrecoverable")
 
 export type Identity = identity.Identity
 export type IdentityResult = identity.IdentityResult
@@ -17,6 +18,8 @@ export const IdentityResult = identity.IdentityResult
 export type IdentityResolver = identity.IdentityResolver
 export const identityResolverOf = identity.identityResolverOf
 export const chainIdentityResolvers = identity.chainIdentityResolvers
+export type NonRecoverableIdentityException = nonrecoverable.NonRecoverableIdentityException
+export const NonRecoverableIdentityException = nonrecoverable.NonRecoverableIdentityException
 
 export type Signer = signer.Signer
 export type SignResult = signer.SignResult

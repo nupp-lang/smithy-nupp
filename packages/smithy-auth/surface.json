@@ -16,6 +16,8 @@
     { "name": "IdentityResolver", "signature": "type = record { identityType: function(self: IdentityResolver): string; resolveIdentity: function(self: IdentityResolver, requestProperties: Context): IdentityResult; invalidate: function(self: IdentityResolver, rejectedIdentity: Identity): nil }" },
     { "name": "IdentityResult", "signature": "const = identity.IdentityResult" },
     { "name": "IdentityResult", "signature": "type = record { @readonly identity: Identity? = nil; @readonly error: string? = nil; @readonly resolver: string? = nil }" },
+    { "name": "NonRecoverableIdentityException", "signature": "const = identity.NonRecoverableIdentityException" },
+    { "name": "NonRecoverableIdentityException", "signature": "type = record { @readonly message: string; @readonly cause: any = nil }" },
     { "name": "SignResult", "signature": "const = signer.SignResult" },
     { "name": "SignResult", "signature": "type = record { @readonly signedRequest: http.HttpRequest; @readonly signature: string = \"\" }" },
     { "name": "Signer", "signature": "type = record { sign: function(self: Signer, request: http.HttpRequest, identity: Identity, properties: Context): (SignResult?, AuthException?) }" },

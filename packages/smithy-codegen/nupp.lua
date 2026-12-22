@@ -9,6 +9,8 @@ return {
         "../smithy-codec/src",
         "../smithy-binding/src",
         "../smithy-client/src",
+        "../smithy-retry/src",
+        "../smithy-credentials/src",
         "../smithy-aws/src",
     },
     build = { outDir = "build" },
