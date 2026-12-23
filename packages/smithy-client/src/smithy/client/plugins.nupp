@@ -5,7 +5,7 @@ ApplyModelRetryInfoPlugin and OperationMetricsPlugin.
 ]]
 module smithy.client.plugins
 
-const {type ClientPlugin, type ClientPluginPhase, type ClientSettings} = require("smithy.client.plugin")
+const {type ClientPlugin, type ClientPluginPhase, type ClientSetting} = require("smithy.client.plugin")
 
 --- Where OperationMetricsPlugin records, in place of OpenTelemetry's Meter:
 --- a duration in seconds or a count, by instrument name, with attributes
@@ -29,7 +29,7 @@ export record EndpointRulesPlugin is ClientPlugin
     end
 
     --- @raises string "unimplemented: smithy-nupp-rewrite-client-plugins" until that task lands.
-    function configureClient(self, settings: ClientSettings): nil
+    function configureClient(self, settings: ClientSetting): nil
         return unbuilt()
     end
 
@@ -51,7 +51,7 @@ export record HttpChecksumPlugin is ClientPlugin
     end
 
     --- @raises string "unimplemented: smithy-nupp-rewrite-client-plugins" until that task lands.
-    function configureClient(self, settings: ClientSettings): nil
+    function configureClient(self, settings: ClientSetting): nil
         return unbuilt()
     end
 
@@ -73,7 +73,7 @@ export record RequestCompressionPlugin is ClientPlugin
     end
 
     --- @raises string "unimplemented: smithy-nupp-rewrite-client-plugins" until that task lands.
-    function configureClient(self, settings: ClientSettings): nil
+    function configureClient(self, settings: ClientSetting): nil
         return unbuilt()
     end
 
@@ -95,7 +95,7 @@ export record ApplyModelRetryInfoPlugin is ClientPlugin
     end
 
     --- @raises string "unimplemented: smithy-nupp-rewrite-client-plugins" until that task lands.
-    function configureClient(self, settings: ClientSettings): nil
+    function configureClient(self, settings: ClientSetting): nil
         return unbuilt()
     end
 
@@ -119,7 +119,7 @@ export record OperationMetricsPlugin is ClientPlugin
     end
 
     --- @raises string "unimplemented: smithy-nupp-rewrite-client-plugins" until that task lands.
-    function configureClient(self, settings: ClientSettings): nil
+    function configureClient(self, settings: ClientSetting): nil
         return unbuilt()
     end
 

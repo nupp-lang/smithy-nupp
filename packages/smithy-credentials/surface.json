@@ -8,7 +8,8 @@
     { "name": "AwsCredentialsOptions", "signature": "const = identity.AwsCredentialsOptions" },
     { "name": "AwsCredentialsOptions", "signature": "type = record { @readonly sessionToken: string? = nil; @readonly expirationTime: number? = nil; @readonly accountId: string? = nil }" },
     { "name": "AwsProfile", "signature": "type = record { @readonly name: string; @private properties: {[string]: string}; function property(self, name: string): string?; function credentialSources(self): {string} }" },
-    { "name": "AwsProfileFile", "signature": "type = record { @private profiles: {[string]: AwsProfile}; function profile(self, name: string): AwsProfile?; function activeProfile(self, environment: function(name: string): string?): AwsProfile? }" },
+    { "name": "AwsProfileFile", "signature": "const = profile.AwsProfileFile" },
+    { "name": "AwsProfileFile", "signature": "type = record { @private profiles: {[string]: AwsProfile}; function loadSilently(environment: function(name: string): string?): AwsProfileFile?; function profile(self, name: string): AwsProfile?; function activeProfile(self, environment: function(name: string): string?): AwsProfile? }" },
     { "name": "ChainIdentityProvider", "signature": "type = record { name: function(self: ChainIdentityProvider): string; ordering: function(self: ChainIdentityProvider): OrderingConstraint; featureIds: function(self: ChainIdentityProvider): {CredentialFeatureId}; setup: function(self: ChainIdentityProvider, identityType: string, setup: ChainSetup): nil }" },
     { "name": "ChainResolutionDiagnostics", "signature": "const = chain.ChainResolutionDiagnostics" },
     { "name": "ChainResolutionDiagnostics", "signature": "type = record { @readonly providersTried: {string}; @readonly moduleSuggestions: {string} }" },
@@ -39,7 +40,6 @@
     { "name": "afterSlot", "signature": "const = chain.afterSlot" },
     { "name": "beforeSlot", "signature": "const = chain.beforeSlot" },
     { "name": "isDetected", "signature": "const = chain.isDetected" },
-    { "name": "loadProfileFile", "signature": "const = profile.loadProfileFile" },
     { "name": "moduleSuggestion", "signature": "const = chain.moduleSuggestion" },
     { "name": "standardSlot", "signature": "const = chain.standardSlot" }
   ]

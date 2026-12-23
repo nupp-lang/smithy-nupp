@@ -19,7 +19,7 @@ end
 --- The settings of a client under construction, as Smithy-Java's
 --- ClientSetting over a Context: putConfig sets a value, putConfigIfAbsent
 --- sets it only when no source of higher precedence did.
-export record ClientSettings
+export record ClientSetting
     @private values: {[any]: ConfigValue}
     @readonly context: Context
 
@@ -59,7 +59,7 @@ export interface ClientPlugin
     --- The plugin's name; a client applies each name once, where Smithy-Java
     --- skips a plugin class it applied, since Nupp has no class identity.
     name: function(self: ClientPlugin): string
-    configureClient: function(self: ClientPlugin, settings: ClientSettings): nil
+    configureClient: function(self: ClientPlugin, settings: ClientSetting): nil
     childPlugins: function(self: ClientPlugin): {ClientPlugin}
     pluginPhase: function(self: ClientPlugin): ClientPluginPhase
 end
