@@ -22,6 +22,10 @@ cat >"$STUB/bin/nupp" <<EOF
 #!/bin/sh
 echo "\$*" >>"$LOG"
 if [ -n "\${STUB_FAIL_AT:-}" ] && [ "\$*" = "\$STUB_FAIL_AT" ]; then exit 7; fi
+# STUB_FAIL_IN lists package=status pairs: a run in that package exits so.
+for pair in \${STUB_FAIL_IN:-}; do
+    if [ "\${pair%%=*}" = "\$(basename "\$PWD")" ]; then exit "\${pair#*=}"; fi
+done
 exit "\${STUB_STATUS:-7}"
 EOF
 chmod +x "$STUB/bin/nupp"
@@ -143,22 +147,44 @@ checksEachPackageOnce() {
     cp "$ROOT/scripts/check-all.sh" "$ROOT/scripts/package-command.sh" "$ROOT/scripts/bootstrap.sh" "$repo/scripts/"
     cp "$ROOT/.stylua.toml" "$repo/.stylua.toml"
     sh "$repo/scripts/bootstrap.sh" >/dev/null
-    mkdir -p "$repo/packages/smithy-model/src" "$repo/packages/smithy-compat/src/smithy/compat"
+    # smithy-client starts before smithy-model in the schedule and comes
+    # after it in the fixed order, so the printed order shows which one rules.
+    mkdir -p "$repo/packages/smithy-model/src" "$repo/packages/smithy-client/src" "$repo/packages/smithy-compat/src/smithy/compat"
     touch "$repo/packages/smithy-compat/src/smithy/compat/main.nupp"
 
     main=src/smithy/compat/main.nupp
-    run "$repo" env STUB_STATUS=0 NUPP_HOME="$STUB" NUPP_TEST_JOBS=1 sh "$repo/scripts/check-all.sh"
-    [ "$STATUS" -eq 0 ] || fail "$name" "$OUT"
-    expected=$(printf '%s\n' "run $main verify" "test --jobs=1" "test --jobs=1")
-    [ "$(cat "$LOG")" = "$expected" ] || fail "$name" "unexpected calls: $(cat "$LOG")"
+    for lanes in 1 2 3; do
+        run "$repo" env STUB_STATUS=0 CHECK_ALL_LANES=$lanes NUPP_HOME="$STUB" NUPP_TEST_JOBS=1 sh "$repo/scripts/check-all.sh"
+        [ "$STATUS" -eq 0 ] || fail "$name" "$lanes lanes: $OUT"
+        [ "$(head -n 1 "$LOG")" = "run $main verify" ] || fail "$name" "$lanes lanes: verify did not run first: $(cat "$LOG")"
+        [ "$(grep -c '^test --jobs=1 --fresh$' "$LOG")" -eq 3 ] || fail "$name" "$lanes lanes: not one fresh test run per package: $(cat "$LOG")"
+        order=$(echo "$OUT" | sed -n 's/^check-all.sh: \(smithy-[a-z]*\) test$/\1/p' | tr '\n' ' ')
+        [ "$order" = "smithy-model smithy-compat smithy-client " ] || fail "$name" "$lanes lanes: printed out of the fixed order: $order"
+        [ "$(echo "$OUT" | grep -c 'test took [0-9]*s (exit 0)')" -eq 3 ] || fail "$name" "$lanes lanes: missing timing lines: $OUT"
+        echo "$OUT" | tail -n 1 | grep -qx 'check-all.sh: ok' || fail "$name" "$lanes lanes: no ok line"
+    done
 
     run "$repo" env STUB_STATUS=0 STUB_FAIL_AT="run $main verify" NUPP_HOME="$STUB" sh "$repo/scripts/check-all.sh"
     [ "$STATUS" -eq 7 ] && [ "$(cat "$LOG")" = "run $main verify" ] || fail "$name" "continued after compatibility failure"
 
-    run "$repo" env STUB_STATUS=0 STUB_FAIL_AT="test --jobs=1" NUPP_HOME="$STUB" NUPP_TEST_JOBS=1 sh "$repo/scripts/check-all.sh"
-    [ "$STATUS" -eq 7 ] || fail "$name" "lost failing package status: $OUT"
-    echo "$OUT" | grep -q 'smithy-model test failed' || fail "$name" "lost failing package name: $OUT"
-    [ "$(grep -c '^test ' "$LOG")" -eq 1 ] || fail "$name" "continued after package failure"
+    # A failure in a later package of the fixed order: every package still
+    # runs, and the script exits with that package's status.
+    run "$repo" env STUB_STATUS=0 STUB_FAIL_IN="smithy-client=9" NUPP_HOME="$STUB" NUPP_TEST_JOBS=1 sh "$repo/scripts/check-all.sh"
+    [ "$STATUS" -eq 9 ] || fail "$name" "lost failing package status: $STATUS $OUT"
+    echo "$OUT" | grep -q 'smithy-client test failed (exit 9)' || fail "$name" "lost failing package name: $OUT"
+    [ "$(grep -c '^test ' "$LOG")" -eq 3 ] || fail "$name" "stopped before every package ran: $(cat "$LOG")"
+    ! echo "$OUT" | grep -q 'check-all.sh: ok' || fail "$name" "printed ok after a failure"
+
+    # Two failures: the first in the fixed order sets the status, though
+    # smithy-client starts first.
+    for lanes in 1 2; do
+        run "$repo" env STUB_STATUS=0 CHECK_ALL_LANES=$lanes STUB_FAIL_IN="smithy-client=9 smithy-model=8" NUPP_HOME="$STUB" NUPP_TEST_JOBS=1 sh "$repo/scripts/check-all.sh"
+        [ "$STATUS" -eq 8 ] || fail "$name" "$lanes lanes: exited $STATUS, want smithy-model's 8"
+        echo "$OUT" | grep -q 'smithy-client test failed (exit 9)' || fail "$name" "$lanes lanes: lost the second failure: $OUT"
+    done
+
+    run "$repo" env STUB_STATUS=0 CHECK_ALL_LANES=0 NUPP_HOME="$STUB" sh "$repo/scripts/check-all.sh"
+    [ "$STATUS" -eq 2 ] || fail "$name" "CHECK_ALL_LANES=0 exited $STATUS, want 2"
 }
 
 for t in refusesDifferentCompilerCommit refusesUnsetOrInvalidCompilerHome passesThroughUnguardedSubcommands checksEachPackageOnce; do
