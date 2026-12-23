@@ -43,7 +43,7 @@ The assignment's shared case suites (`REWRITE_CASES`, commit
 | --- | --- | --- |
 | Compiler | Nupp, found through `NUPP_HOME` and checked against `nupp.pin.json` before every guarded subcommand | `bin/nupp`; `scripts/pinned-compiler.sh` |
 | Package commands | `check`, `build`, `test`, `bench`, `run`, one package at a time from its directory; `test` adds `--jobs` | `scripts/package-command.sh` |
-| Full check | `scripts/check-all.sh` verifies the pin, runs `bootstrap.sh --verify`, runs `smithy-compat verify`, then runs `test` for each package in a fixed order, skipping a package with no `src/` | `scripts/check-all.sh` |
+| Full check | `scripts/check-all.sh` verifies the pin, runs `bootstrap.sh --verify`, runs `smithy-compat verify`, then runs `test --fresh` for each package, `CHECK_ALL_LANES` at a time (default 2), longest first, printing each log when its package finishes and a summary in the fixed order, skipping a package with no `src/` | `scripts/check-all.sh` |
 | Fixed package order | `smithy-model smithy-compat smithy-schema smithy-http smithy-codec smithy-endpoints smithy-client smithy-binding smithy-dynamic smithy-transport smithy-aws smithy-endpoint-compiler smithy-codegen smithy-conformance`; a directory outside it exits 66 | `scripts/check-all.sh`; `scripts/bootstrap.sh` |
 | Formatting | StyLua 2.6.0 over tracked `*.lua` (`.stylua.toml`: LuaJIT syntax, 100 columns, 4 spaces); Nupp sources have no formatter or linter | `scripts/format-lua.sh`; `.stylua.toml`; `.github/workflows/smithy-nupp.yml` "Install StyLua" |
 | Shell tests | `scripts/test-wrapper.sh`, `test-bootstrap.sh`, `test-pkg.sh` | `.github/workflows/smithy-nupp.yml` "Run repository shell tests" |

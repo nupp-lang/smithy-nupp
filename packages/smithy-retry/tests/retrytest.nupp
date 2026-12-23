@@ -1,0 +1,52 @@
+local test = require("assert")
+const retry = require("smithy.retry")
+local suite = {}
+
+-- A token another strategy issued.
+local record OtherToken is retry.RetryToken
+end
+
+-- The cases of D5: noRetries allows one attempt, as Smithy-Java's
+-- NoRetryImpl, and never raises, a reused or foreign token included.
+function suite.noRetries(): nil
+    const strategy = retry.noRetries()
+    const acquired, refused = strategy:acquireInitialToken(retry.AcquireInitialTokenRequest(scope = "s"))
+    test.eq(refused, nil)
+    test.ne(acquired, nil)
+    const first = acquired as retry.AcquireInitialTokenResponse
+    test.ne(first.token, nil)
+    test.eq(first.delayMs, 0)
+
+    -- Every acquire gives the same shared handle with no delay, as
+    -- NoRetryImpl's one TOKEN.
+    const again, refusedAgain = strategy:acquireInitialToken(retry.AcquireInitialTokenRequest(scope = "other", flags = retry.IS_LONG_POLLING))
+    test.eq(refusedAgain, nil)
+    const second = again as retry.AcquireInitialTokenResponse
+    test.eq(rawequal(second.token, first.token), true)
+    test.eq(second.delayMs, 0)
+    const fresh = retry.noRetries():acquireInitialToken(retry.AcquireInitialTokenRequest(scope = "s"))
+    test.eq(rawequal((fresh as retry.AcquireInitialTokenResponse).token, first.token), true)
+
+    for _ = 1, 2 do
+        const refreshed, failed = strategy:refreshRetryToken(retry.RefreshRetryTokenRequest(token = first.token, failure = "throttled"))
+        test.eq(refreshed, nil)
+        test.ne(failed, nil)
+        test.eq((failed as retry.TokenAcquisitionFailed).message, "No retries available")
+        test.eq((failed as retry.TokenAcquisitionFailed).delayMs, 0)
+    end
+
+    -- recordSuccess returns the handle acquire issued, for its own handle,
+    -- a reused one and a foreign one alike.
+    for _ = 1, 2 do
+        test.eq(rawequal(strategy:recordSuccess(retry.RecordSuccessRequest(token = first.token)).token, first.token), true)
+    end
+    test.eq(rawequal(strategy:recordSuccess(retry.RecordSuccessRequest(token = OtherToken())).token, first.token), true)
+
+    test.eq(strategy:maxAttempts(), 1)
+
+    test.eq(retry.isLongPolling(retry.IS_LONG_POLLING), true)
+    test.eq(retry.isLongPolling(0), false)
+    test.eq(retry.isLongPolling(3), true)
+end
+
+return suite

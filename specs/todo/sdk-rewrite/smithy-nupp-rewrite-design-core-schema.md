@@ -233,12 +233,14 @@ graph TD
 <!-- /task-graph -->
 
 ## Tasks
-- [ ] `smithy-nupp-rewrite-core-schema-level-0` Fill the retry contract stub (**PHASE**)
-  - [ ] `smithy-nupp-rewrite-core-schema-retry` Implement `noRetries`
+- [x] `smithy-nupp-rewrite-core-schema-level-0` Fill the retry contract stub (**PHASE**)
+  - [x] `smithy-nupp-rewrite-core-schema-retry` Implement `noRetries`
     - Implements: S4.1, AR7.3, §D5
     - Replaces every stub body in `packages/smithy-retry/src/smithy/retry/init.nupp`, keeping each stub signature.
     - Uses: `smithy.retry`
     - Adds `packages/smithy-retry/tests/retrytest.nupp`.
+    - Changes `scripts/check-all.sh`, `scripts/test-wrapper.sh` and `.github/workflows/smithy-nupp.yml`: packages test two at a time, longest first, each log printed when its package finishes and on INT or TERM, no package starting after a failure, and the first failure in the fixed order setting the exit status, so the build fits its 75-minute limit.
+    - Door: two-way: `CHECK_ALL_LANES`, the number of packages `scripts/check-all.sh` tests at once, default 2; CI, `.github/workflows/nightly.yml` and local runs read it, and it is no SDK API, so it can change at any time.
     - `retrytest/noRetries` proves the cases of D5; the pre-ready checks pass.
     - Rollback: revert the PR; the stub stays and still builds.
 - [ ] `smithy-nupp-rewrite-core-schema-level-1` Fill the schema stubs (**PARALLEL**) (**PHASE**)
