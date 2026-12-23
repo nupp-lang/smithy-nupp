@@ -1,147 +1,60 @@
 --[[
 Request and response checksums over bytes.checksum and bytes.digest, written
-as x-amz-checksum-* headers for operations that require them.
+as x-amz-checksum-* headers or, for a stream body, an aws-chunked trailer
+through smithy.http.awschunked, and checked before a bounded response body
+reaches the caller. ChecksumStream and the algorithm names live in
+smithy.http.checksumstream, which this module re-exports.
 ]]
 module smithy.http.checksum
 
-const {BodyError} = require("smithy.http.body")
-const {type BodyError, type ByteBody, type StreamBody} = require("smithy.http.body")
+const checksumstream = require("smithy.http.checksumstream")
+const awschunked = require("smithy.http.awschunked")
+const {BodyError, ByteBody} = require("smithy.http.body")
+const {type BodyError, type ByteBody, type StreamBody, type EmptyBody} = require("smithy.http.body")
+const {type HttpHeaders} = require("smithy.http.headers")
 const {type HttpRequest} = require("smithy.http.request")
+const {HttpResponse} = require("smithy.http.response")
 const {type HttpResponse} = require("smithy.http.response")
 
---- The flexible checksum algorithms, named as Smithy httpChecksum and the
---- Nupp bytes catalogs name them. sha1 and sha256 are digests; the others are
---- CRCs.
-export type ChecksumAlgorithm = "crc32" | "crc32c" | "crc64nvme" | "sha1" | "sha256"
-
--- Bytes of the big-endian value of each CRC.
-const WIDTH: {[string]: integer} = {crc32 = 4, crc32c = 4, crc64nvme = 8}
+--- The flexible checksum algorithms, as smithy.http.checksumstream names
+--- them.
+export type ChecksumAlgorithm = checksumstream.ChecksumAlgorithm
 
 --- Returns the header that carries algorithm's checksum.
-export function headerName(algorithm: ChecksumAlgorithm): string
-    return `x-amz-checksum-${algorithm}`
+export const headerName = checksumstream.headerName
+
+--- The checksum writer of smithy.http.checksumstream.
+export type ChecksumStream = checksumstream.ChecksumStream
+export const ChecksumStream = checksumstream.ChecksumStream
+
+-- The algorithms whose x-amz-checksum-* header carries a checksum, fastest
+-- first as SEP7 orders them.
+const PRIORITY: {ChecksumAlgorithm} = {"crc64nvme", "crc32c", "crc32", "sha1", "sha256"} as {ChecksumAlgorithm}
+
+-- The decoded bytes of a byte or empty body.
+local function bodyText(body: ByteBody | EmptyBody): string
+    if body is ByteBody then
+        const held = body.bytes
+        return type(held) == "string" and held as string or (held as bytes.SharedBytes):tostring()
+    end
+    return ""
 end
 
--- Returns the width-byte big-endian encoding of a CRC value. A checksum value
--- is an integer on this runtime, or a boxed uint64 whose decimal text is read.
-local function bigendian(value: any, width: integer): string
-    local n: integer = 0
-    if math.type(value) == "integer" then
-        n = value as integer
-    else
-        for digit in tostring(value):gmatch("%d") do
-            n = n * 10 + (tonumber(digit) as integer)
-        end
-    end
-    const out: {string} = {}
-    for index = width, 1, -1 do
-        out[index] = string.char(n & 0xff)
-        n = n >> 8
-    end
-    return table.concat(out)
+-- Returns headers with value replacing every value of name. Callers pass
+-- names and values that are valid header text.
+local function replaced(headers: HttpHeaders, name: string, value: string): HttpHeaders
+    const next = headers:without(name):with(name, value)
+    return next as HttpHeaders
 end
 
--- Compares two strings in time that depends only on their lengths.
-local function constanteq(left: string, right: string): boolean
-    local diff = #left ~ #right
-    const count = math.max(#left, #right)
-    for index = 1, count do
-        diff = diff | ((left:byte(index) or 0) ~ (right:byte(index) or 0))
-    end
-    return diff == 0
-end
-
---- A checksum writer: counts the bytes written and finishes to the base64 of
---- the big-endian CRC value or the raw digest.
-export record ChecksumStream is io.Writer
-    @readonly algorithm: ChecksumAlgorithm
-    @readonly expectedLength: integer?
-    state: any
-    chunks: {string}
-    written: integer
-    done: boolean
-
-    constructor(self, algorithm: ChecksumAlgorithm, expectedLength: integer?): affine(ChecksumStream, ChecksumStream.close)
-        self.algorithm = algorithm
-        self.expectedLength = expectedLength
-        -- The digest or checksum state, released from static tracking: this
-        -- stream finishes or drops it exactly once.
-        -- shortcut: sha1 and sha256 keep their chunks and digest them once at finish,
-        -- because a released digest context loses its methods on this runtime;
-        -- stream it through bytes.digest when bodies outgrow memory.
-        if algorithm == "sha256" or algorithm == "sha1" then
-            self.state = nil
-        else
-            self.state = @unsafe own.release(bytes.checksum(algorithm):create())
+-- Whether headers already carry a flexible checksum.
+local function hasChecksum(headers: HttpHeaders): boolean
+    for _, algorithm in ipairs(PRIORITY) do
+        if headers:hasHeader(headerName(algorithm)) then
+            return true
         end
-        self.chunks = {}
-        self.written = 0
-        self.done = false
     end
-
-    function write(exclusive self, chunk: string): (boolean, string?)
-        self:absorb(chunk)
-        self.written += #chunk
-        return true, nil
-    end
-
-    function writespan(exclusive self, borrows source: bytes.span.Span<uint8>): (integer?, string?)
-        -- shortcut: copies the span into a string a byte at a time, because
-        -- the released state cannot borrow the span; pass a typed state when
-        -- spans carry large bodies.
-        const parts: {string} = {}
-        for index = 1, #source do
-            parts[index] = string.char(source[index])
-        end
-        const chunk = table.concat(parts)
-        self:absorb(chunk)
-        self.written += #chunk
-        return #chunk, nil
-    end
-
-    function absorb(self, chunk: string): nil
-        if self.state == nil then
-            self.chunks[#self.chunks + 1] = chunk
-        else
-            self.state:write(chunk)
-        end
-        return nil
-    end
-
-    function flush(self): (boolean, string?)
-        return true, nil
-    end
-
-    --- Returns the base64 checksum, or LengthMismatch when expectedLength is
-    --- set and a different count was written.
-    function finish(takes self): (string?, BodyError?)
-        self.done = true
-        const expected = self.expectedLength
-        if expected ~= nil and expected ~= self.written then
-            return nil, BodyError(kind = "LengthMismatch", expected = expected, actual = self.written)
-        end
-        local raw: string = ""
-        if self.algorithm == "sha256" or self.algorithm == "sha1" then
-            raw = bytes.digest(self.algorithm):compute(table.concat(self.chunks))
-        else
-            raw = bigendian(self.state:value(), WIDTH[self.algorithm] as integer)
-        end
-        return bytes.base64encode(raw), nil
-    end
-
-    --- Finishes and compares with an untrusted header value in constant time.
-    function matches(takes self, expected: string): boolean
-        const actual = self:finish()
-        if actual == nil then
-            return false
-        end
-        return constanteq(actual, expected)
-    end
-
-    function close(takes self): nil
-        self.done = true
-        return nil
-    end
+    return false
 end
 
 --- When a request checksum applies and with which algorithm.
@@ -159,21 +72,23 @@ export record RequestChecksumPolicy
     --- through. A stream body whose reader was handed out returns
     --- AlreadyConsumed.
     function apply(self, request: HttpRequest): (HttpRequest?, BodyError?)
+        if hasChecksum(request.headers) then
+            return request, nil
+        end
         const body = request.body
         if body is StreamBody then
-            return nil, BodyError(kind = "AlreadyConsumed")
+            if not body:hasKnownLength() then
+                return request, nil
+            end
+            return awschunked.frame(request, self.algorithm, nil)
         end
         const stream = ChecksumStream(self.algorithm, nil)
-        if body is ByteBody then
-            const held = body.bytes
-            stream:write(type(held) == "string" and held as string or (held as bytes.SharedBytes):tostring())
-        end
+        stream:write(bodyText(body))
         const value, problem = stream:finish()
         if value == nil then
             return nil, problem
         end
-        const updated = request.headers:with(headerName(self.algorithm), value as string)
-        return request:withHeaders(updated ?? request.headers), nil
+        return request:withHeaders(replaced(request.headers, headerName(self.algorithm), value as string)), nil
     end
 end
 
@@ -193,9 +108,26 @@ export record ResponseChecksumPolicy
     --- count such as "-3", a composite multipart checksum, which is never
     --- validated. The caller records the returned algorithm as the one that
     --- validated.
-    --- @raises string "unimplemented"
     function select(self, response: HttpResponse, requested: boolean): (ChecksumAlgorithm?, string?)
-        error("unimplemented")
+        if self.when == "required" and not requested then
+            return nil, nil
+        end
+        for _, algorithm in ipairs(PRIORITY) do
+            local allowed = false
+            for _, named in ipairs(self.algorithms) do
+                if named == algorithm then
+                    allowed = true
+                end
+            end
+            const value = response.headers:firstValue(headerName(algorithm))
+            if allowed and value ~= nil then
+                if (value as string):find("%-%d+$") ~= nil then
+                    return nil, nil
+                end
+                return algorithm, value
+            end
+        end
+        return nil, nil
     end
 
     --- Returns response, the algorithm that validated it, or nil when none
@@ -205,7 +137,7 @@ export record ResponseChecksumPolicy
     --- memory already, and a stream body of known length at most limitBytes,
     --- which is read into a byte body. A stream body of unknown length or
     --- longer than limitBytes is not read and comes back unchanged with nil:
-    --- validating it before delivery is smithy-nupp-rewrite-design-streaming's.
+    --- a chunked one is validated per chunk where it is read.
     --- An empty body is not validated, because a HEAD answer carries the
     --- object's checksum with no body; nor is a response select gives nothing
     --- for. On a mismatch, a short read (LengthMismatch), a reader failure
@@ -214,9 +146,105 @@ export record ResponseChecksumPolicy
     --- returns the error, and the caller has no byte of the body. On success
     --- the returned response keeps the status, headers and transfer state and
     --- takes over the original's dispose hook, so it runs once.
-    --- @raises string "unimplemented"
     --- @raises string when limitBytes is negative
     function validate(self, response: HttpResponse, requested: boolean, limitBytes: integer): (HttpResponse?, ChecksumAlgorithm?, BodyError?)
-        error("unimplemented")
+        if math.type(limitBytes) ~= "integer" or limitBytes < 0 then
+            error("limitBytes must be a non-negative integer")
+        end
+        const algorithm, expected = self:select(response, requested)
+        if algorithm == nil then
+            return response, nil, nil
+        end
+        const body = response.body
+        if body is EmptyBody then
+            return response, nil, nil
+        end
+        if body is ByteBody then
+            const sum = ChecksumStream(algorithm, nil)
+            sum:write(bodyText(body))
+            if sum:matches(expected as string) then
+                return response, algorithm, nil
+            end
+            response:dispose("close")
+            return nil, nil, BodyError(kind = "ChecksumMismatch")
+        end
+        if limitBytes == 0 or not body:hasKnownLength() or body:length() > limitBytes then
+            return response, nil, nil
+        end
+        const length = body:length()
+        const reader, refused = body:reader()
+        if reader == nil then
+            response:dispose("close")
+            return nil, nil, refused
+        end
+        const parts: {string} = {}
+        local got: integer = 0
+        local failure: BodyError? = nil
+        while failure == nil do
+            -- A cancelled task scope raises here; it is reported, not raised.
+            const running, stopped = pcall(coroutine.checkpoint)
+            if not running then
+                if not coroutine.iscancelled(stopped) then
+                    reader:close()
+                    error(stopped, 0)
+                end
+                failure = BodyError(kind = "Cancelled")
+                break
+            end
+            -- A cancel can also be raised inside the read, where the reader
+            -- suspends; it is reported the same way.
+            const want: integer = math.max(1, math.min(65536, length - got + 1))
+            const readOk, piece, why = pcall(function(): (string?, string?)
+                return reader:read(want)
+            end)
+            if not readOk then
+                if not coroutine.iscancelled(piece) then
+                    reader:close()
+                    error(piece, 0)
+                end
+                failure = BodyError(kind = "Cancelled")
+                break
+            end
+            if piece == nil then
+                failure = BodyError(kind = "ReadFailed", cause = why)
+            elseif #piece == 0 then
+                if got ~= length then
+                    failure = BodyError(kind = "LengthMismatch", expected = length, actual = got)
+                end
+                break
+            else
+                got += #piece
+                if got > length then
+                    failure = BodyError(kind = "LengthMismatch", expected = length, actual = got)
+                else
+                    parts[#parts + 1] = piece
+                end
+            end
+        end
+        reader:close()
+        if failure ~= nil then
+            response:dispose("close")
+            return nil, nil, failure
+        end
+        const text = table.concat(parts)
+        const sum = ChecksumStream(algorithm, nil)
+        sum:write(text)
+        if not sum:matches(expected as string) then
+            response:dispose("close")
+            return nil, nil, BodyError(kind = "ChecksumMismatch")
+        end
+        -- The new response takes over the original's dispose hook, so it
+        -- runs once, when the caller disposes the new one.
+        const replacement = HttpResponse(
+            status = response.status,
+            headers = response.headers,
+            body = ByteBody(text),
+            transfer = response.transfer,
+            onDispose = response.onDispose
+        )
+        response.onDispose = nil
+        response:dispose("close")
+        return replacement, algorithm, nil
     end
 end
+

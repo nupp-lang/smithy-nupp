@@ -6,8 +6,165 @@ configuration and calls RequestCompressionPolicy.apply.
 ]]
 module smithy.http.compression
 
-const {type BodyError, type HttpBody} = require("smithy.http.body")
+const {BodyError, ByteBody, StreamBody} = require("smithy.http.body")
+const {type BodyError, type HttpBody, type ByteBody, type StreamBody, type EmptyBody} = require("smithy.http.body")
+const {type HttpHeaders} = require("smithy.http.headers")
+const {HttpRequest} = require("smithy.http.request")
 const {type HttpRequest} = require("smithy.http.request")
+
+-- The decoded bytes read from a stream source per step.
+const STEP: integer = 65536
+
+-- The largest minCompressionSizeBytes, as Smithy-Java's plugin caps it.
+const MAX_MIN_SIZE: integer = 10485760
+
+-- A writer that collects what is written into a table its owner reads.
+local record Collector is io.Writer
+    @readonly out: {string}
+
+    function write(exclusive self, chunk: string): (boolean, string?)
+        self.out[#self.out + 1] = chunk
+        return true, nil
+    end
+
+    function writespan(exclusive self, borrows source: bytes.span.Span<uint8>): (integer?, string?)
+        const parts: {string} = {}
+        for index = 1, #source do
+            parts[index] = string.char(source[index])
+        end
+        self.out[#self.out + 1] = table.concat(parts)
+        return #source, nil
+    end
+
+    function flush(self): (boolean, string?)
+        return true, nil
+    end
+
+    function close(takes self): nil
+        return nil
+    end
+end
+
+-- A reader that gzips a source as it is read: holds one step of input and
+-- what the compressor has written so far.
+local record GzipReader is io.Reader
+    -- The owned source and compressor, released from static tracking: close
+    -- drops whichever is left, once.
+    source: any
+    writer: any
+    @readonly out: {string}
+    pending: string
+    at: integer
+    ended: boolean
+    closed: boolean
+
+    -- Moves the compressed bytes written so far into pending.
+    function drain(exclusive self): nil
+        self.pending = table.concat(self.out)
+        self.at = 1
+        for index = #self.out, 1, -1 do
+            self.out[index] = nil
+        end
+        return nil
+    end
+
+    -- Compresses the next step of the source, or finishes the gzip member
+    -- at its end.
+    function advance(exclusive self): string?
+        const piece, problem = self.source:read(STEP)
+        if piece == nil then
+            return `ReadFailed: ${tostring(problem)}`
+        end
+        if #(piece as string) == 0 then
+            const finishing = @unsafe own.adopt<bytes.CompressionWriter>(self.writer)
+            self.writer = nil
+            const done, why = finishing:finish()
+            if not done then
+                return `ReadFailed: ${tostring(why)}`
+            end
+            self.ended = true
+        else
+            const written, why = self.writer:write(piece)
+            if not written then
+                return `ReadFailed: ${tostring(why)}`
+            end
+        end
+        self:drain()
+        return nil
+    end
+
+    --- @raises string when count is not a positive integer
+    function read(exclusive self, count: integer): (string?, string?)
+        if math.type(count) ~= "integer" or count < 1 then
+            error("Reader:read count must be a positive integer")
+        end
+        if self.closed then
+            return nil, "the reader is closed"
+        end
+        while self.at > #self.pending do
+            if self.ended then
+                return "", nil
+            end
+            const problem = self:advance()
+            if problem ~= nil then
+                return nil, problem
+            end
+        end
+        const piece = self.pending:sub(self.at, self.at + count - 1)
+        self.at += #piece
+        return piece, nil
+    end
+
+    function readspan(exclusive self, exclusive destination: bytes.span.ByteWriteSpan): (integer?, string?)
+        const piece, problem = self:read(#destination)
+        if piece == nil then
+            return nil, problem
+        end
+        const text = piece as string
+        for index = 1, #text do
+            destination[index] = text:byte(index)
+        end
+        return #text, nil
+    end
+
+    function close(takes self): nil
+        if self.closed then
+            return nil
+        end
+        self.closed = true
+        const source = self.source
+        self.source = nil
+        if source ~= nil then
+            own.drop(@unsafe own.adopt<io.Reader>(source))
+        end
+        const writer = self.writer
+        self.writer = nil
+        if writer ~= nil then
+            -- A compression writer closed before finish raises, so an
+            -- unfinished one is finished, and what it writes is dropped.
+            const unfinished = @unsafe own.adopt<bytes.CompressionWriter>(writer)
+            unfinished:finish()
+        end
+        return nil
+    end
+end
+
+-- The length of body, or -1 when it is unknown.
+local function lengthOf(body: HttpBody): integer
+    if body is ByteBody then
+        return body:length()
+    elseif body is StreamBody then
+        return body:length()
+    end
+    return 0
+end
+
+-- Returns headers with value replacing every value of name. Callers pass
+-- names and values that are valid header text.
+local function replaced(headers: HttpHeaders, name: string, value: string): HttpHeaders
+    const next = headers:without(name):with(name, value)
+    return next as HttpHeaders
+end
 
 --- One content encoding a request body can be compressed with, as
 --- Smithy-Java's CompressionAlgorithm.
@@ -21,9 +178,8 @@ end
 --- RFC 1952 gzip over the standard library's bytes.compress("gzip").
 export record Gzip is CompressionAlgorithm
     --- Returns "gzip".
-    --- @raises string "unimplemented"
     function algorithmId(self): string
-        error("unimplemented")
+        return "gzip"
     end
 
     --- Returns body compressed as one gzip member, as Smithy-Java's Gzip does
@@ -32,10 +188,46 @@ export record Gzip is CompressionAlgorithm
     --- read, in bounded memory; any other body, a stream of known length
     --- included, is read whole and becomes a byte body of the compressed
     --- bytes, whose length is known. An empty body becomes the gzip of no
-    --- bytes. The content type is kept.
-    --- @raises string "unimplemented"
+    --- bytes. The content type of a stream of unknown length is kept; a
+    --- byte body carries none.
     function compress(self, body: HttpBody): (HttpBody?, BodyError?)
-        error("unimplemented")
+        const format = bytes.compress("gzip")
+        if body is ByteBody then
+            const held = body.bytes
+            const text = type(held) == "string" and held as string or (held as bytes.SharedBytes):tostring()
+            return ByteBody(format:compress(text)), nil
+        elseif body is StreamBody then
+            const length = body:length()
+            const known = body:hasKnownLength()
+            const contentType = body.contentType
+            const source, problem = body:reader()
+            if source == nil then
+                return nil, problem
+            end
+            if known then
+                -- As Gzip.java:30-34, a stream of known length is read whole.
+                const text, why = (source as io.Reader):readall()
+                if text == nil then
+                    return nil, BodyError(kind = "ReadFailed", cause = why)
+                end
+                if #(text as string) ~= length then
+                    return nil, BodyError(kind = "LengthMismatch", expected = length, actual = #(text as string))
+                end
+                return ByteBody(format:compress(text as string)), nil
+            end
+            const out: {string} = {}
+            const reader = GzipReader(
+                source = @unsafe own.release(source),
+                writer = @unsafe own.release(format:writer(Collector(out = out))),
+                out = out,
+                pending = "",
+                at = 1,
+                ended = false,
+                closed = false
+            )
+            return StreamBody(reader, nil, contentType), nil
+        end
+        return ByteBody(format:compress("")), nil
     end
 end
 
@@ -48,9 +240,12 @@ export record RequestCompressionPolicy
 
     --- Returns an error message naming minCompressionSizeBytes when it is
     --- outside 0 to 10485760, the cap Smithy-Java's plugin uses, or nil.
-    --- @raises string "unimplemented"
     function validate(policy: RequestCompressionPolicy): string?
-        error("unimplemented")
+        const size = policy.minCompressionSizeBytes
+        if math.type(size) ~= "integer" or size < 0 or size > MAX_MIN_SIZE then
+            return `minCompressionSizeBytes must be between 0 and ${MAX_MIN_SIZE}, got ${tostring(size)}`
+        end
+        return nil
     end
 
     --- Returns request with its body compressed by the first of encodings
@@ -62,8 +257,43 @@ export record RequestCompressionPolicy
     --- when it is known and removed when it is not. Otherwise returns request
     --- unchanged. encodings is the trait's list in its order.
     --- @raises string when minCompressionSizeBytes fails validate
-    --- @raises string "unimplemented"
     function apply(self, request: HttpRequest, encodings: {string}, algorithms: {CompressionAlgorithm}): (HttpRequest?, BodyError?)
-        error("unimplemented")
+        const invalid = RequestCompressionPolicy.validate(self)
+        if invalid ~= nil then
+            error(invalid)
+        end
+        if self.disabled then
+            return request, nil
+        end
+        const body = request.body
+        const length = lengthOf(body)
+        if length >= 0 and length < self.minCompressionSizeBytes then
+            return request, nil
+        end
+        local chosen: CompressionAlgorithm? = nil
+        for _, encoding in ipairs(encodings) do
+            for _, algorithm in ipairs(algorithms) do
+                if chosen == nil and algorithm:algorithmId() == encoding then
+                    chosen = algorithm
+                end
+            end
+        end
+        if chosen == nil then
+            return request, nil
+        end
+        const algorithm = chosen as CompressionAlgorithm
+        const compressed, problem = algorithm:compress(body)
+        if compressed == nil then
+            return nil, problem
+        end
+        const existing = request.headers:joined("content-encoding")
+        local headers = replaced(request.headers, "content-encoding", existing == nil and algorithm:algorithmId() or `${existing}, ${algorithm:algorithmId()}`)
+        const size = lengthOf(compressed as HttpBody)
+        if size >= 0 then
+            headers = replaced(headers, "content-length", tostring(size))
+        else
+            headers = headers:without("content-length")
+        end
+        return HttpRequest(method = request.method, uri = request.uri, headers = headers, body = compressed as HttpBody), nil
     end
 end
