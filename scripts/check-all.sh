@@ -8,9 +8,12 @@
 # another's build output and they can run side by side. CHECK_ALL_LANES
 # packages run at once (default 2), each taking the next package of the
 # longest-first SCHEDULE when it finishes one. Each package's output goes to
-# its own log, printed in the fixed dependency order once all have run, with
-# a timing line per package. Every package runs; the script then exits with
-# the status of the first package in the fixed order that failed.
+# its own log, printed whole as soon as the package finishes. Once a package
+# fails, no lane starts another. A summary in the fixed dependency order
+# closes the run, and the script exits with the status of the first package
+# in that order that failed. On INT or TERM it stops the running packages,
+# prints every log not yet printed, the unfinished ones included, and exits
+# 130 or 143; on any other early exit it prints them too.
 #
 # Exits 66 when packages/ holds a directory the fixed order does not name, and
 # otherwise with the first failing step's exit code.
@@ -76,26 +79,84 @@ for pkg in $SCHEDULE $PACKAGES; do
 done
 
 RUN=$(mktemp -d)
-trap 'rm -rf "$RUN"' EXIT INT TERM
+lane_pids=""
+
+# Prints every package log not printed yet, marking an unfinished one.
+flush() {
+    for pkg in $queue; do
+        [ -e "$RUN/$pkg.log" ] && [ ! -e "$RUN/$pkg.shown" ] || continue
+        if [ -e "$RUN/$pkg.done" ]; then
+            echo "check-all.sh: $pkg test"
+        else
+            echo "check-all.sh: $pkg test (unfinished)"
+        fi
+        cat "$RUN/$pkg.log"
+    done
+}
+
+# Stops process $1 and every process under it, children first, so the
+# compiler's test workers stop with it. pgrep -P lists a process's children
+# on Linux and macOS.
+kill_tree() {
+    for child in $(pgrep -P "$1" 2>/dev/null || :); do
+        kill_tree "$child"
+    done
+    kill -TERM "$1" 2>/dev/null || :
+}
+
+# Stops the lanes and the packages they run, then prints what exists.
+stop() {
+    trap - INT TERM EXIT
+    for pid in $lane_pids; do kill "$pid" 2>/dev/null || :; done
+    for file in "$RUN"/*.pid; do
+        [ -e "$file" ] || continue
+        kill_tree "$(cat "$file")"
+    done
+    flush
+    echo "check-all.sh: interrupted" >&2
+    rm -rf "$RUN"
+    exit "$1"
+}
+trap 'stop 130' INT
+trap 'stop 143' TERM
+trap 'status=$?; trap - EXIT; flush; rm -rf "$RUN"; exit "$status"' EXIT
+
+# Prints one finished package's log whole, one package at a time.
+show() {
+    until mkdir "$RUN/print.lock" 2>/dev/null; do sleep 1; done
+    read -r status seconds <"$RUN/$1.done"
+    echo "check-all.sh: $1 test"
+    cat "$RUN/$1.log"
+    echo "check-all.sh: $1 test took ${seconds}s (exit $status)"
+    : >"$RUN/$1.shown"
+    rmdir "$RUN/print.lock"
+}
 
 # One lane: takes each queued package no other lane has taken, mkdir being
-# the atomic claim, and runs its tests into its own log.
+# the atomic claim, until the queue is empty or a package has failed.
 lane() {
     for pkg in $queue; do
+        [ ! -e "$RUN/failed" ] || return 0
         mkdir "$RUN/$pkg.claim" 2>/dev/null || continue
         started=$(date +%s)
         status=0
         # The generated library manifests use the default target for tests.
         # Its build type-checks every included module before the runner
         # starts. --fresh reuses no earlier test result.
-        sh "$PKG" "$COMPILER" "$pkg" test --fresh >"$RUN/$pkg.log" 2>&1 || status=$?
+        sh "$PKG" "$COMPILER" "$pkg" test --fresh >"$RUN/$pkg.log" 2>&1 &
+        echo "$!" >"$RUN/$pkg.pid"
+        wait "$!" || status=$?
+        rm -f "$RUN/$pkg.pid"
+        [ "$status" -eq 0 ] || : >"$RUN/failed"
         echo "$status $(($(date +%s) - started))" >"$RUN/$pkg.done"
+        show "$pkg"
     done
 }
 
 lanes=0
 while [ "$lanes" -lt "$LANES" ]; do
     lane &
+    lane_pids="$lane_pids $!"
     lanes=$((lanes + 1))
 done
 wait
@@ -106,10 +167,16 @@ for pkg in $PACKAGES; do
         echo "check-all.sh: skipping $pkg (no src yet)"
         continue
     fi
-    echo "check-all.sh: $pkg test"
-    cat "$RUN/$pkg.log"
+    if [ ! -e "$RUN/$pkg.done" ]; then
+        if [ -e "$RUN/failed" ]; then
+            echo "check-all.sh: $pkg not run: a package failed first"
+            continue
+        fi
+        echo "check-all.sh: $pkg test has no result" >&2
+        exit 1
+    fi
     read -r status seconds <"$RUN/$pkg.done"
-    echo "check-all.sh: $pkg test took ${seconds}s (exit $status)"
+    echo "check-all.sh: $pkg: exit $status, ${seconds}s"
     if [ "$status" -ne 0 ]; then
         echo "check-all.sh: $pkg test failed (exit $status)" >&2
         [ "$first" -ne 0 ] || first=$status

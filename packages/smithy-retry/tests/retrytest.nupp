@@ -17,6 +17,16 @@ function suite.noRetries(): nil
     test.ne(first.token, nil)
     test.eq(first.delayMs, 0)
 
+    -- Every acquire gives the same shared handle with no delay, as
+    -- NoRetryImpl's one TOKEN.
+    const again, refusedAgain = strategy:acquireInitialToken(retry.AcquireInitialTokenRequest(scope = "other", flags = retry.IS_LONG_POLLING))
+    test.eq(refusedAgain, nil)
+    const second = again as retry.AcquireInitialTokenResponse
+    test.eq(rawequal(second.token, first.token), true)
+    test.eq(second.delayMs, 0)
+    const fresh = retry.noRetries():acquireInitialToken(retry.AcquireInitialTokenRequest(scope = "s"))
+    test.eq(rawequal((fresh as retry.AcquireInitialTokenResponse).token, first.token), true)
+
     for _ = 1, 2 do
         const refreshed, failed = strategy:refreshRetryToken(retry.RefreshRetryTokenRequest(token = first.token, failure = "throttled"))
         test.eq(refreshed, nil)
@@ -25,10 +35,12 @@ function suite.noRetries(): nil
         test.eq((failed as retry.TokenAcquisitionFailed).delayMs, 0)
     end
 
+    -- recordSuccess returns the handle acquire issued, for its own handle,
+    -- a reused one and a foreign one alike.
     for _ = 1, 2 do
-        test.ne(strategy:recordSuccess(retry.RecordSuccessRequest(token = first.token)).token, nil)
+        test.eq(rawequal(strategy:recordSuccess(retry.RecordSuccessRequest(token = first.token)).token, first.token), true)
     end
-    test.ne(strategy:recordSuccess(retry.RecordSuccessRequest(token = OtherToken())).token, nil)
+    test.eq(rawequal(strategy:recordSuccess(retry.RecordSuccessRequest(token = OtherToken())).token, first.token), true)
 
     test.eq(strategy:maxAttempts(), 1)
 
