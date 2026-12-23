@@ -11,8 +11,7 @@ const {type RequestOverrideConfig} = require("smithy.client.interceptor")
 const {type ClientConfig, type SdkError} = require("smithy.client.pipeline")
 
 --- The transport a client sends through: an HTTP transport, so a pipeline
---- pairs only an HTTP protocol with an HTTP transport, as D5 of the core
---- client design says.
+--- pairs only an HTTP protocol with an HTTP transport.
 export type ClientTransport = http.HttpTransport
 
 --- A client, as Smithy-Java's Client: built from its config and plugins,
