@@ -19,9 +19,8 @@ export const IS_LONG_POLLING: integer = 1
 
 --- Returns whether flags holds IS_LONG_POLLING, as Smithy-Java's
 --- AcquireInitialTokenFlags.isLongPolling.
---- @raises string "unimplemented"
 export function isLongPolling(flags: integer): boolean
-    error("unimplemented")
+    return (flags & IS_LONG_POLLING) == IS_LONG_POLLING
 end
 
 --- Whether a failed attempt is safe to retry, as Smithy-Java's RetrySafety:
@@ -105,15 +104,46 @@ export interface RetryStrategy
     maxAttempts: function(self: RetryStrategy): integer
 end
 
+-- The one token noRetries issues, as NoRetryImpl's TOKEN.
+local record NoRetryToken is RetryToken
+end
+
+-- Smithy-Java's NoRetryImpl: one shared token and its two shared responses.
+local record NoRetryStrategy is RetryStrategy
+    @private acquired: AcquireInitialTokenResponse
+    @private succeeded: RecordSuccessResponse
+
+    function acquireInitialToken(self, request: AcquireInitialTokenRequest): (AcquireInitialTokenResponse?, TokenAcquisitionFailed?)
+        return self.acquired, nil
+    end
+
+    function refreshRetryToken(self, request: RefreshRetryTokenRequest): (RefreshRetryTokenResponse?, TokenAcquisitionFailed?)
+        return nil, TokenAcquisitionFailed(message = "No retries available")
+    end
+
+    function recordSuccess(self, request: RecordSuccessRequest): RecordSuccessResponse
+        return self.succeeded
+    end
+
+    function maxAttempts(self): integer
+        return 1
+    end
+end
+
+const NO_RETRY_TOKEN = NoRetryToken()
+const NO_RETRIES = NoRetryStrategy(
+    acquired = AcquireInitialTokenResponse(token = NO_RETRY_TOKEN, delayMs = 0),
+    succeeded = RecordSuccessResponse(token = NO_RETRY_TOKEN)
+)
+
 --- Returns the strategy that allows the first attempt and no retry, as
 --- Smithy-Java's RetryStrategy.noRetries: acquireInitialToken gives one shared
 --- token with no delay, refreshRetryToken always fails with "No retries
 --- available", recordSuccess always returns a response holding the shared
 --- token, and maxAttempts is 1. It accepts any token, a reused one included,
 --- and never raises.
---- @raises string "unimplemented"
 export function noRetries(): RetryStrategy
-    error("unimplemented")
+    return NO_RETRIES
 end
 
 -- The ceiling on retries counted in the exponent, as Smithy-Java's

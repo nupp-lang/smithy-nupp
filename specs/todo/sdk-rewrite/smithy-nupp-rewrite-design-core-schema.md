@@ -233,8 +233,8 @@ graph TD
 <!-- /task-graph -->
 
 ## Tasks
-- [ ] `smithy-nupp-rewrite-core-schema-level-0` Fill the retry contract stub (**PHASE**)
-  - [ ] `smithy-nupp-rewrite-core-schema-retry` Implement `noRetries`
+- [x] `smithy-nupp-rewrite-core-schema-level-0` Fill the retry contract stub (**PHASE**)
+  - [x] `smithy-nupp-rewrite-core-schema-retry` Implement `noRetries`
     - Implements: S4.1, AR7.3, §D5
     - Replaces every stub body in `packages/smithy-retry/src/smithy/retry/init.nupp`, keeping each stub signature.
     - Uses: `smithy.retry`

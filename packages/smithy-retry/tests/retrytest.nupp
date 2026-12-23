@@ -1,0 +1,40 @@
+local test = require("assert")
+const retry = require("smithy.retry")
+local suite = {}
+
+-- A token another strategy issued.
+local record OtherToken is retry.RetryToken
+end
+
+-- The cases of D5: noRetries allows one attempt, as Smithy-Java's
+-- NoRetryImpl, and never raises, a reused or foreign token included.
+function suite.noRetries(): nil
+    const strategy = retry.noRetries()
+    const acquired, refused = strategy:acquireInitialToken(retry.AcquireInitialTokenRequest(scope = "s"))
+    test.eq(refused, nil)
+    test.ne(acquired, nil)
+    const first = acquired as retry.AcquireInitialTokenResponse
+    test.ne(first.token, nil)
+    test.eq(first.delayMs, 0)
+
+    for _ = 1, 2 do
+        const refreshed, failed = strategy:refreshRetryToken(retry.RefreshRetryTokenRequest(token = first.token, failure = "throttled"))
+        test.eq(refreshed, nil)
+        test.ne(failed, nil)
+        test.eq((failed as retry.TokenAcquisitionFailed).message, "No retries available")
+        test.eq((failed as retry.TokenAcquisitionFailed).delayMs, 0)
+    end
+
+    for _ = 1, 2 do
+        test.ne(strategy:recordSuccess(retry.RecordSuccessRequest(token = first.token)).token, nil)
+    end
+    test.ne(strategy:recordSuccess(retry.RecordSuccessRequest(token = OtherToken())).token, nil)
+
+    test.eq(strategy:maxAttempts(), 1)
+
+    test.eq(retry.isLongPolling(retry.IS_LONG_POLLING), true)
+    test.eq(retry.isLongPolling(0), false)
+    test.eq(retry.isLongPolling(3), true)
+end
+
+return suite
