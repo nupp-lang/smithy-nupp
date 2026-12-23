@@ -50,7 +50,6 @@
     { "name": "awsChunked", "signature": "const = awschunked.frame" },
     { "name": "canReplay", "signature": "const = streaming.canReplay" },
     { "name": "checksumHeader", "signature": "const = checksum.headerName" },
-    { "name": "chunkedChecksumBody", "signature": "const = streaming.chunkedChecksumBody" },
-    { "name": "streamChecksumBody", "signature": "const = streaming.streamChecksumBody" }
+    { "name": "chunkedChecksumBody", "signature": "const = streaming.chunkedChecksumBody" }
   ]
 }

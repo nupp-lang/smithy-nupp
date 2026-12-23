@@ -6,11 +6,11 @@ The modular credential chain, its slots and assembly, the AWS credentials identi
 ### Requirement CC1: One chain per identity type, assembled once
 1. `IdentityChain` SHALL assemble its providers once, at construction, in the frozen slot order of `StandardProvider`, with each relative provider placed just before or after the slot it names, and SHALL be one long-lived resolver a client holds and closes (MCC2, MCC5, MCC7, MCC18).
 2. Construction SHALL fail on two providers with one name or two providers claiming one standard slot, and on a resolver whose identity type isn't the chain's (MCC8).
-3. A provider SHALL join the chain by being installed or passed to the constructor, never by an SDK change or by re-listing the chain (MCC1, MCC3).
+3. A provider SHALL join the chain by being passed to `IdentityChain.create` beside this package's own, never by an SDK change or by re-listing the chain; a source package SHALL export `providers()`, the list an application passes (MCC1, MCC3).
 ### Requirement CC2: Resolution
 1. Resolution SHALL try each resolver in order and return the first identity; with none it SHALL fail with one message naming each provider tried with its reason and each detected source whose module is missing, and hand the same parts to a diagnostics sink on the request context (MCC11, MCC12).
 2. A terminal registration SHALL end assembly: no later provider joins (MCC9).
-3. The winning provider's feature IDs SHALL be added to the request's feature IDs (MCC13).
+3. The winning provider's feature IDs SHALL be added to the request's `FEATURE_IDS`, the `smithy.auth` key the client's `CallContext` shares (MCC13).
 4. Invalidation SHALL reach the resolver that produced the rejected identity, which passes it to its type-compatible children (MCC14).
 5. No error text SHALL carry an access key, secret key, session token or process output (AR12.3).
 ### Requirement CC3: Setup and configuration
@@ -50,7 +50,7 @@ Package: `smithy.credentials` at `packages/smithy-credentials/`. These changes l
 | `scripts/depcheck/rules/smithy-credentials.txt` | build | spec |
 
 - `packages/smithy-credentials/nupp.lua` and `packages/smithy-credentials/surface.json` are generated.
-- `contracttest` checks the slot order, the slots' detection and module suggestions, and the values' fields without calling a stub.
+- `contracttest` checks the frozen slot order and the contract's records, calling no stub.
 
 ## Symbols and signatures
 The stubs give every signature; this section says what they can't.
@@ -59,16 +59,16 @@ The stubs give every signature; this section says what they can't.
 - `NonRecoverableIdentityException` (`smithy.auth`): Smithy-Java's, a record with `message` and an optional `cause`, raised with `error`.
 - `StandardProvider` (`chain.nupp`): Smithy-Java's enum as a string union of the slot names in order, `"ENVIRONMENT"`, `"WEB_IDENTITY_TOKEN_ENV"`, `"SHARED_CONFIG"`, `"PROFILE_SESSION_KEYS"`, `"PROFILE_STATIC_KEYS"`, `"PROFILE_ASSUME_ROLE"`, `"PROFILE_WEB_IDENTITY"`, `"PROFILE_SSO_SESSION"`, `"PROFILE_LEGACY_SSO"`, `"PROFILE_LOGIN"`, `"PROFILE_CREDENTIAL_PROCESS"`, `"ECS_CONTAINER"`, `"EC2_INSTANCE_METADATA"`, with `STANDARD_PROVIDERS` the frozen ordered list, and `isDetected(slot, environment)` and `moduleSuggestion(slot)` for the enum's methods, since an interface holds no function.
 - `OrderingConstraint` (`chain.nupp`): Smithy-Java's sealed interface of `Standard`, `Before` and `After`, as one record with `kind` and `slot`, made by `standardSlot(slot)`, `beforeSlot(slot)` and `afterSlot(slot)`.
-- `ChainIdentityProvider` (`chain.nupp`): Smithy-Java's interface: `name()`, `ordering()`, `featureIds()` and `setup(identityType, setup)`. `featureIds` is required, not a default, since a cross-module override of an interface default doesn't compile at the pin.
+- `ChainIdentityProvider` (`chain.nupp`): Smithy-Java's interface: `name()`, `ordering()`, `featureIds()` and `setup(identityType, setup)`. `featureIds` is required where Smithy-Java defaults it to none: a cross-module override of an interface default whose body can't suspend is refused at the pin (NUPP2118), as `clienttest/interfaceDefaultProbe` checks. A source package exports `providers(): {ChainIdentityProvider}`, the list an application passes in `IdentityChainOptions.providers`.
 - `ChainSetup` and `NamedResolver` (`chain.nupp`): Smithy-Java's, with `environment`, `profileNameOverride`, `regionOverride`, `properties` (a `Context`), `profileFile()` and `profile()`, `markDetected`, `isDetected`, `addResolver`, `addTerminalResolver`, `isTerminal` and `resolvers`, and `sourceResolver(name)`, which MCC4 adds.
 - `IdentityChain` (`chain.nupp`): Smithy-Java's, an `IdentityResolver`: `IdentityChain.create` takes the identity type and an `IdentityChainOptions` of `providers`, `environment`, `profileNameOverride`, `regionOverride` and `profileFile`, this SDK's record for Smithy-Java's overloads of `create`; `resolveIdentity`, `identityType`, `invalidate`, `providerNames` and `close`. `IDENTITY_CHAIN_DIAGNOSTICS` is the `Context` key of the diagnostics sink, Smithy-Java's `IdentityChain.DIAGNOSTICS`, a module constant since a Nupp record has no static field.
-- `ChainResolutionDiagnostics` and `CredentialFeatureId` (`chain.nupp`): Smithy-Java's records.
+- `ChainResolutionDiagnostics` and `CredentialFeatureId` (`chain.nupp`): Smithy-Java's records; `CredentialFeatureId` is a `FeatureId` of `smithy.auth`, whose `FEATURE_IDS` key is Smithy-Java's `CallContext.FEATURE_IDS`, moved down so the chain, which may not import `smithy.client`, and the client write one set.
 - `AwsProfileFile` and `AwsProfile` (`profile.nupp`): Smithy-Java's `aws-config` records: `AwsProfileFile.loadSilently(environment)`, `profile(name)`, `activeProfile(environment)`, and a profile's `property(name)` and `credentialSources()`, which returns the source property names where Smithy-Java returns its `AwsConfigCredentialSource` values. `ChainSetup`'s `isDetected` and `isTerminal` are public here, where Smithy-Java keeps `isTerminal` package-private, since a Nupp record has no package scope.
 - `EnvironmentVariableIdentityResolver`, `EnvironmentCredentialProvider`, `SharedConfigProvider`, `StaticKeysHandler`, `SessionKeysHandler` and `CredentialProcessHandler` (`sources.nupp`): Smithy-Java's, with Smithy-Java's provider names and feature IDs (`Environment` `g`, `SharedConfig`, `ProfileSessionKeys` `n`, `ProfileStaticKeys` `n`, `ProfileCredentialProcess` `v` and `w`), each a `ChainIdentityProvider` except the environment resolver, an `IdentityResolver` that `EnvironmentCredentialProvider` registers.
 
 ## Contracts
 ### D1: Assembly
-`IdentityChain.create` collects the providers: the ones this package holds, the provider of each standard slot whose module loads, found by loading the slot's provider module name, and every provider in `options.providers`. It fails on a duplicate name or a second claim of one slot, sorts by slot order with each `beforeSlot` provider just before its slot and each `afterSlot` provider just after, in input order among themselves, then calls each provider's `setup` in order until one registers terminally.
+`IdentityChain.create` collects the providers, the ones this package holds and every provider in `options.providers`. It fails on a duplicate name or a second claim of one slot, sorts by slot order with each `beforeSlot` provider just before its slot and each `afterSlot` provider just after, in input order among themselves, then calls each provider's `setup` in order until one registers terminally.
 
 | Input | Expected |
 | --- | --- |
@@ -78,6 +78,7 @@ The stubs give every signature; this section says what they can't.
 | Two providers claiming `ENVIRONMENT` | construction fails, naming the slot |
 | `PROFILE_CREDENTIAL_PROCESS` registers terminally | no later provider's `setup` runs |
 | A resolver of `"aws.token"` in a chain of `"aws.credentials"` | construction fails, naming the provider and both types |
+| `sourceResolver("profilestatickeys")` after `ProfileStaticKeys` registered | that resolver, matched without case; nil for a name no provider registered |
 
 ### D2: Resolution and failure
 | Input | Expected |
@@ -96,8 +97,8 @@ The chain records which resolver returned each identity it hands out, keyed weak
 | `invalidate` of an identity the chain didn't hand out | every resolver of its type is invalidated, as Smithy-Java's `invalidate` does |
 | `invalidate` of an identity of another type | no resolver is invalidated |
 
-### D4: Profiles and paths
-`SharedConfigProvider` takes the profile file from the setup or loads it once, picks the profile and records it on the setup, and marks the profile slots it configures.
+### D4: Profile selection and source paths
+`SharedConfigProvider` takes the profile file from the setup or loads it once, picks the profile and records it on the setup, marks the profile slots it configures, and walks a role profile's `source_profile` chain, failing on a loop; the role source then finds its source through `ChainSetup.sourceResolver`.
 
 | Input | Expected |
 | --- | --- |
@@ -108,6 +109,16 @@ The chain records which resolver returned each identity it hands out, keyed weak
 | `AWS_PROFILE=missing` | the profile slots are skipped, and assembly goes on |
 | `a` with `role_arn` and `source_profile = b`, `b` with static keys | the path `a` then `b` is built at assembly through `sourceResolver` |
 | `a` sourcing `b` and `b` sourcing `a` | assembly fails, naming the loop |
+
+### D6: The profile file
+| Input | Expected |
+| --- | --- |
+| `[profile work]` in the config file and `[work]` in the credentials file | one `work` profile with both files' properties, the credentials file's winning a clash |
+| `[default]` in either file | the `default` profile |
+| `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` set | those files instead of `~/.aws/config` and `~/.aws/credentials` |
+| Neither file exists | `loadSilently` returns nil |
+| `aws_access_key_id` asked as `AWS_ACCESS_KEY_ID` | its value, matched without case |
+| `activeProfile` with `AWS_PROFILE=home` | the `home` profile, else `default` |
 
 ### D5: Sources
 The process source registers terminally: once a profile names `credential_process`, the chain stops there, as Smithy-Java's does.
@@ -134,17 +145,18 @@ A chain is built once per client or shared by clients, and `close` closes each r
 - `smithy-nupp-rewrite-contracts-identity-cache` passes `NonRecoverableIdentityException` on from `CachingIdentityResolver` with no backoff, as Open items 1 says.
 
 ## Tests
-- `contracttest/slotsKeepTheirOrderAndSignals`: `STANDARD_PROVIDERS`' order, each slot's detection and module suggestion, and the values' fields, in `packages/smithy-credentials/tests/contracttest.nupp`.
+- `contracttest/slotsKeepTheirOrderAndRecords`: `STANDARD_PROVIDERS`' order and the contract's records, in `packages/smithy-credentials/tests/contracttest.nupp`.
 - `credentialstest/chainSuite`: every case of the modular credential chain suite on the pass list, through `IdentityChain`, in `packages/smithy-credentials/tests/credentialstest.nupp`.
 - `chaintest/assembly`, `chaintest/resolution` and `chaintest/invalidation`: D1, D2 and D3, in `packages/smithy-credentials/tests/chaintest.nupp`.
-- `profiletest/selectionAndPaths`: D4, in `packages/smithy-credentials/tests/profiletest.nupp`.
+- `profiletest/parsing`: D6, in `packages/smithy-credentials/tests/profiletest.nupp`.
+- `sourcestest/profilesAndPaths`: D4.
 - `sourcestest/sources`: D5, with a process fixture, in `packages/smithy-credentials/tests/sourcestest.nupp`.
 - `sourcestest/noSecretInText`: prints each identity and each failure under every format verb, `tostring`, `string.format` with `%s` and `%q`, concatenation and an assertion's failure text, and finds no secret key, session token or process output.
 - Covers `MCC1`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/assembly`.
 - Covers `MCC2`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/assembly`.
 - Covers `MCC3`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/assembly`.
-- Covers `MCC4`: `smithy-nupp-rewrite-credentials-sources`, `sourcestest/sources`.
-- Covers `MCC5`: `smithy-nupp-rewrite-credentials-chain`, `contracttest/slotsKeepTheirOrderAndSignals`.
+- Covers `MCC4`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/assembly`.
+- Covers `MCC5`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/assembly`.
 - Covers `MCC6`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/resolution`.
 - Covers `MCC7`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/assembly`.
 - Covers `MCC8`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/assembly`.
@@ -154,8 +166,8 @@ A chain is built once per client or shared by clients, and `close` closes each r
 - Covers `MCC12`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/resolution`.
 - Covers `MCC13`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/resolution`.
 - Covers `MCC14`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/invalidation`.
-- Covers `MCC15`: `smithy-nupp-rewrite-credentials-sources`, `sourcestest/sources`.
-- Covers `MCC16`: `smithy-nupp-rewrite-credentials-profile`, `profiletest/selectionAndPaths`.
+- Covers `MCC15`: `smithy-nupp-rewrite-credentials-sources`, `sourcestest/profilesAndPaths`.
+- Covers `MCC16`: `smithy-nupp-rewrite-credentials-sources`, `sourcestest/profilesAndPaths`.
 - Covers `MCC17`: `smithy-nupp-rewrite-design-core-client`, `clienttest/configuredIdentityResolver`, as Open items 3 says.
 - Covers `MCC18`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/assembly`.
 - Covers `MCC19`: `smithy-nupp-rewrite-credentials-suite`, `credentialstest/chainSuite`.
@@ -169,13 +181,14 @@ The modular credential chain suite, `shared/modular-credential-chains/tests.json
 - `sh scripts/depcheck/run.sh`
 
 ## Decisions implemented
-- A provider joins by being passed in `options.providers` or by its standard slot's module loading. Nupp has no service loader, and MCC3 accepts explicit registration where automatic discovery is impossible. A caller adds one provider without re-listing the chain. A slot's module loads by name at construction, as Smithy-Java's `ServiceLoader` finds the slot's class, so the chain reaches upward only to modules the application installed.
+- A provider joins only by being passed in `options.providers`, explicit registration, which MCC3 accepts where automatic discovery is impossible. It is impossible at the pin: a computed `require` cannot add a module to the build, and a module the build didn't select is not found (`docs/learn/projects/build.md:62-65` of the compiler at `6fd533a`), so a source package's module must be imported to exist. A caller adds one provider without re-listing the chain, and a source package's `providers()` is that list.
+- `EnvironmentCredentialProvider` and `EnvironmentVariableIdentityResolver` live here, where Smithy-Java keeps them in `aws-client-core`: a form the levels need, since `ChainIdentityProvider` is this package's and `smithy.aws`, at level 4, is above it.
 - The profile file lives here, not in `smithy.aws`: Smithy-Java's chain module imports `aws-config` for it, and `smithy.aws`, at level 4, imports this package.
 - `NonRecoverableIdentityException` lives in `smithy.auth`, where Smithy-Java's `auth-api` holds it, since `CachingIdentityResolver` catches it.
 - Invalidation goes to the resolver that produced the identity, as MCC14 says; Smithy-Java invalidates every resolver of the type, which this keeps for an identity the chain didn't hand out.
 
 ## Task order
-The suite's runner lands first, alone, so every chain and source task runs against it; then the chain, the profile file and the sources land side by side, in separate files.
+The suite's runner lands first, alone, so every chain and source task runs against it; then the chain and the profile file land side by side, in separate files; then the sources, whose profile selection and paths read parsed profiles.
 
 ## Breaking changes from previous version
 None. The packages are pre-release; `AwsCredentialsIdentity` moves from `smithy.aws` with no released user.
@@ -191,15 +204,18 @@ graph TD
   subgraph phase_smithy_nupp_rewrite_credentials_suite_level_3["smithy-nupp-rewrite-credentials-suite-level-3 Land the modular credential chain suite's runner"]
     smithy_nupp_rewrite_credentials_suite["smithy-nupp-rewrite-credentials-suite Vendor the suite and run it from a pass list"]
   end
-  subgraph phase_smithy_nupp_rewrite_credentials_level_3["smithy-nupp-rewrite-credentials-level-3 Build the chain, the profile file and the sources"]
+  subgraph phase_smithy_nupp_rewrite_credentials_level_3["smithy-nupp-rewrite-credentials-level-3 Build the chain and the profile file"]
     smithy_nupp_rewrite_credentials_chain["smithy-nupp-rewrite-credentials-chain Build IdentityChain and its assembly"]
     smithy_nupp_rewrite_credentials_profile["smithy-nupp-rewrite-credentials-profile Parse the profile file and pick the profile"]
+  end
+  subgraph phase_smithy_nupp_rewrite_credentials_sources_level_3["smithy-nupp-rewrite-credentials-sources-level-3 Build the identity and the sources over the chain and the profile file"]
     smithy_nupp_rewrite_credentials_sources["smithy-nupp-rewrite-credentials-sources Build the identity and the environment, profile key and process sources"]
   end
   spec_smithy_nupp_rewrite_design_contracts[["spec smithy-nupp-rewrite-design-contracts"]]
   smithy_nupp_rewrite_credentials_suite --> smithy_nupp_rewrite_credentials_chain
   smithy_nupp_rewrite_credentials_suite --> smithy_nupp_rewrite_credentials_profile
-  smithy_nupp_rewrite_credentials_suite --> smithy_nupp_rewrite_credentials_sources
+  smithy_nupp_rewrite_credentials_chain --> smithy_nupp_rewrite_credentials_sources
+  smithy_nupp_rewrite_credentials_profile --> smithy_nupp_rewrite_credentials_sources
   spec_smithy_nupp_rewrite_design_contracts --> smithy_nupp_rewrite_credentials_suite
   spec_smithy_nupp_rewrite_design_contracts --> smithy_nupp_rewrite_credentials_chain
   spec_smithy_nupp_rewrite_design_contracts --> smithy_nupp_rewrite_credentials_sources
@@ -215,27 +231,28 @@ graph TD
     - Uses: `smithy.credentials`, `smithy.auth`, `smithy.conformance`
     - `credentialstest/chainSuite` runs every suite case through `IdentityChain`, with the cases the stubs can't pass off the pass list, which reports them and fails no build; the pre-ready checks pass.
     - Rollback: revert the PR; the stubs stay and still build.
-- [ ] `smithy-nupp-rewrite-credentials-level-3` Build the chain, the profile file and the sources (**PARALLEL**) (**PHASE**)
+- [ ] `smithy-nupp-rewrite-credentials-level-3` Build the chain and the profile file (**PARALLEL**) (**PHASE**)
   - [ ] `smithy-nupp-rewrite-credentials-chain` Build `IdentityChain` and its assembly
     - Depends on spec: `smithy-nupp-rewrite-design-contracts`
-    - Implements: CC1.1, CC1.2, CC1.3, CC2.1, CC2.2, CC2.3, CC2.4, CC3.1, CC3.3, CC3.4, §D1, §D2, §D3
+    - Implements: CC1.1, CC1.2, CC1.3, CC2.1, CC2.2, CC2.3, CC2.4, CC3.1, CC3.4, §D1, §D2, §D3
     - Replaces every stub body in `packages/smithy-credentials/src/smithy/credentials/chain.nupp`, keeping each stub signature.
     - Uses: `smithy.credentials`, `smithy.auth`, `smithy.schema`
     - Adds `packages/smithy-credentials/tests/chaintest.nupp`.
-    - `chaintest/assembly`, `chaintest/resolution` and `chaintest/invalidation` prove D1 to D3, and the suite's assembly and resolution cases join the pass list; the pre-ready checks pass.
+    - `chaintest/assembly`, `chaintest/resolution` and `chaintest/invalidation` prove D1 to D3 with test providers, and the suite's assembly and resolution cases join the pass list; the pre-ready checks pass.
     - Rollback: revert the PR; the stubs stay and still build.
   - [ ] `smithy-nupp-rewrite-credentials-profile` Parse the profile file and pick the profile
-    - Implements: CC3.2, §D4
+    - Implements: §D6
     - Replaces every stub body in `packages/smithy-credentials/src/smithy/credentials/profile.nupp`, keeping each stub signature.
     - Uses: `smithy.credentials`
     - Adds `packages/smithy-credentials/tests/profiletest.nupp`.
-    - `profiletest/selectionAndPaths` proves D4's selection; the pre-ready checks pass.
+    - `profiletest/parsing` proves D6 on fixture files; the pre-ready checks pass.
     - Rollback: revert the PR; the stubs stay and still build.
+- [ ] `smithy-nupp-rewrite-credentials-sources-level-3` Build the identity and the sources over the chain and the profile file (**PHASE**)
   - [ ] `smithy-nupp-rewrite-credentials-sources` Build the identity and the environment, profile key and process sources
     - Depends on spec: `smithy-nupp-rewrite-design-contracts`
-    - Implements: CC2.5, CC4.1, CC4.2, CC4.3, §D4, §D5
+    - Implements: CC2.5, CC3.2, CC3.3, CC4.1, CC4.2, CC4.3, §D4, §D5
     - Replaces every stub body in `packages/smithy-credentials/src/smithy/credentials/identity.nupp` and `packages/smithy-credentials/src/smithy/credentials/sources.nupp`, keeping each stub signature.
     - Uses: `smithy.credentials`, `smithy.auth`, `smithy.schema`
     - Adds `packages/smithy-credentials/tests/sourcestest.nupp` and `packages/smithy-credentials/tests/fixtures/`.
-    - `sourcestest/sources` and `sourcestest/noSecretInText` prove D5, D4's paths are checked at assembly, and the suite's source cases and `env-credentials.md § Test cases` join the pass list; the pre-ready checks pass.
+    - `sourcestest/sources`, `sourcestest/profilesAndPaths` and `sourcestest/noSecretInText` prove D4 and D5 over fixture profile files, each provider's `setup` called on a `ChainSetup` the test builds, and the suite's source cases and `env-credentials.md § Test cases` join the pass list; the pre-ready checks pass.
     - Rollback: revert the PR; the stubs stay and still build.

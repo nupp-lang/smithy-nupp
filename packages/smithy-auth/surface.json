@@ -12,6 +12,8 @@
     { "name": "AuthSchemeResolverParams", "signature": "type = record { @readonly protocolId: model.ShapeId; @readonly operation: schema.ApiOperation; @readonly context: Context }" },
     { "name": "CachingIdentityResolver", "signature": "const = cache.CachingIdentityResolver" },
     { "name": "CachingIdentityResolver", "signature": "type = record { @readonly delegate: IdentityResolver; @readonly prefetchBuffer: number? = nil; @readonly mandatoryRefreshWindow: number = 60; @readonly allowExpiredCredentials: boolean = false; @readonly refreshBackoffMin: number = 300; @readonly refreshBackoffMax: number = 600; @readonly clock: (function(): number)? = nil; function identityType(self): string; function resolveIdentity(self, requestProperties: Context): IdentityResult; function invalidate(self, rejectedIdentity: Identity): nil }" },
+    { "name": "FEATURE_IDS", "signature": "const = features.FEATURE_IDS" },
+    { "name": "FeatureId", "signature": "type = record { getShortName: function(self: FeatureId): string }" },
     { "name": "Identity", "signature": "type = record { expirationTime: function(self: Identity): number? }" },
     { "name": "IdentityResolver", "signature": "type = record { identityType: function(self: IdentityResolver): string; resolveIdentity: function(self: IdentityResolver, requestProperties: Context): IdentityResult; invalidate: function(self: IdentityResolver, rejectedIdentity: Identity): nil }" },
     { "name": "IdentityResult", "signature": "const = identity.IdentityResult" },

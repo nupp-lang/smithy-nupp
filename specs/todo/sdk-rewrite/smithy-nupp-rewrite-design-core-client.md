@@ -45,19 +45,21 @@ Package: `smithy.client` at `packages/smithy-client/`. These changes land in thi
 | `packages/smithy-client/src/smithy/client/plugins.nupp` | stub | spec |
 | `packages/smithy-client/tests/clienttest.nupp` | build | spec |
 | `packages/smithy-client/tests/fixtures/staticowner/probe.nupp.in` | build | spec |
+| `packages/smithy-client/tests/fixtures/defaultoverride/probeiface.nupp.in` | build | spec |
+| `packages/smithy-client/tests/fixtures/defaultoverride/probeimpl.nupp.in` | build | spec |
 
-- `clienttest/staticOwnerProbe` runs with the package tests in CI, as D6 says.
+- `clienttest/staticOwnerProbe` and `clienttest/interfaceDefaultProbe` run with the package tests in CI at the pin, as D6 and D8 say.
 
 ## Symbols and signatures
 The stubs give every signature; this section says what they can't.
 
-- `Client` (`client.nupp`): Smithy-Java's `Client`: built from a `ClientConfig` and plugins, it owns its pipeline and closes it once. `call(operation, input, override)` runs one call, as Smithy-Java's protected `call`.
-- `ConfigValue` and `ConfigSource` (`plugin.nupp`): this SDK's records for C10, a value with the source it came from, `"override"`, `"client"`, `"plugin"` or `"default"`; `smithy-nupp-rewrite-design-aws-shared` adds `"environment"` and `"profile"` between `"client"` and `"plugin"`.
-- `ClientSetting` (`plugin.nupp`): Smithy-Java's `ClientSetting`, as a record, with `putConfig` and `putConfigIfAbsent`, over a `Context`, keeping each key's `ConfigValue`; it sits beside `ClientPlugin`, which configures it, so `client.nupp` imports both with no cycle.
-- `RequestOverrideConfig` (`client.nupp`): Smithy-Java's, the per-call settings: interceptors, identity resolvers, auth schemes, the retry strategy and a context over the client's.
-- `ClientPlugin` and `ClientPluginPhase` (`plugin.nupp`): Smithy-Java's `ClientPlugin` and `ClientPlugin.Phase` (`"FIRST"`, `"BEFORE_DEFAULTS"`, `"DEFAULTS"`, `"AFTER_DEFAULTS"`, `"BEFORE_APPLY"`, `"APPLY"`, `"AFTER_APPLY"`, `"LAST"`); `configureClient`, `childPlugins` and `pluginPhase` are required members, not defaults, and `name` is this SDK's member: a client applies each name once, where Smithy-Java skips a plugin class it applied, since Nupp has no class identity. `orderPlugins` gives the order D2 states.
-- `ClientInterceptor` (`interceptor.nupp`): Smithy-Java's interceptor as a record of optional hook functions, one field per hook, since an interface default can't be overridden across modules at the pin; `InputHook`, `RequestHook`, `ResponseHook` and `OutputHook` are Smithy-Java's hook records. `chainInterceptors(list)` is `ClientInterceptor.chain`. The hooks are Smithy-Java's twenty, `modifyBeforeCall` to `readAfterExecution`; Smithy-Java's `interceptCall`, which wraps a whole call, is left out, since no shipped plugin uses it.
-- `CallContext` and `ClientContext` (`keys.nupp`): Smithy-Java's key holders as tables of `ContextKey`: `ENDPOINT`, `IDENTITY`, `RETRY_ATTEMPT`, `RETRY_MAX`, `RETRY_TOKEN`, `IDEMPOTENCY_TOKEN`, `FEATURE_IDS`, and `APPLICATION_ID`, `API_CALL_TIMEOUT`, `API_CALL_ATTEMPT_TIMEOUT`.
+- `Client` (`client.nupp`): Smithy-Java's `Client`: built from a `ClientConfig` and plugins, it owns its pipeline and closes it once. `call(operation, input, override)` runs one call, as Smithy-Java's protected `call`. The stub constructor borrows the config, since a stub body can't consume an owner (NUPP2603); `smithy-nupp-rewrite-client-config` makes it take the config and return the client as the transport's owner when its body moves the transport.
+- `ConfigValue` and `ConfigSource` (`plugin.nupp`): this SDK's records for C10, a value with the source it came from, highest first `"override"`, `"client"`, `"environment"`, `"profile"`, `"plugin"` and `"default"`; `smithy.client` writes all but `"environment"` and `"profile"`, which an AWS client's settings write.
+- `ClientSetting` and `ClientConfigBuilder` (`plugin.nupp`): `ClientSetting` is Smithy-Java's mixin interface, `putConfig` and `putConfigIfAbsent`; `ClientConfigBuilder` is Smithy-Java's `ClientConfig.Builder`, which a plugin's `configureClient` receives, with `addInterceptor`, `addIdentityResolver`, `putSupportedAuthSchemes`, `retryStrategy`, `endpointResolver` and `addPlugin`, and `get`, this SDK's, which returns a key's `ConfigValue`. A builder writes under its own source, so a plugin's builder can't replace the client's values.
+- `RequestOverrideConfig` (`interceptor.nupp`): Smithy-Java's, the per-call settings: interceptors, identity resolvers, auth schemes, the retry strategy and a context over the client's.
+- `ClientPlugin` and `ClientPluginPhase` (`plugin.nupp`): Smithy-Java's `ClientPlugin` and `ClientPlugin.Phase` (`"FIRST"`, `"BEFORE_DEFAULTS"`, `"DEFAULTS"`, `"AFTER_DEFAULTS"`, `"BEFORE_APPLY"`, `"APPLY"`, `"AFTER_APPLY"`, `"LAST"`). `childPlugins` and `pluginPhase` are required where Smithy-Java defaults them to none and `"APPLY"`, since a cross-module override of an interface default whose body can't suspend is refused at the pin (NUPP2118, D8). `name` is this SDK's member: a client applies each name once, where Smithy-Java skips a plugin class it applied, since Nupp has no class identity. `orderPlugins` gives the order D2 states.
+- `ClientInterceptor` and `CallHook` (`interceptor.nupp`): Smithy-Java's interceptor as a record of optional hook functions, one field per hook, nil where Smithy-Java's no-op default would run, for D8's reason; `InputHook`, `RequestHook`, `ResponseHook`, `OutputHook` and `CallHook` are Smithy-Java's hook records. `modifyBeforeCall` returns a `RequestOverrideConfig`, or nil, where Smithy-Java's returns a new `ClientConfig`: a Nupp `ClientConfig` owns its transport and can't be copied. `interceptCall` is kept; a set `interceptCall` is Smithy-Java's `interceptCalls()` returning true. `chainInterceptors(list)` is `ClientInterceptor.chain`.
+- `CallContext` and `ClientContext` (`keys.nupp`): Smithy-Java's key holders as tables of `ContextKey`: `ENDPOINT`, `IDENTITY`, `RESPONSE_ERROR_CODE`, `RETRY_ATTEMPT`, `RETRY_MAX`, `RETRY_TOKEN` and `FEATURE_IDS`, which is `smithy.auth`'s key so the credential chain writes the same set, and `APPLICATION_ID`, `API_CALL_TIMEOUT` and `API_CALL_ATTEMPT_TIMEOUT`.
 - `ClientTransport` (`client.nupp`): `http.HttpTransport`, the type that holds D5's check.
 - `EndpointRulesPlugin`, `HttpChecksumPlugin`, `RequestCompressionPlugin`, `ApplyModelRetryInfoPlugin` and `OperationMetricsPlugin` (`plugins.nupp`): Smithy-Java's. `MetricsRecorder` is this SDK's interface the metrics plugin records to, in place of OpenTelemetry's `Meter`: `recordDuration(name, seconds, attributes)` and `addCount(name, count, attributes)`.
 
@@ -108,11 +110,11 @@ The pipeline takes a `ClientProtocol`, which builds and reads only `http.HttpReq
 | Any other pair | doesn't compile; no run-time check is needed |
 
 ### D6: The pipeline's constructor
-`ClientPipeline` keeps its constructor, not Smithy-Java's static `of`: a static function can't return an owner whose cleanup is a method. At compiler `343b2c5` the probe fails with NUPP2131; `clienttest/staticOwnerProbe` checks it at the pin in CI with the package tests, and its result sits beside the architecture's D3.
+`ClientPipeline` keeps its constructor, not Smithy-Java's static `of`: a static function can't return an owner whose cleanup is a method. `clienttest/staticOwnerProbe` compiles that form with the pinned compiler in CI and asserts NUPP2131, the evidence beside the architecture's D3.
 
 | Input | Expected |
 | --- | --- |
-| The probe fixture: a static `of` returning `affine(Pipeline, Pipeline.close)` | refused with NUPP2131, as at `343b2c5`; `clienttest/staticOwnerProbe` fails the day the pinned compiler accepts it |
+| The probe fixture: a static `of` returning `affine(Pipeline, Pipeline.close)` | refused with NUPP2131 at the pin; the test fails the day the compiler accepts it |
 | `ClientPipeline(protocol = ..., transport = ...)` | an owner whose `close` closes the transport once |
 
 ### D7: Plugins the core ships
@@ -121,9 +123,16 @@ The pipeline takes a `ClientProtocol`, which builds and reads only `http.HttpReq
 | A service with `smithy.rules#endpointBdd` and no client resolver | `EndpointRulesPlugin` installs the rules resolver |
 | The same and a client resolver | the client's resolver |
 | `httpChecksum` with `requestAlgorithmMember` set to `CRC32` | the request carries `x-amz-checksum-crc32` |
-| `httpChecksum` with `requestValidationModeMember` enabled and a response checksum | the response is validated before delivery, a streaming one through `streamChecksumBody` or `chunkedChecksumBody` |
+| `httpChecksum` with `requestValidationModeMember` enabled and a response checksum | the response is validated before delivery, a chunked streaming one per chunk through `chunkedChecksumBody`; a whole-body checksum on an unbounded stream waits on the architecture's open decision |
 | `requestCompression` with `gzip` and a body over the minimum size | a gzip body and `Content-Encoding: gzip` |
 | `OperationMetricsPlugin` and one call of two attempts | one call duration, two attempt durations and an attempt count of 2, each with only allowed attributes |
+
+### D8: Interface defaults
+A record may override an interface default from another module only when the default's body may suspend; a default whose body can't suspend is refused with NUPP2118. So the client's interfaces make Smithy-Java's no-op defaults required members, and the interceptor is a record of optional hooks. `clienttest/interfaceDefaultProbe` compiles such an override with the pinned compiler in CI and asserts NUPP2118.
+
+| Input | Expected |
+| --- | --- |
+| The probe: `Named.name` defaulted to `return "default"` in one module, overridden with `@override` in another | refused with NUPP2118 at the pin; the test fails the day the compiler accepts it |
 
 ## Lifecycle and failure
 A client owns its pipeline, the pipeline its transport, and `close` closes each once. A call's attempt owns its response and closes it before the next attempt or the return. Completion runs once on every path, a raise included. A retry strategy is claimed by its client, so a second client refuses it.
@@ -132,16 +141,18 @@ A client owns its pipeline, the pipeline its transport, and `close` closes each 
 - Generated and dynamic clients build a `Client` and call through it.
 - `smithy-nupp-rewrite-design-aws-shared` adds the AWS default credential chain as a plugin whose resolvers a client's own replace, and the environment and profile sources of D1.
 - `smithy-nupp-rewrite-build-protocols-binding` implements `HttpClientProtocol` over `smithy.clientbinding`.
-- `smithy-nupp-rewrite-design-streaming`'s `canReplay` and stream checksum bodies are what D3 and D7 call.
+- `smithy-nupp-rewrite-design-streaming`'s `canReplay` and `chunkedChecksumBody` are what D3 and D7 call, and `smithy-nupp-rewrite-client-plugins` runs that design's `streamingtest/dataStreamRoundTrip`.
 
 ## Tests
 - `clienttest/staticOwnerProbe`: D6, in `packages/smithy-client/tests/clienttest.nupp`.
+- `clienttest/interfaceDefaultProbe`: D8.
 - `clienttest/precedenceCases`: D1, with the configuration precedence SEP cases this layer owns on the pass list.
 - `clienttest/pluginIsolation`: D2.
 - `clienttest/configuredIdentityResolver`: D2's identity resolver case.
 - `clienttest/attemptState`, `clienttest/completionOnce` and `clienttest/hookOrder`: D3.
 - `clienttest/errors`: D4.
 - `authtest/perAttempt` and `authtest/noSecretInFailures`: D4 of `smithy-nupp-rewrite-design-contracts` through the attempt loop, in `packages/smithy-client/tests/authtest.nupp`.
+- `streamingtest/dataStreamRoundTrip`: a stream body sent and a stream response read through a client call on a recording transport, and the `streaming-operations.md § Tests` cases on the pass list, in `packages/smithy-client/tests/streamingtest.nupp`.
 - `plugintest/shippedPlugins`: D7, and every flexible checksum, chunky checksum and request compression SEP case on the pass list through a client call on a recording transport, in `packages/smithy-client/tests/plugintest.nupp`.
 - `clienttest/parity`: a call through `Client` and the same call built by hand run the same `ClientPipeline.execute` with equal results.
 - Covers `A3`: `smithy-nupp-rewrite-client-attempt-loop`, `clienttest/parity`.
@@ -159,7 +170,8 @@ The configuration precedence SEP cases this layer owns, `shared/configuration-va
 - `sh scripts/depcheck/run.sh`
 
 ## Decisions implemented
-- `ClientInterceptor` is a record of optional hook functions, not an interface of defaults: an interface default can't be overridden across modules at the pin, and an interceptor writes only the hooks it needs, as in Smithy-Java.
+- `ClientInterceptor` is a record of optional hook functions, and `ClientPlugin`'s `childPlugins` and `pluginPhase` are required, where Smithy-Java has no-op interface defaults: a form the pinned compiler needs, since it refuses a cross-module override of a default that can't suspend (NUPP2118, D8).
+- `modifyBeforeCall` returns a `RequestOverrideConfig` where Smithy-Java's returns a `ClientConfig`: a form Nupp's ownership needs, since a `ClientConfig` owns its transport.
 - `ConfigValue` records each value's source, which Smithy-Java's `Context` doesn't, since C10 asks a value to report it.
 - `MetricsRecorder` stands in for OpenTelemetry's `Meter`: Nupp has no OpenTelemetry library, and the plugin records the same instruments by name.
 
@@ -194,6 +206,7 @@ graph TD
   spec_smithy_nupp_rewrite_design_contracts --> smithy_nupp_rewrite_client_config
   spec_smithy_nupp_rewrite_design_contracts --> smithy_nupp_rewrite_client_attempt_loop
   spec_smithy_nupp_rewrite_design_streaming --> smithy_nupp_rewrite_client_attempt_loop
+  spec_smithy_nupp_rewrite_design_streaming --> smithy_nupp_rewrite_client_plugins
   spec_smithy_nupp_rewrite_design_http --> smithy_nupp_rewrite_client_plugins
   spec_smithy_nupp_rewrite_design_endpoints --> smithy_nupp_rewrite_client_plugins
 ```
@@ -204,7 +217,7 @@ graph TD
   - [ ] `smithy-nupp-rewrite-client-config` Build the client, its settings and their precedence, and the plugins' application
     - Depends on spec: `smithy-nupp-rewrite-design-contracts`
     - Implements: CL1.1, CL1.2, CL1.3, CL1.4, §D1, §D2
-    - Replaces every stub body in `packages/smithy-client/src/smithy/client/client.nupp` and `packages/smithy-client/src/smithy/client/plugin.nupp`, keeping each stub signature.
+    - Replaces every stub body in `packages/smithy-client/src/smithy/client/client.nupp` and `packages/smithy-client/src/smithy/client/plugin.nupp`, keeping each stub signature but `Client`'s constructor, which takes the config and returns the client as the transport's owner.
     - Uses: `smithy.client`, `smithy.schema`, `smithy.auth`, `smithy.retry`
     - Adds `packages/smithy-conformance/passlists/client-precedence.txt`.
     - Changes `packages/smithy-client/tests/clienttest.nupp`: adds its cases.
@@ -228,6 +241,7 @@ graph TD
     - Implements: CL4.1, CL4.2, CL4.3, §D7
     - Replaces every stub body in `packages/smithy-client/src/smithy/client/plugins.nupp`, keeping each stub signature.
     - Uses: `smithy.client`, `smithy.http`, `smithy.endpoints`, `smithy.telemetry`, `smithy.schema`
-    - Adds `packages/smithy-client/tests/plugintest.nupp` and `packages/smithy-conformance/passlists/client-checksums.txt`.
-    - `plugintest/shippedPlugins` proves D7, and every flexible checksum, chunky checksum and request compression SEP case joins the pass list through a client call on a recording transport; the pre-ready checks pass.
+    - Depends on spec: `smithy-nupp-rewrite-design-streaming`
+    - Adds `packages/smithy-client/tests/plugintest.nupp`, `packages/smithy-client/tests/streamingtest.nupp` and `packages/smithy-conformance/passlists/client-checksums.txt`.
+    - `plugintest/shippedPlugins` proves D7, and every flexible checksum, chunky checksum and request compression SEP case joins the pass list through a client call on a recording transport; `streamingtest/dataStreamRoundTrip` and the `streaming-operations.md § Tests` cases pass through a client call; the pre-ready checks pass.
     - Rollback: revert the PR; the stubs stay and still build.
