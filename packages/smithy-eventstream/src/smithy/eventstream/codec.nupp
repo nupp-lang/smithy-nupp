@@ -6,7 +6,7 @@ and the message CRC32.
 ]]
 module smithy.eventstream.codec
 
-const {type FrameEncoder, type FrameDecoder} = require("smithy.schema")
+const {type FrameEncoder, type FrameDecoder, type FrameProcessor} = require("smithy.schema")
 const {type AwsEventFrame} = require("smithy.eventstream.frame")
 const {type BodyError} = require("smithy.http")
 
@@ -19,10 +19,19 @@ export record AwsFrameEncoder is FrameEncoder<AwsEventFrame>
 end
 
 --- Decodes messages to frames, keeping a partial message for the next
---- call, as Smithy-Java's AwsFrameDecoder. A message over 16 MiB, the
---- format's limit, fails before its payload is read.
+--- call, as Smithy-Java's AwsFrameDecoder, and applying frameProcessor to
+--- each decoded frame. A message over 16 MiB, the format's limit, fails
+--- before its payload is read.
 export record AwsFrameDecoder is FrameDecoder<AwsEventFrame>
+    @private frameProcessor: FrameProcessor<AwsEventFrame>
     @private pending: string = ""
+
+    --- Builds a decoder that applies frameProcessor to each frame, as
+    --- Smithy-Java's AwsFrameDecoder constructor.
+    --- @raises string "unimplemented"
+    constructor(self, frameProcessor: FrameProcessor<AwsEventFrame>)
+        error("unimplemented")
+    end
 
     --- Returns the frames the bytes complete.
     --- @raises BodyError on a wrong length, header or CRC, naming the part

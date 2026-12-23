@@ -1,0 +1,15 @@
+-- A method whose body only raises, over a transport it takes: the form
+-- ClientConfigBuilder.build would take. clienttest/stubOwnerProbe compiles
+-- it with the pinned compiler.
+const http = require("smithy.http")
+
+local record Builder
+    @private name: string
+
+    --- @raises string "unimplemented"
+    function build(self, takes transport: http.HttpTransport): nil
+        error("unimplemented")
+    end
+end
+
+return Builder

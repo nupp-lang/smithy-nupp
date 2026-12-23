@@ -18,9 +18,9 @@ HTTP messages, bodies, flexible checksums with `aws-chunked` framing, request co
 ## Scope
 This design owns the `http-message-primitives` and `http-transport` areas, and the flexible checksums with `aws-chunked` that `streaming-event-streams-checksums` gives it, in the architecture's `## Major component contracts`. Its packages are `smithy.http` at level 0, which imports no rewrite package, and `smithy.transport` at level 1, which imports `smithy.http`. Its reference mappings are Smithy-Java's `HttpRequest`, `HttpResponse`, `HttpHeaders`, `JavaHttpClientTransport`, `AwsChunkedDataStream`, `CompressionAlgorithm`, `Gzip` and `RequestCompressionPlugin` at `98f5aad358f67ed73173e9eea55206c473e23e0a`. Smithy-Java has no flexible checksum plugin and no response checksum validation at that commit: `git grep x-amz-checksum -- '*.java' ':!*Test*'` finds only the `HeaderName` constants (`http/http-api/.../HeaderName.java:93-97`), `AwsChunkedDataStream` and the request-side, package-private `S3ExpressChecksumInterceptor`; `HttpChecksumPlugin` adds only `Content-MD5`. So the checksum policies take their names from the landed `RequestChecksumPolicy` and their rules from SEP7, and the architecture's D14 records the response rule and D15 the stream framing.
 
-Out of scope: HTTP/2 framing and event streams, which `smithy.http`'s `EventStreamUnsupported` keeps refusing; a custom HTTP engine, which the architecture's `## Transport` rejects; retries, which the transport never does.
+Out of scope: HTTP/2 framing and event streams, which `smithy.http`'s `EventStreamUnsupported` keeps refusing; a custom HTTP engine, which the architecture's `## Transport` rejects; retries, which the transport never does; a whole-body response checksum on an unbounded body, which conflicts between H3.2 and `SC7`'s before-delivery rule and the contract against buffering an unbounded body and waits on the owner in the architecture's `## Open decisions`, so until then it is not validated, as Smithy-Java does today.
 
-Not designed here: reading the `httpChecksum` and `requestCompression` traits and the client settings that switch the policies, and running the checksum and compression SEP cases through a client call, which `smithy-nupp-rewrite-design-core-client` designs; data streams, event streams and validating an unbounded or streaming response checksum before delivery, which `smithy-nupp-rewrite-design-streaming` designs.
+Not designed here: reading the `httpChecksum` and `requestCompression` traits and the client settings that switch the policies, and running the checksum and compression SEP cases through a client call, which `smithy-nupp-rewrite-design-core-client` designs; data streams, event streams and validating a chunked streaming response checksum per chunk before delivery, which `smithy-nupp-rewrite-design-streaming` designs.
 
 ## Files
 Packages: `smithy.http` at `packages/smithy-http/` and `smithy.transport` at `packages/smithy-transport/`. The landed files keep their code, with these changes in this PR: `Headers` is renamed `HttpHeaders`, and its `get`, `all` and a new `hasHeader` are Smithy-Java's `firstValue`, `allValues` and `hasHeader`, in every package that uses them; `StreamBody` takes a nil length for an unknown one, and every body kind gains `hasKnownLength`, as Smithy-Java's `DataStream`.
@@ -47,7 +47,7 @@ The stubs give every signature; this section says what they can't.
 - `awsChunked` (`awschunked.nupp`): the framing Smithy-Java's `AwsChunkedDataStream` writes, byte for byte for a byte body: one chunk, its size in lowercase hex, and the first chunk written even when empty, so an empty body is `0\r\n\r\n0\r\nx-amz-checksum-crc32:AAAAAA==\r\n\r\n` (`AwsChunkedDataStreamTest.java:150`). It also frames a stream body of known length in chunks, as it is read, with any algorithm, which Smithy-Java lacks (architecture D15). It needs the decoded length, so a stream of unknown length is refused, as SEP5 requires where a length is required.
 - `ChecksumStream` (`checksum.nupp`): today it keeps every chunk for `sha1` and `sha256` and digests them at `finish`; `smithy-nupp-rewrite-http-aws-chunked` replaces that with a running digest, so every algorithm hashes in bounded memory.
 - `RequestChecksumPolicy` (`checksum.nupp`): landed for byte bodies; `apply`'s contract adds the stream path through `awsChunked` and the caller-set header, which `smithy-nupp-rewrite-http-aws-chunked` builds. A stream of unknown length, such as a compressed one, is sent unchanged with no checksum, as Smithy-Java's `S3ExpressChecksumInterceptor` lets a streaming body fall through.
-- `ResponseChecksumPolicy` (`checksum.nupp`): `select` picks the one algorithm, fastest first as SEP7 says, and `validate` returns the algorithm that validated, so the caller can expose it. `validate` checks only a bounded body, in memory, before it returns it, so no byte reaches the caller first, as H3.2 and `SC7` require; an unbounded or longer stream comes back unvalidated for `smithy-nupp-rewrite-design-streaming`, as the architecture's D14 records.
+- `ResponseChecksumPolicy` (`checksum.nupp`): `select` picks the one algorithm, fastest first as SEP7 says, and `validate` returns the algorithm that validated, so the caller can expose it. `validate` checks only a bounded body, in memory, before it returns it, so no byte reaches the caller first, as H3.2 and `SC7` require; an unbounded or longer stream comes back unvalidated with no algorithm, as the architecture's D14 records: a chunked one is validated per chunk by `smithy-nupp-rewrite-design-streaming`, and until the owner decides the architecture's `## Open decisions` entry, a whole-body checksum on an unbounded body is not validated, as Smithy-Java does today.
 - `CompressionAlgorithm`, `Gzip` and `RequestCompressionPolicy` (`compression.nupp`): Smithy-Java's `CompressionAlgorithm` and `Gzip`, and the rules of its `RequestCompressionPlugin`. As in `Gzip.java:22-34`, a stream of unknown length is compressed as it is read and stays of unknown length, and any other body, a known-length stream included, is read whole and compressed into a byte body of known length. A stream of unknown length is always compressed, a body of known length when it has at least `minCompressionSizeBytes` bytes, and `content-length` follows the compressed body. `RequestCompressionPolicy` is public, where Smithy-Java's interceptor is internal, because `smithy.client`'s plugin calls it across packages; the architecture's `## One-way doors` lists it.
 - `NuppHttpClientTransport` (`smithy/transport/init.nupp`): the counterpart of `JavaHttpClientTransport`, named for the `nupp.io.http` client it wraps. A body of unknown length goes to the standard library's reader body with no length, which sends chunked transfer encoding on HTTP/1.1; any other body is sent with its `length()` as `content-length`, which replaces a `content-length` header that differs. `smithy.transport` re-exports the contract types so a caller imports one package.
 
@@ -169,7 +169,7 @@ A message and its headers are immutable and shared freely. A body has one owner:
 ## Integration
 - `smithy-nupp-rewrite-design-core-client` builds a client with an `HttpTransport`, owns the plugin that reads `httpChecksum` and `requestCompression` and calls the three policies per attempt, records the algorithm `validate` returns, and runs the checksum and compression SEP cases through a client call.
 - `smithy-nupp-rewrite-build-sigv4` signs the framed request: it reads `x-amz-trailer` and `x-amz-decoded-content-length` from the headers `awsChunked` sets, and signs the trailer form the payload hash names.
-- `smithy-nupp-rewrite-design-streaming` reads `StreamBody` and `TransferState` for data streams and body replay, and validates an unbounded or streaming response checksum before delivery, which `validate` returns unvalidated.
+- `smithy-nupp-rewrite-design-streaming` reads `StreamBody` and `TransferState` for data streams and body replay, and validates a chunked streaming response checksum per chunk before delivery, which `validate` returns unvalidated; a whole-body checksum on an unbounded body waits on the architecture's `## Open decisions`.
 - `smithy-nupp-rewrite-build-credential-sources` sends its IMDS and STS calls through `smithy.transport`.
 
 ## Tests
@@ -184,7 +184,7 @@ A message and its headers are immutable and shared freely. A body has one owner:
 - `transporttest/optionsProbe`: the cases of D3, run in CI with the package tests.
 - `transporttest/parity`: the same requests through `NuppHttpClientTransport` and `InMemoryTransport` give the same `HttpResponse` fields.
 - Covers `SC7`: `smithy-nupp-rewrite-http-aws-chunked`, `httptest/awsChunkedTrailer`
-- Covers `SC7`: `smithy-nupp-rewrite-http-response-checksum`, `httptest/responseChecksum`, for a bounded body; the unbounded part is `smithy-nupp-rewrite-design-streaming`'s `streamingtest/responseChecksumBeforeDelivery`
+- Covers `SC7`: `smithy-nupp-rewrite-http-response-checksum`, `httptest/responseChecksum`, for a bounded body; the chunked streaming part is `smithy-nupp-rewrite-design-streaming`'s `streamingtest/responseChecksumBeforeDelivery`; the whole-body unbounded part waits on the architecture's `## Open decisions`
 - Covers `A8`: `smithy-nupp-rewrite-http-transport`, `transporttest/cancelAtEachStage`
 
 ## Oracles
@@ -201,7 +201,7 @@ A message and its headers are immutable and shared freely. A body has one owner:
 - AR7.2: request and response checksums with `aws-chunked` framing and a trailing checksum.
 - AR12.2: owned bodies and responses, bounded transport capacity, and testable cancellation and repeated close.
 - The architecture's `## Transport`: the SDK owns admission, limits, transfer state, timeouts, cancellation, proxy settings, redirect policy and disposal over a contained `nupp.io.http` adapter.
-- The architecture's D14: a response checksum validates a bounded body in memory before delivery, and an unbounded one is `smithy-nupp-rewrite-design-streaming`'s.
+- The architecture's D14: a response checksum validates a bounded body in memory before delivery; a chunked streaming one is `smithy-nupp-rewrite-design-streaming`'s, and a whole-body checksum on an unbounded body waits on the architecture's `## Open decisions`.
 - The architecture's D15: `awsChunked` frames a byte body as Smithy-Java does and a known-length stream in chunks.
 
 ## Task order
@@ -212,7 +212,7 @@ None. The packages are pre-release, so the `Headers` rename and the widened `Bod
 
 ## Open items
 1. The flexible checksum, chunky checksum and request compression SEP cases, run through a client call with the plugin that reads `httpChecksum` and `requestCompression`: `smithy-nupp-rewrite-design-core-client`.
-2. Validating an unbounded or streaming response checksum before delivery, with the `chunky-checksums.md § Testing: validation before delivery` cases and the conflict between H3.2 and `SC7`'s before-delivery rule and the architecture's contract against buffering an unbounded body: `smithy-nupp-rewrite-design-streaming`.
+2. Validating a chunked streaming response checksum per chunk before delivery, with the `chunky-checksums.md § Testing: validation before delivery` cases: `smithy-nupp-rewrite-design-streaming`.
 
 <!-- task-graph -->
 ```mermaid

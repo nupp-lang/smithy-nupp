@@ -10,7 +10,8 @@ const {type Context, type ContextKey} = require("smithy.schema")
 const endpoints = require("smithy.endpoints")
 const {type AuthScheme, type IdentityResolver} = require("smithy.auth")
 const {type RetryStrategy} = require("smithy.retry")
-const {type ClientInterceptor} = require("smithy.client.interceptor")
+const http = require("smithy.http")
+const {type ClientConfig, type ClientInterceptor} = require("smithy.client.pipeline")
 
 --- Where a setting came from, highest precedence first. smithy.client
 --- writes override, client, plugin and default; an AWS client's settings
@@ -98,6 +99,13 @@ export record ClientConfigBuilder is ClientSetting
     --- Returns the context of the settings, for a value no setter names.
     --- @raises string "unimplemented"
     function context(self): Context
+        error("unimplemented")
+    end
+
+    --- Returns the config of these settings over transport, as Smithy-Java's
+    --- ClientConfig.Builder.build.
+    --- @raises string "unimplemented"
+    function build(self, transport: http.HttpTransport): affine(ClientConfig, ClientConfig.close)
         error("unimplemented")
     end
 end

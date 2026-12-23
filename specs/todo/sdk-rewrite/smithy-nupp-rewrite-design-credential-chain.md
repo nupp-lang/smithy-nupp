@@ -79,6 +79,7 @@ The stubs give every signature; this section says what they can't.
 | `PROFILE_CREDENTIAL_PROCESS` registers terminally | no later provider's `setup` runs |
 | A resolver of `"aws.token"` in a chain of `"aws.credentials"` | construction fails, naming the provider and both types |
 | `sourceResolver("profilestatickeys")` after `ProfileStaticKeys` registered | that resolver, matched without case; nil for a name no provider registered |
+| Two providers in one assembly, the first calling `setProfileFile(file)` and the second `profileFile()` | the second gets that `file`, and no provider parses the files again in that assembly (CC3.1) |
 
 ### D2: Resolution and failure
 | Input | Expected |
@@ -110,16 +111,6 @@ The chain records which resolver returned each identity it hands out, keyed weak
 | `a` with `role_arn` and `source_profile = b`, `b` with static keys | the path `a` then `b` is built at assembly through `sourceResolver` |
 | `a` sourcing `b` and `b` sourcing `a` | assembly fails, naming the loop |
 
-### D6: The profile file
-| Input | Expected |
-| --- | --- |
-| `[profile work]` in the config file and `[work]` in the credentials file | one `work` profile with both files' properties, the credentials file's winning a clash |
-| `[default]` in either file | the `default` profile |
-| `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` set | those files instead of `~/.aws/config` and `~/.aws/credentials` |
-| Neither file exists | `loadSilently` returns nil |
-| `aws_access_key_id` asked as `AWS_ACCESS_KEY_ID` | its value, matched without case |
-| `activeProfile` with `AWS_PROFILE=home` | the `home` profile, else `default` |
-
 ### D5: Sources
 The process source registers terminally: once a profile names `credential_process`, the chain stops there, as Smithy-Java's does.
 
@@ -138,6 +129,16 @@ The process source registers terminally: once a profile names `credential_proces
 ## Lifecycle and failure
 A chain is built once per client or shared by clients, and `close` closes each resolver once, even when two names share one. A failed construction closes the resolvers it made. No resolver keeps the setup. A non-recoverable failure passes through the cache to the caller with no backoff; a recoverable one is an `IdentityResult` error.
 
+### D6: The profile file
+| Input | Expected |
+| --- | --- |
+| `[profile work]` in the config file and `[work]` in the credentials file | one `work` profile with both files' properties, the credentials file's winning a clash |
+| `[default]` in either file | the `default` profile |
+| `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` set | those files instead of `~/.aws/config` and `~/.aws/credentials` |
+| Neither file exists | `loadSilently` returns nil |
+| `aws_access_key_id` asked as `AWS_ACCESS_KEY_ID` | its value, matched without case |
+| `activeProfile` with `AWS_PROFILE=home` | the `home` profile, else `default` |
+
 ## Integration
 - `smithy-nupp-rewrite-design-aws-shared` gives each AWS client a default `IdentityChain` per identity type its schemes need, as a plugin, since `smithy.client` doesn't import this package; `smithy-nupp-rewrite-design-core-client` lets a resolver the client sets replace it.
 - `smithy-nupp-rewrite-build-credential-sources` registers its sources through `ChainIdentityProvider`, each in its slot, with its feature IDs.
@@ -149,8 +150,8 @@ A chain is built once per client or shared by clients, and `close` closes each r
 - `credentialstest/chainSuite`: every case of the modular credential chain suite on the pass list, through `IdentityChain`, in `packages/smithy-credentials/tests/credentialstest.nupp`.
 - `chaintest/assembly`, `chaintest/resolution` and `chaintest/invalidation`: D1, D2 and D3, in `packages/smithy-credentials/tests/chaintest.nupp`.
 - `profiletest/parsing`: D6, in `packages/smithy-credentials/tests/profiletest.nupp`.
-- `sourcestest/profilesAndPaths`: D4.
-- `sourcestest/sources`: D5, with a process fixture, in `packages/smithy-credentials/tests/sourcestest.nupp`.
+- `sourcestest/profilesAndPaths`: D4, in `packages/smithy-credentials/tests/sourcestest.nupp`.
+- `sourcestest/sources`: D5, with a process fixture.
 - `sourcestest/noSecretInText`: prints each identity and each failure under every format verb, `tostring`, `string.format` with `%s` and `%q`, concatenation and an assertion's failure text, and finds no secret key, session token or process output.
 - Covers `MCC1`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/assembly`.
 - Covers `MCC2`: `smithy-nupp-rewrite-credentials-chain`, `chaintest/assembly`.

@@ -63,9 +63,27 @@ function suite.interfaceDefaultProbe(): nil
     write("build/defaultprobe/nupp.lua", "return { include = { \".\" } }\n")
     write("build/defaultprobe/probeiface.nupp", read("tests/fixtures/defaultoverride/probeiface.nupp.in"))
     write("build/defaultprobe/probeimpl.nupp", read("tests/fixtures/defaultoverride/probeimpl.nupp.in"))
+    write("build/defaultprobe/probesame.nupp", read("tests/fixtures/defaultoverride/probesame.nupp.in"))
     const compiled, output = compile("build/defaultprobe", "probeimpl.nupp")
     test.eq(compiled, false)
     test.contains(output, "NUPP2118")
+    -- The control: the same override inside one module compiles.
+    const sameCompiled, sameOutput = compile("build/defaultprobe", "probesame.nupp")
+    test.eq(sameCompiled, true, sameOutput)
+end
+
+-- Whether a body that only raises may take an owner, the form Client's
+-- constructor and ClientConfigBuilder.build would take. The pinned
+-- compiler refuses both with NUPP2603, so both borrow the value for now;
+-- this test fails the day the compiler accepts either.
+function suite.stubOwnerProbe(): nil
+    os.mkdir("build")
+    for _, name in ipairs({"constructor", "method"}) do
+        write(`build/stubowner${name}.nupp`, read(`tests/fixtures/stubowner/${name}.nupp.in`))
+        const compiled, output = compile(".", `build/stubowner${name}.nupp`)
+        test.eq(compiled, false, name)
+        test.contains(output, "NUPP2603")
+    end
 end
 
 return suite

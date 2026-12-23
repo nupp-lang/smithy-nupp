@@ -55,6 +55,9 @@ end
 
 --- Decodes frames to events, as Smithy-Java's EventDecoder.
 export interface EventDecoder<F>
+    --- Returns the frame's event. Raises an error naming the type for an
+    --- event or exception type the stream's union lacks, as Smithy-Java's
+    --- "Unsupported event type" and "Unsupported exception type".
     decode: function(self: EventDecoder<F>, frame: F): SerializableStruct
     decodeInitialEvent: function(self: EventDecoder<F>, frame: F, stream: EventStream<any>): SerializableStruct
 end

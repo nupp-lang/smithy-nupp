@@ -22,7 +22,7 @@ This design owns the `streaming-event-streams-checksums` area of the architectur
 
 It audits `packages/smithy-http/src/smithy/http/eventstream.nupp`, whose `EventStreamUnsupported` is the first milestone's refusal of event streams. It stays until a protocol carries event streams, and `smithy-nupp-rewrite-build-protocols-aws` retires it.
 
-Out of scope: HTTP/2, which no transport speaks at the pin, so an event stream runs over HTTP/1.1 chunked bodies, as the architecture's `## Transport` says; a whole-body response checksum on an unbounded stream, which waits on the owner's decision in the architecture's `## Open decisions`, so no task builds it before then.
+Out of scope: HTTP/2, which no transport speaks at the pin, so an event stream runs over HTTP/1.1 chunked bodies, as the architecture's `## Transport` says; a whole-body response checksum on an unbounded stream, where `SC7`'s before-delivery rule conflicts with the `streaming-event-streams-checksums` contract against buffering an unbounded body, which waits on the owner's decision in the architecture's `## Open decisions`, so no task builds it before then; until then such a body is delivered with its whole-body checksum not validated, as Smithy-Java does today, and per-chunk validation still runs.
 
 Not designed here: the event stream members of each protocol's serializer and deserializer, which `smithy-nupp-rewrite-build-protocols-aws` builds over these contracts and this mapping; the SigV4 event signer, which `smithy-nupp-rewrite-build-sigv4` builds as the scheme's `eventSigner`; a generated client's event stream call, `eventstreamtest/pipelineRoundTrip`, which `smithy-nupp-rewrite-build-test-services` runs, as Open items 1 says; the attempt loop that applies S3.1, and the plugin that wraps a streaming response with `streamingtest/dataStreamRoundTrip`, which `smithy-nupp-rewrite-design-core-client`'s tasks build, as Open items 2 and 3 say.
 
@@ -56,8 +56,8 @@ The stubs give every signature; this section says what they can't.
 - `EventStreamSerializer` and `EventStreamDeserializer` (`smithy.schema`): this SDK's names for the serializer and deserializer that support event streams. `writeEventStream(serializer, schema, stream)` and `readEventStream(deserializer, schema)` are Smithy-Java's `ShapeSerializer.writeEventStream` and `ShapeDeserializer.readEventStream` as functions: a member on `ShapeSerializer` would name `EventStream`, which sits in a file that imports `ShapeSerializer`'s, and the default would be one no codec could override across modules (NUPP2118).
 - `EventSigningScheme` and `eventSignerOf(scheme, identity, context, seedSignature)` (`smithy.schema`): this SDK's names for Smithy-Java's `AuthScheme.eventSigner`, the scheme's event signer or the identity processor, beside `FrameProcessor`, so the scheme and the identity are typed `any`. A default on `AuthScheme` would be refused for the same reason.
 - `HeaderValue` and `AwsEventFrame` (`frame.nupp`): Smithy-Java's `AwsEventFrame` over the event stream library's `Message` and `HeaderValue`; a header's `type` names one of the format's ten wire types.
-- `AwsFrameEncoder` and `AwsFrameDecoder` (`codec.nupp`): Smithy-Java's.
-- `AwsEventEncoderFactory` and `AwsEventDecoderFactory` with their `forInputStream` and `forOutputStream`, and `InitialEventType` (`events.nupp`): Smithy-Java's. The shape encoder and decoder they make stay internal, as Smithy-Java keeps `AwsEventShapeEncoder` and `AwsEventShapeDecoder` package-private.
+- `AwsFrameEncoder` and `AwsFrameDecoder` (`codec.nupp`): Smithy-Java's; `AwsFrameDecoder(frameProcessor)` applies the processor to each decoded frame, as Smithy-Java's constructor does.
+- `AwsEventEncoderFactory` and `AwsEventDecoderFactory` with their `forInputStream` and `forOutputStream`, and `InitialEventType` (`events.nupp`): Smithy-Java's, with its parameters. The encoder factories take `emitEmptyPayload`, Smithy-Java's five-parameter overload, as one function since Nupp has no overloads; a caller passes false for the four-parameter form. The decoder factories take the `frameProcessor` their frame decoder applies. The shape encoder and decoder they make stay internal, as Smithy-Java keeps `AwsEventShapeEncoder` and `AwsEventShapeDecoder` package-private.
 - `canReplay(transfer)`, `ChecksummedChunks` and `chunkedChecksumBody(chunks, algorithm, size)` (`smithy.http`): S3.1 and S3.2, this SDK's names. `canReplay` reads the attempt's `TransferState`.
 
 ## Contracts
@@ -90,7 +90,13 @@ The stubs give every signature; this section says what they can't.
 | A modeled error of the stream's union | `:message-type` `exception`, `:exception-type` its member name |
 | Any other failure | `:message-type` `error`, `:error-code` and `:error-message`, which the decoder reads as an `EventStreamingException` |
 | The initial request of an input stream | `:event-type` `initial-request` |
-| A frame with an `:event-type` the union lacks | decoded as no event, as Smithy-Java skips an unknown event |
+| A frame with an `:event-type` the union lacks | fails with `Unsupported event type: <type>`, as Smithy-Java's `AwsEventShapeDecoder` |
+| A frame with an `:exception-type` the union lacks | fails with `Unsupported exception type: <type>` |
+| A frame with no `:message-type` header | fails with `expected headers to have ':message-type' header` |
+| A frame whose `:message-type` is not `event`, `exception` or `error` | fails with `Unknown message type: <type>` |
+| An event with no payload members, `emitEmptyPayload` false | no payload and no `:content-type`, as a REST protocol sends |
+| The same, `emitEmptyPayload` true | the codec's bytes of the empty struct, `{}` for JSON, and its `:content-type`, as an RPC protocol sends |
+| A decoder factory with a frame processor, and two frames | each decoded frame passes through the processor before the event decoder |
 
 ### D4: Replay
 | Input | Expected |

@@ -7,8 +7,8 @@ module smithy.client.client
 const schema = require("smithy.schema")
 const http = require("smithy.http")
 const {type ClientPlugin} = require("smithy.client.plugin")
-const {type RequestOverrideConfig} = require("smithy.client.interceptor")
-const {type ClientConfig, type SdkError} = require("smithy.client.pipeline")
+const {type ClientConfig, type SdkError, type ClientInterceptor, type RequestOverrideConfig} = require("smithy.client.pipeline")
+const {type RetryStrategy} = require("smithy.retry")
 
 --- The transport a client sends through: an HTTP transport, so a pipeline
 --- pairs only an HTTP protocol with an HTTP transport.
@@ -19,11 +19,11 @@ export type ClientTransport = http.HttpTransport
 export record Client
     @private config: ClientConfig
     @private plugins: {ClientPlugin}
+    @private interceptors: {ClientInterceptor}
+    @private retryStrategy: RetryStrategy
 
     --- Builds the client of config, applying plugins in order over it, as
-    --- Smithy-Java's Client.Builder.build. The stub borrows config: a stub
-    --- body can't consume an owner (NUPP2603), so the task that builds it
-    --- makes it take config and return the client as the transport's owner.
+    --- Smithy-Java's Client.Builder.build.
     --- @raises string "unimplemented"
     constructor(self, config: ClientConfig, plugins: {ClientPlugin}?)
         error("unimplemented")
