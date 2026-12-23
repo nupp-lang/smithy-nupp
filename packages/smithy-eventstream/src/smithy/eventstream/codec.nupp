@@ -8,6 +8,7 @@ module smithy.eventstream.codec
 
 const {type FrameEncoder, type FrameDecoder} = require("smithy.schema")
 const {type AwsEventFrame} = require("smithy.eventstream.frame")
+const {type BodyError} = require("smithy.http")
 
 --- The largest message the decoder reads, 16 MiB, as the format allows.
 export const MAX_MESSAGE_BYTES: integer = 16 * 1024 * 1024

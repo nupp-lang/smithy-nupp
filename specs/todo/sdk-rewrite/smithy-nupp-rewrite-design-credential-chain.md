@@ -128,7 +128,7 @@ The process source registers terminally: once a profile names `credential_proces
 A chain is built once per client or shared by clients, and `close` closes each resolver once, even when two names share one. A failed construction closes the resolvers it made. No resolver keeps the setup. A non-recoverable failure passes through the cache to the caller with no backoff; a recoverable one is an `IdentityResult` error.
 
 ## Integration
-- `smithy-nupp-rewrite-design-core-client` gives each client a default `IdentityChain` per identity type its schemes need, closes it with the client, and lets a configured resolver replace it.
+- `smithy-nupp-rewrite-design-aws-shared` gives each AWS client a default `IdentityChain` per identity type its schemes need, as a plugin, since `smithy.client` doesn't import this package; `smithy-nupp-rewrite-design-core-client` lets a resolver the client sets replace it.
 - `smithy-nupp-rewrite-build-credential-sources` registers its sources through `ChainIdentityProvider`, each in its slot, with its feature IDs.
 - `smithy-nupp-rewrite-build-sigv4` signs with `AwsCredentialsIdentity` from this package.
 - `smithy-nupp-rewrite-contracts-identity-cache` passes `NonRecoverableIdentityException` on from `CachingIdentityResolver` with no backoff, as Open items 1 says.

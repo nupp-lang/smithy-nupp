@@ -1,0 +1,49 @@
+--[[
+smithy.client.client: the client every generated and dynamic client is, as
+Smithy-Java's Client and RequestOverrideConfig.
+]]
+module smithy.client.client
+
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const {type AuthScheme, type IdentityResolver} = require("smithy.auth")
+const {type RetryStrategy} = require("smithy.retry")
+const {type ClientPlugin} = require("smithy.client.plugin")
+const {type ClientInterceptor} = require("smithy.client.interceptor")
+const {type ClientConfig, type SdkError} = require("smithy.client.pipeline")
+
+--- The transport a client sends through: an HTTP transport, so a pipeline
+--- pairs only an HTTP protocol with an HTTP transport, as D5 of the core
+--- client design says.
+export type ClientTransport = http.HttpTransport
+
+--- One call's settings over the client's, as Smithy-Java's
+--- RequestOverrideConfig. nil keeps the client's.
+export record RequestOverrideConfig
+    @readonly interceptors: {ClientInterceptor} = {}
+    @readonly identityResolvers: {IdentityResolver}? = nil
+    @readonly supportedAuthSchemes: {AuthScheme}? = nil
+    @readonly retryStrategy: RetryStrategy? = nil
+    @readonly context: schema.Context? = nil
+end
+
+--- A client, as Smithy-Java's Client: built from its config and plugins,
+--- it owns one pipeline and closes it once.
+export record Client
+    @private config: ClientConfig
+    @private plugins: {ClientPlugin}
+
+    --- Runs one call of operation with input, applying override over the
+    --- client's settings, as Smithy-Java's Client.call. Returns the output
+    --- value or the call's SdkError.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-client-config" until that task lands.
+    function call(self, operation: schema.ApiOperation, input: schema.SerializableShape, override: RequestOverrideConfig?): (any?, SdkError?)
+        error("unimplemented: smithy-nupp-rewrite-client-config")
+    end
+
+    --- Closes the client's pipeline and transport, once.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-client-config" until that task lands.
+    function close(self): nil
+        error("unimplemented: smithy-nupp-rewrite-client-config")
+    end
+end

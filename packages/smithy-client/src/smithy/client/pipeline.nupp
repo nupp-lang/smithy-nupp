@@ -14,6 +14,7 @@ const {type ClientProtocol, type ProtocolFailure} = require("smithy.client.proto
 const {type AuthScheme, type IdentityResolver, type Identity} = require("smithy.auth")
 const {selectAuth} = require("smithy.client.auth")
 const {type Context} = require("smithy.schema")
+const {type RetryInfo, type RetrySafety} = require("smithy.retry")
 
 --- What failed, as one of the pipeline's phases. "modeled" is a modeled
 --- error the operation declares; "service" is any other non-success
@@ -24,7 +25,7 @@ export type SdkErrorCategory = "serialization" | "endpoint" | "auth" | "identity
 --- CallException and ModeledException. It holds no body, header,
 --- credential, signature or full URL: reason is a fixed text, and value
 --- and document are the modeled error the response held.
-export record SdkError
+export record SdkError is RetryInfo
     @readonly category: SdkErrorCategory
     @readonly reason: string
     @readonly operation: string
@@ -34,6 +35,26 @@ export record SdkError
     @readonly schema: schema.Schema? = nil
     @readonly value: any? = nil
     @readonly document: schema.Document? = nil
+
+    --- Returns whether a retry is safe, as Smithy-Java's CallException:
+    --- a modeled error by its retryable trait, a transient status or a
+    --- transport failure before any byte was sent.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-client-attempt-loop" until that task lands.
+    function isRetrySafe(self): RetrySafety
+        error("unimplemented: smithy-nupp-rewrite-client-attempt-loop")
+    end
+
+    --- Returns whether the failure is a throttle.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-client-attempt-loop" until that task lands.
+    function isThrottle(self): boolean
+        error("unimplemented: smithy-nupp-rewrite-client-attempt-loop")
+    end
+
+    --- Returns the delay the service asked for, in milliseconds, or nil.
+    --- @raises string "unimplemented: smithy-nupp-rewrite-client-attempt-loop" until that task lands.
+    function retryAfterMs(self): integer?
+        error("unimplemented: smithy-nupp-rewrite-client-attempt-loop")
+    end
 end
 
 -- The cleanup of an owned transport: closes it. It is module-private so

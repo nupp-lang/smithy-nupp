@@ -1,8 +1,9 @@
 --[[
-smithy.client: the client runtime. So far it holds the protocol contracts
-of smithy-java's client-core (smithy.client.protocol) and client-http
-(smithy.client.http). It imports smithy.model, smithy.schema, smithy.http,
-smithy.auth and smithy.endpoints, never smithy.binding, smithy.dynamic or
+smithy.client: the client runtime, after smithy-java's client-core and
+client-http: the client, its settings, plugins and interceptors, the one
+pipeline, the protocol contracts and the plugins the core ships. It imports
+smithy.model, smithy.schema, smithy.http, smithy.auth, smithy.endpoints,
+smithy.retry and smithy.telemetry, never smithy.binding, smithy.dynamic or
 smithy.aws.
 ]]
 module smithy.client
@@ -10,6 +11,11 @@ module smithy.client
 const protocol = require("smithy.client.protocol")
 const http = require("smithy.client.http")
 const pipeline = require("smithy.client.pipeline")
+const client = require("smithy.client.client")
+const plugin = require("smithy.client.plugin")
+const interceptor = require("smithy.client.interceptor")
+const keys = require("smithy.client.keys")
+const plugins = require("smithy.client.plugins")
 
 export type ClientProtocol = protocol.ClientProtocol
 export type ProtocolError = protocol.ProtocolError
@@ -37,3 +43,37 @@ export type ClientCall = pipeline.ClientCall
 export const ClientCall = pipeline.ClientCall
 export type ClientPipeline = pipeline.ClientPipeline
 export const ClientPipeline = pipeline.ClientPipeline
+
+export type ClientTransport = client.ClientTransport
+export type RequestOverrideConfig = client.RequestOverrideConfig
+export const RequestOverrideConfig = client.RequestOverrideConfig
+export type Client = client.Client
+export const Client = client.Client
+export type ConfigSource = plugin.ConfigSource
+export type ConfigValue = plugin.ConfigValue
+export const ConfigValue = plugin.ConfigValue
+export type ClientSettings = plugin.ClientSettings
+export type ClientPluginPhase = plugin.ClientPluginPhase
+export const CLIENT_PLUGIN_PHASES = plugin.CLIENT_PLUGIN_PHASES
+export type ClientPlugin = plugin.ClientPlugin
+export const orderPlugins = plugin.orderPlugins
+export type InputHook = interceptor.InputHook
+export type RequestHook = interceptor.RequestHook
+export type ResponseHook = interceptor.ResponseHook
+export type OutputHook = interceptor.OutputHook
+export type ClientInterceptor = interceptor.ClientInterceptor
+export const ClientInterceptor = interceptor.ClientInterceptor
+export const chainInterceptors = interceptor.chainInterceptors
+export const CallContext = keys.CallContext
+export const ClientContext = keys.ClientContext
+export type MetricsRecorder = plugins.MetricsRecorder
+export type EndpointRulesPlugin = plugins.EndpointRulesPlugin
+export const EndpointRulesPlugin = plugins.EndpointRulesPlugin
+export type HttpChecksumPlugin = plugins.HttpChecksumPlugin
+export const HttpChecksumPlugin = plugins.HttpChecksumPlugin
+export type RequestCompressionPlugin = plugins.RequestCompressionPlugin
+export const RequestCompressionPlugin = plugins.RequestCompressionPlugin
+export type ApplyModelRetryInfoPlugin = plugins.ApplyModelRetryInfoPlugin
+export const ApplyModelRetryInfoPlugin = plugins.ApplyModelRetryInfoPlugin
+export type OperationMetricsPlugin = plugins.OperationMetricsPlugin
+export const OperationMetricsPlugin = plugins.OperationMetricsPlugin

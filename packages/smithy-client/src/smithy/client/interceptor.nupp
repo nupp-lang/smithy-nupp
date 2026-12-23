@@ -1,0 +1,80 @@
+--[[
+smithy.client.interceptor: the interceptor hooks of a call, as Smithy-Java's
+ClientInterceptor and its hook records. An interface default can't be
+overridden across modules at the pinned compiler, so an interceptor is a
+record of optional hook functions: it sets only the hooks it needs.
+]]
+module smithy.client.interceptor
+
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const {type Context} = require("smithy.schema")
+
+--- The input of a call, as Smithy-Java's InputHook.
+export record InputHook
+    @readonly operation: schema.ApiOperation
+    @readonly context: Context
+    @readonly input: schema.SerializableShape
+end
+
+--- The input and the request of an attempt, as Smithy-Java's RequestHook.
+export record RequestHook
+    @readonly operation: schema.ApiOperation
+    @readonly context: Context
+    @readonly input: schema.SerializableShape
+    @readonly request: http.HttpRequest
+end
+
+--- The request and the response of an attempt, as Smithy-Java's ResponseHook.
+export record ResponseHook
+    @readonly operation: schema.ApiOperation
+    @readonly context: Context
+    @readonly input: schema.SerializableShape
+    @readonly request: http.HttpRequest
+    @readonly response: http.HttpResponse?
+end
+
+--- The output of an attempt or the call, as Smithy-Java's OutputHook, with
+--- the failure in place of an output.
+export record OutputHook
+    @readonly operation: schema.ApiOperation
+    @readonly context: Context
+    @readonly input: schema.SerializableShape
+    @readonly request: http.HttpRequest?
+    @readonly response: http.HttpResponse?
+    @readonly output: any = nil
+    @readonly failure: any = nil
+end
+
+--- A call's interceptor, as Smithy-Java's ClientInterceptor: each field is
+--- one of its twenty hooks, nil when the interceptor doesn't use it. A read
+--- hook sees its phase's value; a modify hook returns the value to use.
+export record ClientInterceptor
+    @readonly modifyBeforeCall: (function(hook: InputHook): nil)? = nil
+    @readonly readBeforeExecution: (function(hook: InputHook): nil)? = nil
+    @readonly modifyBeforeSerialization: (function(hook: InputHook): schema.SerializableShape)? = nil
+    @readonly readBeforeSerialization: (function(hook: InputHook): nil)? = nil
+    @readonly readAfterSerialization: (function(hook: RequestHook): nil)? = nil
+    @readonly modifyBeforeRetryLoop: (function(hook: RequestHook): http.HttpRequest)? = nil
+    @readonly readBeforeAttempt: (function(hook: RequestHook): nil)? = nil
+    @readonly modifyBeforeSigning: (function(hook: RequestHook): http.HttpRequest)? = nil
+    @readonly readBeforeSigning: (function(hook: RequestHook): nil)? = nil
+    @readonly readAfterSigning: (function(hook: RequestHook): nil)? = nil
+    @readonly modifyBeforeTransmit: (function(hook: RequestHook): http.HttpRequest)? = nil
+    @readonly readBeforeTransmit: (function(hook: RequestHook): nil)? = nil
+    @readonly readAfterTransmit: (function(hook: ResponseHook): nil)? = nil
+    @readonly modifyBeforeDeserialization: (function(hook: ResponseHook): http.HttpResponse)? = nil
+    @readonly readBeforeDeserialization: (function(hook: ResponseHook): nil)? = nil
+    @readonly readAfterDeserialization: (function(hook: OutputHook): nil)? = nil
+    @readonly modifyBeforeAttemptCompletion: (function(hook: OutputHook): any)? = nil
+    @readonly readAfterAttempt: (function(hook: OutputHook): nil)? = nil
+    @readonly modifyBeforeCompletion: (function(hook: OutputHook): any)? = nil
+    @readonly readAfterExecution: (function(hook: OutputHook): nil)? = nil
+end
+
+--- Returns one interceptor that runs each of interceptors' hooks in order,
+--- as Smithy-Java's ClientInterceptor.chain.
+--- @raises string "unimplemented: smithy-nupp-rewrite-client-attempt-loop" until that task lands.
+export function chainInterceptors(interceptors: {ClientInterceptor}): ClientInterceptor
+    error("unimplemented: smithy-nupp-rewrite-client-attempt-loop")
+end

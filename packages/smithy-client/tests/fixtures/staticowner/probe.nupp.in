@@ -1,0 +1,26 @@
+-- The probe of D3: a static function that returns a pipeline as an owner
+-- whose cleanup is its close method, the form Smithy-Java's ClientPipeline.of
+-- would take. clienttest/staticOwnerProbe compiles it with the pinned compiler.
+const http = require("smithy.http")
+const {type ClientProtocol} = require("smithy.client")
+
+local function closeTransport(takes transport: http.HttpTransport): nil
+    transport:close()
+    return nil
+end
+
+local record Pipeline
+    @private protocol: ClientProtocol
+    @private transport: affine(http.HttpTransport, closeTransport)
+
+    function close(takes self): nil
+        closeTransport(self.transport)
+        return nil
+    end
+
+    function of(protocol: ClientProtocol, takes transport: http.HttpTransport): affine(Pipeline, Pipeline.close)
+        return Pipeline(protocol = protocol, transport = transport)
+    end
+end
+
+return Pipeline

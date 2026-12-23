@@ -1,0 +1,40 @@
+local test = require("assert")
+local suite = {}
+
+local function quote(text: string): string
+    return "'" .. text:gsub("'", "'\\''") .. "'"
+end
+
+-- The probe of the architecture's D3: whether a static function may return
+-- the pipeline as an owner whose cleanup is its close method, the form
+-- Smithy-Java's ClientPipeline.of would take. The pinned compiler refuses it
+-- with NUPP2131, so the pipeline keeps its constructor; when this test fails,
+-- the compiler accepts the form and D3 is due for review.
+function suite.staticOwnerProbe(): nil
+    const source = io.open("tests/fixtures/staticowner/probe.nupp.in", "rb")
+    if source == nil then
+        error("cannot read the probe fixture")
+    end
+    const text = source:read("*a") ?? ""
+    source:close()
+    -- build/ is the package's ignored output folder; it may exist already.
+    os.mkdir("build")
+    const copy = io.open("build/staticownerprobe.nupp", "wb")
+    if copy == nil then
+        error("cannot write the probe copy")
+    end
+    copy:write(text)
+    copy:close()
+    const home = os.getenv("NUPP_HOME") as string
+    -- process-boundary: the probe is a compile, which only the compiler's own command runs.
+    const child = io.popen(`${quote(home .. "/bin/nupp")} check build/staticownerprobe.nupp 2>&1`, "r")
+    if child == nil then
+        error("cannot start the compiler")
+    end
+    const output = child:read("*a") ?? ""
+    const ok = child:close()
+    test.eq(ok, nil)
+    test.contains(output, "NUPP2131")
+end
+
+return suite

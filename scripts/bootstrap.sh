@@ -32,10 +32,10 @@ src_roots() {
         smithy-endpoints) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src" ;;
         smithy-codec) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src" ;;
         smithy-eventstream) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-codec/src" ;;
-        smithy-client) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-auth/src ../smithy-endpoints/src ../smithy-codec/src" ;;
+        smithy-client) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-retry/src ../smithy-telemetry/src ../smithy-auth/src ../smithy-endpoints/src ../smithy-codec/src" ;;
         smithy-binding) echo "$(src_roots smithy-client) ../smithy-client/src" ;;
         smithy-dynamic) echo "$(src_roots smithy-client) ../smithy-client/src" ;;
-        smithy-aws) echo "$(src_roots smithy-client) ../smithy-retry/src ../smithy-credentials/src ../smithy-binding/src ../smithy-client/src" ;;
+        smithy-aws) echo "$(src_roots smithy-client) ../smithy-credentials/src ../smithy-binding/src ../smithy-client/src" ;;
         smithy-codegen) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src ../smithy-endpoints/src" ;;
         smithy-conformance) echo "../smithy-model/src ../smithy-schema/src ../smithy-http/src" ;;
         *) echo "" ;;
@@ -49,13 +49,13 @@ test_roots() {
         smithy-dynamic) echo "../smithy-client/tests/helpers" ;;
         smithy-transport) echo "tests/helpers" ;;
         smithy-aws) echo "../smithy-transport/src ../smithy-transport/tests/helpers" ;;
-        smithy-codegen) echo "../smithy-auth/src ../smithy-codec/src ../smithy-binding/src ../smithy-client/src ../smithy-retry/src ../smithy-credentials/src ../smithy-aws/src" ;;
-        smithy-conformance) echo "tests/helpers ../smithy-auth/src ../smithy-endpoints/src ../smithy-codec/src ../smithy-client/src ../smithy-binding/src ../smithy-retry/src ../smithy-credentials/src ../smithy-aws/src ../smithy-dynamic/src" ;;
+        smithy-codegen) echo "../smithy-auth/src ../smithy-codec/src ../smithy-binding/src ../smithy-retry/src ../smithy-telemetry/src ../smithy-client/src ../smithy-credentials/src ../smithy-aws/src" ;;
+        smithy-conformance) echo "tests/helpers ../smithy-auth/src ../smithy-endpoints/src ../smithy-codec/src ../smithy-retry/src ../smithy-telemetry/src ../smithy-client/src ../smithy-binding/src ../smithy-credentials/src ../smithy-aws/src ../smithy-dynamic/src" ;;
         *) echo "" ;;
     esac
 }
 
-SLICE_ROOTS="build/generated/slice ../../packages/smithy-model/src ../../packages/smithy-schema/src ../../packages/smithy-http/src ../../packages/smithy-auth/src ../../packages/smithy-codec/src ../../packages/smithy-endpoints/src ../../packages/smithy-client/src ../../packages/smithy-binding/src ../../packages/smithy-retry/src ../../packages/smithy-credentials/src ../../packages/smithy-aws/src ../../packages/smithy-dynamic/src ../../packages/smithy-client/tests/helpers"
+SLICE_ROOTS="build/generated/slice ../../packages/smithy-model/src ../../packages/smithy-schema/src ../../packages/smithy-http/src ../../packages/smithy-auth/src ../../packages/smithy-codec/src ../../packages/smithy-endpoints/src ../../packages/smithy-retry/src ../../packages/smithy-telemetry/src ../../packages/smithy-client/src ../../packages/smithy-binding/src ../../packages/smithy-credentials/src ../../packages/smithy-aws/src ../../packages/smithy-dynamic/src ../../packages/smithy-client/tests/helpers"
 
 # Renders its arguments as a Lua string list body: "a", "b".
 lua_list() {
