@@ -1,0 +1,42 @@
+--[[
+smithy.http.streaming: the data stream rules of a call: when an attempt may
+resend its request body, and the validation of a streaming response
+checksum that ResponseChecksumPolicy.validate returns unvalidated.
+]]
+module smithy.http.streaming
+
+const {type TransferState} = require("smithy.http.transfer")
+const {type StreamBody} = require("smithy.http.body")
+const {type ChecksumAlgorithm} = require("smithy.http.checksum")
+
+--- Returns whether an attempt may resend its request body: the body is
+--- replayable, or no byte of it was sent.
+export function canReplay(transfer: TransferState): boolean
+    return transfer.bodyReplayable or not transfer.bodyTransmissionStarted
+end
+
+--- The chunks of a response whose chunks carry checksums: each call returns
+--- the next chunk's bytes and its expected checksum, base64, or nil at the
+--- end.
+export interface ChecksummedChunks
+    nextChunk: function(self: ChecksummedChunks): (string?, string?)
+    close: function(self: ChecksummedChunks): nil
+end
+
+--- Returns a stream body that checks each chunk of chunks with algorithm
+--- before handing on any of its bytes, holding at most one chunk; a
+--- mismatch fails the read with a BodyError and delivers none of that
+--- chunk.
+--- @raises string "unimplemented: smithy-nupp-rewrite-streaming-replay-checksums" until that task lands.
+export function chunkedChecksumBody(chunks: ChecksummedChunks, algorithm: ChecksumAlgorithm, size: integer): StreamBody
+    error("unimplemented: smithy-nupp-rewrite-streaming-replay-checksums")
+end
+
+--- Returns a stream body over body that checksums as it is read and fails
+--- the read that reaches the end with a BodyError when the whole-body
+--- checksum isn't expected, base64. Its bytes reach the caller before the
+--- check, as Open items 1 of the streaming design says.
+--- @raises string "unimplemented: smithy-nupp-rewrite-streaming-replay-checksums" until that task lands.
+export function streamChecksumBody(body: StreamBody, algorithm: ChecksumAlgorithm, expected: string): StreamBody
+    error("unimplemented: smithy-nupp-rewrite-streaming-replay-checksums")
+end
