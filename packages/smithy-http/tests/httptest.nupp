@@ -303,10 +303,20 @@ end
 -- D6: a bounded response body is validated whole, in memory, before any of
 -- it reaches the caller.
 function suite.responseChecksum(): nil
-    const both = http.ResponseChecksumPolicy(when = "supported", algorithms = {"crc32", "crc64nvme"} as {http.ChecksumAlgorithm})
-    const d: {integer} = {0}
-    const twoHeaders = response({{"x-amz-checksum-crc32", "a"}, {"x-amz-checksum-crc64nvme", "b"}}, http.ByteBody("x"), d)
-    test.eq(both:select(twoHeaders, true), "crc64nvme")
+    -- Each faster algorithm wins over every slower one, whatever the
+    -- header order.
+    const order: {http.ChecksumAlgorithm} = {"crc64nvme", "crc32c", "crc32", "sha1", "sha256"} as {http.ChecksumAlgorithm}
+    const every = http.ResponseChecksumPolicy(when = "supported", algorithms = order)
+    for fast = 1, #order do
+        for slow = fast + 1, #order do
+            const fastHeader = http.checksumHeader(order[fast])
+            const slowHeader = http.checksumHeader(order[slow])
+            const forward = response({{fastHeader, "a"}, {slowHeader, "b"}}, http.ByteBody("x"), {0})
+            const backward = response({{slowHeader, "b"}, {fastHeader, "a"}}, http.ByteBody("x"), {0})
+            test.eq(every:select(forward, true), order[fast], `${order[fast]} over ${order[slow]}`)
+            test.eq(every:select(backward, true), order[fast], `${order[fast]} over ${order[slow]}, reversed`)
+        end
+    end
 
     for _, algorithm in ipairs({"crc32", "sha256"} as {http.ChecksumAlgorithm}) do
         const policy = http.ResponseChecksumPolicy(when = "supported", algorithms = {algorithm} as {http.ChecksumAlgorithm})
@@ -349,9 +359,9 @@ function suite.responseChecksum(): nil
     end
 
     const crc = http.ResponseChecksumPolicy(when = "supported", algorithms = {"crc32"} as {http.ChecksumAlgorithm})
-    const sha = http.ResponseChecksumPolicy(when = "supported", algorithms = {"crc32"} as {http.ChecksumAlgorithm})
     const onlySha = response({{"x-amz-checksum-sha256", "x"}}, http.ByteBody("x"), {0})
-    test.eq(sha:select(onlySha, true), nil)
+    test.eq(crc:select(onlySha, true), nil)
+    test.eq(select(2, crc:validate(onlySha, true, MIB)), nil)
 
     const overReads: {integer} = {0}
     const over = response({{"x-amz-checksum-crc32", "x"}}, http.StreamBody(pattern(12, overReads), 12, nil), {0})
@@ -373,6 +383,14 @@ function suite.responseChecksum(): nil
     test.eq(shortProblem?.kind, "LengthMismatch")
     test.eq(shortDisposed[1], 1)
 
+    const longDisposed: {integer} = {0}
+    const long = response({{"x-amz-checksum-crc32", "x"}}, http.StreamBody(io.Reader.of("abcdef"), 5, nil), longDisposed)
+    const longResponse, longAlgorithm, longProblem = crc:validate(long, true, MIB)
+    test.eq(longResponse, nil)
+    test.eq(longAlgorithm, nil)
+    test.eq(longProblem?.kind, "LengthMismatch")
+    test.eq(longDisposed[1], 1)
+
     const failedDisposed: {integer} = {0}
     const failing = Pattern(remaining = 5, piece = BLOCK, reads = {0}, failWith = "reset")
     const failed = response({{"x-amz-checksum-crc32", "x"}}, http.StreamBody(failing, 5, nil), failedDisposed)
@@ -383,23 +401,23 @@ function suite.responseChecksum(): nil
     test.eq(failedProblem?.cause, "reset")
     test.eq(failedDisposed[1], 1)
 
-    -- A cancel of the caller's task scope while the body is read.
-    const scope = coroutine.scope()
+    -- A cancel of the caller's task scope while the body is read, in the
+    -- repository's cancel pattern.
     const cancelDisposed: {integer} = {0}
     local cancelProblem: http.BodyError? = nil
-    scope:spawn(|| -> do
-        const stopping = Pattern(remaining = 5, piece = BLOCK, reads = {0}, onRead = function(): nil
-            scope:cancel("caller stopped")
-            return nil
+    coroutine.run(function(borrows scope: coroutine.Scope): nil
+        scope:spawn(|| -> do
+            const stopping = Pattern(remaining = 5, piece = BLOCK, reads = {0}, onRead = function(): nil
+                scope:cancel("the caller gave up")
+                return nil
+            end)
+            const cancelled = response({{"x-amz-checksum-crc32", "x"}}, http.StreamBody(stopping, 5, nil), cancelDisposed)
+            const cancelledResponse, cancelledAlgorithm, problem = crc:validate(cancelled, true, MIB)
+            cancelProblem = problem
+            test.eq(cancelledResponse, nil)
+            test.eq(cancelledAlgorithm, nil)
         end)
-        const cancelled = response({{"x-amz-checksum-crc32", "x"}}, http.StreamBody(stopping, 5, nil), cancelDisposed)
-        const cancelledResponse, cancelledAlgorithm, problem = crc:validate(cancelled, true, MIB)
-        test.eq(cancelledResponse, nil)
-        test.eq(cancelledAlgorithm, nil)
-        cancelProblem = problem
-        return nil
     end)
-    scope:close()
     test.eq(cancelProblem?.kind, "Cancelled")
     test.eq(cancelDisposed[1], 1)
 
@@ -429,6 +447,13 @@ function suite.responseChecksum(): nil
     const zero = response({{"x-amz-checksum-crc32", "x"}}, http.StreamBody(pattern(1, zeroReads), 1, nil), {0})
     test.eq(rawequal(crc:validate(zero, true, 0), zero), true)
     test.eq(zeroReads[1], 0)
+    -- At limit 0 a zero-length stream comes back unchanged and unread too.
+    const emptyReads: {integer} = {0}
+    const emptyStream = response({{"x-amz-checksum-crc32", "AAAAAA=="}}, http.StreamBody(pattern(0, emptyReads), 0, nil), {0})
+    const emptyKept, emptyAlgorithm = crc:validate(emptyStream, true, 0)
+    test.eq(rawequal(emptyKept, emptyStream), true)
+    test.eq(emptyAlgorithm, nil)
+    test.eq(emptyReads[1], 0)
     const zeroBytes = response({{"x-amz-checksum-crc32", "i9aeUg=="}}, http.ByteBody("Hello world"), {0})
     test.eq(select(2, crc:validate(zeroBytes, true, 0)), "crc32")
 
@@ -476,17 +501,20 @@ function suite.requestCompression(): nil
     const below = request(http.ByteBody(exact:sub(2)))
     test.eq(rawequal(policy:apply(below, {"gzip"}, gzip), below), true)
 
-    const unknown = policy:apply(request(http.StreamBody(io.Reader.of(text), nil, nil)), {"gzip"}, gzip) as http.HttpRequest
+    -- A content-length the caller set is removed for a result of unknown
+    -- length and replaced for one of known length.
+    const unknown = policy:apply(request(http.StreamBody(io.Reader.of(text), nil, nil), {{"content-length", tostring(#text)}}), {"gzip"}, gzip) as http.HttpRequest
     test.eq(unknown.body is http.StreamBody, true)
     test.eq((unknown.body as http.StreamBody):length(), -1)
     test.eq(unknown.headers:firstValue("content-encoding"), "gzip")
     test.eq(unknown.headers:hasHeader("content-length"), false)
     test.eq(gunzip(readAll(unknown.body) as string), text)
 
-    const known = policy:apply(request(http.StreamBody(io.Reader.of(text), #text, nil)), {"gzip"}, gzip) as http.HttpRequest
+    const known = policy:apply(request(http.StreamBody(io.Reader.of(text), #text, nil), {{"content-length", tostring(#text)}}), {"gzip"}, gzip) as http.HttpRequest
     test.eq(known.body is http.ByteBody, true)
     test.eq(gunzip((known.body as http.ByteBody).bytes as string), text)
-    test.eq(known.headers:firstValue("content-length"), tostring((known.body as http.ByteBody):length()))
+    test.eq(table.concat(known.headers:allValues("content-length"), ","), tostring((known.body as http.ByteBody):length()))
+    test.ne(known.headers:firstValue("content-length"), tostring(#text))
 
     const small = request(http.StreamBody(io.Reader.of(string.rep("y", KIB)), KIB, nil))
     test.eq(rawequal(policy:apply(small, {"gzip"}, gzip), small), true)

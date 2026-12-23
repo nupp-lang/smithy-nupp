@@ -6,14 +6,198 @@ framed body as it sends any other body.
 ]]
 module smithy.http.awschunked
 
-const {type BodyError} = require("smithy.http.body")
-const checksum = require("smithy.http.checksum")
-const {type ChecksumAlgorithm} = require("smithy.http.checksum")
+const {BodyError, ByteBody, StreamBody} = require("smithy.http.body")
+const {type BodyError, type ByteBody, type StreamBody, type EmptyBody} = require("smithy.http.body")
+const {type HttpHeaders} = require("smithy.http.headers")
+const {HttpRequest} = require("smithy.http.request")
 const {type HttpRequest} = require("smithy.http.request")
+const {ChecksumStream, headerName} = require("smithy.http.checksumstream")
+const {type ChecksumAlgorithm, type ChecksumStream} = require("smithy.http.checksumstream")
 
 --- The chunk size used for a stream body when a caller names none: 64 KiB
 --- of decoded bytes.
 export const DEFAULT_CHUNK_SIZE: integer = 65536
+
+-- The base64 length of each algorithm's value.
+const VALUE_LENGTH: {[string]: integer} = {crc32 = 8, crc32c = 8, crc64nvme = 12, sha1 = 28, sha256 = 44}
+
+-- The decoded bytes of a byte or empty body.
+local function bodyText(body: ByteBody | EmptyBody): string
+    if body is ByteBody then
+        const held = body.bytes
+        return type(held) == "string" and held as string or (held as bytes.SharedBytes):tostring()
+    end
+    return ""
+end
+
+-- The framed size of one chunk of n decoded bytes.
+local function chunkLength(n: integer): integer
+    return #string.format("%x", n) + 2 + n + 2
+end
+
+-- The framed size of decoded bytes in chunks of size, with the terminating
+-- chunk and algorithm's trailer.
+local function framedLength(decoded: integer, size: integer, algorithm: ChecksumAlgorithm): integer
+    local total: integer = 0
+    if decoded == 0 then
+        total = chunkLength(0)
+    else
+        total = (decoded // size) * chunkLength(size)
+        const rest = decoded % size
+        if rest > 0 then
+            total += chunkLength(rest)
+        end
+    end
+    return total + 3 + #headerName(algorithm) + 1 + (VALUE_LENGTH[algorithm] as integer) + 2 + 2
+end
+
+-- The terminating chunk and the trailer, as AwsChunkedDataStream writes them.
+local function trailer(algorithm: ChecksumAlgorithm, value: string): string
+    return `0\r\n${headerName(algorithm)}:${value}\r\n\r\n`
+end
+
+-- Returns headers with value replacing every value of name. Callers pass
+-- names and values that are valid header text.
+local function replaced(headers: HttpHeaders, name: string, value: string): HttpHeaders
+    const next = headers:without(name):with(name, value)
+    return next as HttpHeaders
+end
+
+-- The headers of an aws-chunked request: aws-chunked appended to any
+-- content-encoding, the trailer's name, the decoded and the framed length.
+local function chunkedHeaders(headers: HttpHeaders, algorithm: ChecksumAlgorithm, decoded: integer, framed: integer): HttpHeaders
+    const encoding = headers:joined("content-encoding")
+    local next = replaced(headers, "content-encoding", encoding == nil and "aws-chunked" or `${encoding}, aws-chunked`)
+    next = replaced(next, "x-amz-trailer", headerName(algorithm))
+    next = replaced(next, "x-amz-decoded-content-length", tostring(decoded))
+    return replaced(next, "content-length", tostring(framed))
+end
+
+-- A reader that frames a source of known length as aws-chunked as it is
+-- read: holds one chunk at a time and the running checksum.
+local record FramingReader is io.Reader
+    -- The owned source and checksum, released from static tracking: close
+    -- drops whichever is left, once.
+    source: any
+    sum: any
+    @readonly algorithm: ChecksumAlgorithm
+    @readonly size: integer
+    @readonly decoded: integer
+    remaining: integer
+    started: boolean
+    pending: string
+    at: integer
+    ended: boolean
+    closed: boolean
+
+    -- Reads exactly want bytes from the source, or fails naming the short
+    -- read or the source's error.
+    function take(exclusive self, want: integer): (string?, string?)
+        const parts: {string} = {}
+        local got: integer = 0
+        while got < want do
+            const piece, problem = self.source:read(want - got)
+            if piece == nil then
+                return nil, `ReadFailed: ${tostring(problem)}`
+            end
+            if #piece == 0 then
+                const read = self.decoded - self.remaining + got
+                return nil, tostring(BodyError(kind = "LengthMismatch", expected = self.decoded, actual = read))
+            end
+            parts[#parts + 1] = piece
+            got += #piece
+        end
+        return table.concat(parts), nil
+    end
+
+    -- Fills pending with the next chunk, or with the terminating chunk and
+    -- the trailer once every decoded byte is framed and the source ended.
+    function advance(exclusive self): string?
+        if self.remaining > 0 or not self.started then
+            self.started = true
+            const want: integer = math.min(self.size, self.remaining)
+            local data: string = ""
+            if want > 0 then
+                const read, problem = self:take(want)
+                if read == nil then
+                    return problem
+                end
+                data = read as string
+            end
+            self.remaining -= #data
+            self.sum:write(data)
+            self.pending = `${string.format("%x", #data)}\r\n${data}\r\n`
+            self.at = 1
+            return nil
+        end
+        const extra, problem = self.source:read(1)
+        if extra == nil then
+            return `ReadFailed: ${tostring(problem)}`
+        end
+        if #(extra as string) > 0 then
+            return tostring(BodyError(kind = "LengthMismatch", expected = self.decoded, actual = self.decoded + #(extra as string)))
+        end
+        const finished = @unsafe own.adopt<ChecksumStream>(self.sum)
+        self.sum = nil
+        const value = finished:finish()
+        self.pending = trailer(self.algorithm, value as string)
+        self.at = 1
+        self.ended = true
+        return nil
+    end
+
+    --- @raises string when count is not a positive integer
+    function read(exclusive self, count: integer): (string?, string?)
+        if math.type(count) ~= "integer" or count < 1 then
+            error("Reader:read count must be a positive integer")
+        end
+        if self.closed then
+            return nil, "the reader is closed"
+        end
+        while self.at > #self.pending do
+            if self.ended then
+                return "", nil
+            end
+            const problem = self:advance()
+            if problem ~= nil then
+                return nil, problem
+            end
+        end
+        const piece = self.pending:sub(self.at, self.at + count - 1)
+        self.at += #piece
+        return piece, nil
+    end
+
+    function readspan(exclusive self, exclusive destination: bytes.span.ByteWriteSpan): (integer?, string?)
+        const piece, problem = self:read(#destination)
+        if piece == nil then
+            return nil, problem
+        end
+        const text = piece as string
+        for index = 1, #text do
+            destination[index] = text:byte(index)
+        end
+        return #text, nil
+    end
+
+    function close(takes self): nil
+        if self.closed then
+            return nil
+        end
+        self.closed = true
+        const source = self.source
+        self.source = nil
+        if source ~= nil then
+            own.drop(@unsafe own.adopt<io.Reader>(source))
+        end
+        const sum = self.sum
+        self.sum = nil
+        if sum ~= nil then
+            own.drop(@unsafe own.adopt<ChecksumStream>(sum))
+        end
+        return nil
+    end
+end
 
 --- Returns request with its body framed as aws-chunked, as Smithy-Java's
 --- AwsChunkedDataStream writes it: each chunk is its size in lowercase hex,
@@ -39,10 +223,55 @@ export const DEFAULT_CHUNK_SIZE: integer = 65536
 --- because x-amz-decoded-content-length needs it; nil and AlreadyConsumed
 --- when the stream body's reader was already handed out; and LengthMismatch
 --- from the framed reader when the source produces more or fewer bytes than
---- its length, with no trailer written. The framing itself sits in
---- smithy.http.checksum, beside the checksum it carries, so
---- RequestChecksumPolicy.apply can use it.
+--- its length, with no trailer written.
 --- @raises string when chunkSize is less than 1
 export function frame(request: HttpRequest, algorithm: ChecksumAlgorithm, chunkSize: integer?): (HttpRequest?, BodyError?)
-    return checksum.frameAwsChunked(request, algorithm, chunkSize ?? DEFAULT_CHUNK_SIZE)
+    const size = chunkSize ?? DEFAULT_CHUNK_SIZE
+    if math.type(size) ~= "integer" or size < 1 then
+        error("aws-chunked chunkSize must be a positive integer")
+    end
+    const body = request.body
+    if body is StreamBody then
+        if not body:hasKnownLength() then
+            return nil, BodyError(kind = "UnknownLength")
+        end
+        const decoded = body:length()
+        const contentType = body.contentType
+        const source, problem = body:reader()
+        if source == nil then
+            return nil, problem
+        end
+        const framed = framedLength(decoded, size, algorithm)
+        const reader = FramingReader(
+            source = @unsafe own.release(source),
+            sum = @unsafe own.release(ChecksumStream(algorithm, nil)),
+            algorithm = algorithm,
+            size = size,
+            decoded = decoded,
+            remaining = decoded,
+            started = false,
+            pending = "",
+            at = 1,
+            ended = false,
+            closed = false
+        )
+        return HttpRequest(
+            method = request.method,
+            uri = request.uri,
+            headers = chunkedHeaders(request.headers, algorithm, decoded, framed),
+            body = StreamBody(reader, framed, contentType)
+        ), nil
+    end
+    -- A byte or empty body is one chunk, as Smithy-Java frames it.
+    const text = bodyText(body)
+    const sum = ChecksumStream(algorithm, nil)
+    sum:write(text)
+    const value = sum:finish()
+    const framed = `${string.format("%x", #text)}\r\n${text}\r\n${trailer(algorithm, value as string)}`
+    return HttpRequest(
+        method = request.method,
+        uri = request.uri,
+        headers = chunkedHeaders(request.headers, algorithm, #text, #framed),
+        body = ByteBody(framed)
+    ), nil
 end

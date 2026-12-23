@@ -1,174 +1,31 @@
 --[[
 Request and response checksums over bytes.checksum and bytes.digest, written
-as x-amz-checksum-* headers or an aws-chunked trailer, and checked before a
-bounded response body reaches the caller. The aws-chunked framing lives here,
-beside the checksum it carries, so this module and smithy.http.awschunked
-import each other in one direction only.
+as x-amz-checksum-* headers or, for a stream body, an aws-chunked trailer
+through smithy.http.awschunked, and checked before a bounded response body
+reaches the caller. ChecksumStream and the algorithm names live in
+smithy.http.checksumstream, which this module re-exports.
 ]]
 module smithy.http.checksum
 
-const {BodyError, ByteBody, StreamBody} = require("smithy.http.body")
+const checksumstream = require("smithy.http.checksumstream")
+const awschunked = require("smithy.http.awschunked")
+const {BodyError, ByteBody} = require("smithy.http.body")
 const {type BodyError, type ByteBody, type StreamBody, type EmptyBody} = require("smithy.http.body")
 const {type HttpHeaders} = require("smithy.http.headers")
-const {HttpRequest} = require("smithy.http.request")
 const {type HttpRequest} = require("smithy.http.request")
 const {HttpResponse} = require("smithy.http.response")
 const {type HttpResponse} = require("smithy.http.response")
 
---- The flexible checksum algorithms, named as Smithy httpChecksum and the
---- Nupp bytes catalogs name them. sha1 and sha256 are digests; the others are
---- CRCs.
-export type ChecksumAlgorithm = "crc32" | "crc32c" | "crc64nvme" | "sha1" | "sha256"
-
--- Bytes of the big-endian value of each CRC.
-const WIDTH: {[string]: integer} = {crc32 = 4, crc32c = 4, crc64nvme = 8}
+--- The flexible checksum algorithms, as smithy.http.checksumstream names
+--- them.
+export type ChecksumAlgorithm = checksumstream.ChecksumAlgorithm
 
 --- Returns the header that carries algorithm's checksum.
-export function headerName(algorithm: ChecksumAlgorithm): string
-    return `x-amz-checksum-${algorithm}`
-end
+export const headerName = checksumstream.headerName
 
--- Returns the width-byte big-endian encoding of a CRC value. A checksum value
--- is an integer on this runtime, or a boxed uint64 whose decimal text is read.
-local function bigendian(value: any, width: integer): string
-    local n: integer = 0
-    if math.type(value) == "integer" then
-        n = value as integer
-    else
-        for digit in tostring(value):gmatch("%d") do
-            n = n * 10 + (tonumber(digit) as integer)
-        end
-    end
-    const out: {string} = {}
-    for index = width, 1, -1 do
-        out[index] = string.char(n & 0xff)
-        n = n >> 8
-    end
-    return table.concat(out)
-end
-
--- Compares two strings in time that depends only on their lengths.
-local function constanteq(left: string, right: string): boolean
-    local diff = #left ~ #right
-    const count = math.max(#left, #right)
-    for index = 1, count do
-        diff = diff | ((left:byte(index) or 0) ~ (right:byte(index) or 0))
-    end
-    return diff == 0
-end
-
--- Whether algorithm is a digest, which bytes.digest computes, rather than a
--- CRC.
-local function isDigest(algorithm: ChecksumAlgorithm): boolean
-    return algorithm == "sha256" or algorithm == "sha1"
-end
-
--- Drops a running digest state that will not be finished.
-local function dropDigest(algorithm: ChecksumAlgorithm, state: any): nil
-    if state ~= nil and isDigest(algorithm) then
-        own.drop(@unsafe own.adopt<bytes.Digest>(state))
-    end
-    return nil
-end
-
---- A checksum writer: counts the bytes written and finishes to the base64 of
---- the big-endian CRC value or the raw digest. Every algorithm hashes as it
---- is written, in bounded memory.
-export record ChecksumStream is io.Writer
-    @readonly algorithm: ChecksumAlgorithm
-    @readonly expectedLength: integer?
-    state: any
-    written: integer
-    done: boolean
-
-    constructor(self, algorithm: ChecksumAlgorithm, expectedLength: integer?): affine(ChecksumStream, ChecksumStream.close)
-        self.algorithm = algorithm
-        self.expectedLength = expectedLength
-        -- The running digest or checksum, released from static tracking: this
-        -- stream finishes or drops it exactly once. A released digest keeps
-        -- write but not its consuming digest(), so finish adopts it back.
-        if isDigest(algorithm) then
-            self.state = @unsafe own.release(bytes.digest(algorithm):create())
-        else
-            self.state = @unsafe own.release(bytes.checksum(algorithm):create())
-        end
-        self.written = 0
-        self.done = false
-    end
-
-    function write(exclusive self, chunk: string): (boolean, string?)
-        self:absorb(chunk)
-        self.written += #chunk
-        return true, nil
-    end
-
-    function writespan(exclusive self, borrows source: bytes.span.Span<uint8>): (integer?, string?)
-        -- shortcut: copies the span into a string a byte at a time, because
-        -- the released state cannot borrow the span; pass a typed state when
-        -- spans carry large bodies.
-        const parts: {string} = {}
-        for index = 1, #source do
-            parts[index] = string.char(source[index])
-        end
-        const chunk = table.concat(parts)
-        self:absorb(chunk)
-        self.written += #chunk
-        return #chunk, nil
-    end
-
-    function absorb(self, chunk: string): nil
-        self.state:write(chunk)
-        return nil
-    end
-
-    function flush(self): (boolean, string?)
-        return true, nil
-    end
-
-    --- Returns the base64 checksum, or LengthMismatch when expectedLength is
-    --- set and a different count was written.
-    function finish(takes self): (string?, BodyError?)
-        self.done = true
-        const expected = self.expectedLength
-        if expected ~= nil and expected ~= self.written then
-            dropDigest(self.algorithm, self.state)
-            self.state = nil
-            return nil, BodyError(kind = "LengthMismatch", expected = expected, actual = self.written)
-        end
-        local raw: string = ""
-        if isDigest(self.algorithm) then
-            const digest = @unsafe own.adopt<bytes.Digest>(self.state)
-            self.state = nil
-            raw = digest:digest()
-        else
-            raw = bigendian(self.state:value(), WIDTH[self.algorithm] as integer)
-        end
-        return bytes.base64encode(raw), nil
-    end
-
-    --- Finishes and compares with an untrusted header value in constant time.
-    function matches(takes self, expected: string): boolean
-        const actual = self:finish()
-        if actual == nil then
-            return false
-        end
-        return constanteq(actual, expected)
-    end
-
-    function close(takes self): nil
-        self.done = true
-        dropDigest(self.algorithm, self.state)
-        self.state = nil
-        return nil
-    end
-end
-
--- The chunk size of a stream body when a caller names none: 64 KiB of
--- decoded bytes, awschunked.DEFAULT_CHUNK_SIZE.
-const DEFAULT_CHUNK: integer = 65536
-
--- The base64 length of each algorithm's value.
-const VALUE_LENGTH: {[string]: integer} = {crc32 = 8, crc32c = 8, crc64nvme = 12, sha1 = 28, sha256 = 44}
+--- The checksum writer of smithy.http.checksumstream.
+export type ChecksumStream = checksumstream.ChecksumStream
+export const ChecksumStream = checksumstream.ChecksumStream
 
 -- The algorithms whose x-amz-checksum-* header carries a checksum, fastest
 -- first as SEP7 orders them.
@@ -183,228 +40,11 @@ local function bodyText(body: ByteBody | EmptyBody): string
     return ""
 end
 
--- The framed size of one chunk of n decoded bytes.
-local function chunkLength(n: integer): integer
-    return #string.format("%x", n) + 2 + n + 2
-end
-
--- The framed size of decoded bytes in chunks of size, with the terminating
--- chunk and algorithm's trailer.
-local function framedLength(decoded: integer, size: integer, algorithm: ChecksumAlgorithm): integer
-    local total: integer = 0
-    if decoded == 0 then
-        total = chunkLength(0)
-    else
-        total = (decoded // size) * chunkLength(size)
-        const rest = decoded % size
-        if rest > 0 then
-            total += chunkLength(rest)
-        end
-    end
-    return total + 3 + #headerName(algorithm) + 1 + (VALUE_LENGTH[algorithm] as integer) + 2 + 2
-end
-
--- The terminating chunk and the trailer, as AwsChunkedDataStream writes them.
-local function trailer(algorithm: ChecksumAlgorithm, value: string): string
-    return `0\r\n${headerName(algorithm)}:${value}\r\n\r\n`
-end
-
 -- Returns headers with value replacing every value of name. Callers pass
 -- names and values that are valid header text.
 local function replaced(headers: HttpHeaders, name: string, value: string): HttpHeaders
     const next = headers:without(name):with(name, value)
     return next as HttpHeaders
-end
-
--- The headers of an aws-chunked request: aws-chunked appended to any
--- content-encoding, the trailer's name, the decoded and the framed length.
-local function chunkedHeaders(headers: HttpHeaders, algorithm: ChecksumAlgorithm, decoded: integer, framed: integer): HttpHeaders
-    const encoding = headers:joined("content-encoding")
-    local next = replaced(headers, "content-encoding", encoding == nil and "aws-chunked" or `${encoding}, aws-chunked`)
-    next = replaced(next, "x-amz-trailer", headerName(algorithm))
-    next = replaced(next, "x-amz-decoded-content-length", tostring(decoded))
-    return replaced(next, "content-length", tostring(framed))
-end
-
--- A reader that frames a source of known length as aws-chunked as it is
--- read: holds one chunk at a time and the running checksum.
-local record FramingReader is io.Reader
-    -- The owned source and checksum, released from static tracking: close
-    -- drops whichever is left, once.
-    source: any
-    sum: any
-    @readonly algorithm: ChecksumAlgorithm
-    @readonly size: integer
-    @readonly decoded: integer
-    remaining: integer
-    started: boolean
-    pending: string
-    at: integer
-    ended: boolean
-    closed: boolean
-
-    -- Reads exactly want bytes from the source, or fails naming the short
-    -- read or the source's error.
-    function take(exclusive self, want: integer): (string?, string?)
-        const parts: {string} = {}
-        local got: integer = 0
-        while got < want do
-            const piece, problem = self.source:read(want - got)
-            if piece == nil then
-                return nil, tostring(BodyError(kind = "ReadFailed", cause = problem))
-            end
-            if #piece == 0 then
-                const read = self.decoded - self.remaining + got
-                return nil, tostring(BodyError(kind = "LengthMismatch", expected = self.decoded, actual = read))
-            end
-            parts[#parts + 1] = piece
-            got += #piece
-        end
-        return table.concat(parts), nil
-    end
-
-    -- Fills pending with the next chunk, or with the terminating chunk and
-    -- the trailer once every decoded byte is framed and the source ended.
-    function advance(exclusive self): string?
-        if self.remaining > 0 or not self.started then
-            self.started = true
-            const want: integer = math.min(self.size, self.remaining)
-            local data: string = ""
-            if want > 0 then
-                const read, problem = self:take(want)
-                if read == nil then
-                    return problem
-                end
-                data = read as string
-            end
-            self.remaining -= #data
-            self.sum:write(data)
-            self.pending = `${string.format("%x", #data)}\r\n${data}\r\n`
-            self.at = 1
-            return nil
-        end
-        const extra, problem = self.source:read(1)
-        if extra == nil then
-            return tostring(BodyError(kind = "ReadFailed", cause = problem))
-        end
-        if #(extra as string) > 0 then
-            return tostring(BodyError(kind = "LengthMismatch", expected = self.decoded, actual = self.decoded + #(extra as string)))
-        end
-        const finished = @unsafe own.adopt<ChecksumStream>(self.sum)
-        self.sum = nil
-        const value = finished:finish()
-        self.pending = trailer(self.algorithm, value as string)
-        self.at = 1
-        self.ended = true
-        return nil
-    end
-
-    --- @raises string when count is not a positive integer
-    function read(exclusive self, count: integer): (string?, string?)
-        if math.type(count) ~= "integer" or count < 1 then
-            error("Reader:read count must be a positive integer")
-        end
-        if self.closed then
-            return nil, "the reader is closed"
-        end
-        while self.at > #self.pending do
-            if self.ended then
-                return "", nil
-            end
-            const problem = self:advance()
-            if problem ~= nil then
-                return nil, problem
-            end
-        end
-        const piece = self.pending:sub(self.at, self.at + count - 1)
-        self.at += #piece
-        return piece, nil
-    end
-
-    function readspan(exclusive self, exclusive destination: bytes.span.ByteWriteSpan): (integer?, string?)
-        const piece, problem = self:read(#destination)
-        if piece == nil then
-            return nil, problem
-        end
-        const text = piece as string
-        for index = 1, #text do
-            destination[index] = text:byte(index)
-        end
-        return #text, nil
-    end
-
-    function close(takes self): nil
-        if self.closed then
-            return nil
-        end
-        self.closed = true
-        const source = self.source
-        self.source = nil
-        if source ~= nil then
-            own.drop(@unsafe own.adopt<io.Reader>(source))
-        end
-        const sum = self.sum
-        self.sum = nil
-        if sum ~= nil then
-            own.drop(@unsafe own.adopt<ChecksumStream>(sum))
-        end
-        return nil
-    end
-end
-
---- The aws-chunked framing behind smithy.http.awschunked's frame, which
---- documents it; it sits here so RequestChecksumPolicy.apply can call it.
---- Callers outside smithy.http use awsChunked.
---- @raises string when chunkSize is less than 1
-export function frameAwsChunked(request: HttpRequest, algorithm: ChecksumAlgorithm, chunkSize: integer?): (HttpRequest?, BodyError?)
-    const size = chunkSize ?? DEFAULT_CHUNK
-    if math.type(size) ~= "integer" or size < 1 then
-        error("aws-chunked chunkSize must be a positive integer")
-    end
-    const body = request.body
-    if body is StreamBody then
-        if not body:hasKnownLength() then
-            return nil, BodyError(kind = "UnknownLength")
-        end
-        const decoded = body:length()
-        const contentType = body.contentType
-        const source, problem = body:reader()
-        if source == nil then
-            return nil, problem
-        end
-        const framed = framedLength(decoded, size, algorithm)
-        const reader = FramingReader(
-            source = @unsafe own.release(source),
-            sum = @unsafe own.release(ChecksumStream(algorithm, nil)),
-            algorithm = algorithm,
-            size = size,
-            decoded = decoded,
-            remaining = decoded,
-            started = false,
-            pending = "",
-            at = 1,
-            ended = false,
-            closed = false
-        )
-        return HttpRequest(
-            method = request.method,
-            uri = request.uri,
-            headers = chunkedHeaders(request.headers, algorithm, decoded, framed),
-            body = StreamBody(reader, framed, contentType)
-        ), nil
-    end
-    -- A byte or empty body is one chunk, as Smithy-Java frames it.
-    const text = bodyText(body)
-    const sum = ChecksumStream(algorithm, nil)
-    sum:write(text)
-    const value = sum:finish()
-    const framed = `${string.format("%x", #text)}\r\n${text}\r\n${trailer(algorithm, value as string)}`
-    return HttpRequest(
-        method = request.method,
-        uri = request.uri,
-        headers = chunkedHeaders(request.headers, algorithm, #text, #framed),
-        body = ByteBody(framed)
-    ), nil
 end
 
 -- Whether headers already carry a flexible checksum.
@@ -440,7 +80,7 @@ export record RequestChecksumPolicy
             if not body:hasKnownLength() then
                 return request, nil
             end
-            return frameAwsChunked(request, self.algorithm, nil)
+            return awschunked.frame(request, self.algorithm, nil)
         end
         const stream = ChecksumStream(self.algorithm, nil)
         stream:write(bodyText(body))
@@ -528,7 +168,7 @@ export record ResponseChecksumPolicy
             response:dispose("close")
             return nil, nil, BodyError(kind = "ChecksumMismatch")
         end
-        if not body:hasKnownLength() or body:length() > limitBytes then
+        if limitBytes == 0 or not body:hasKnownLength() or body:length() > limitBytes then
             return response, nil, nil
         end
         const length = body:length()
@@ -551,7 +191,20 @@ export record ResponseChecksumPolicy
                 failure = BodyError(kind = "Cancelled")
                 break
             end
-            const piece, why = reader:read(math.max(1, math.min(65536, length - got + 1)))
+            -- A cancel can also be raised inside the read, where the reader
+            -- suspends; it is reported the same way.
+            const want: integer = math.max(1, math.min(65536, length - got + 1))
+            const readOk, piece, why = pcall(function(): (string?, string?)
+                return reader:read(want)
+            end)
+            if not readOk then
+                if not coroutine.iscancelled(piece) then
+                    reader:close()
+                    error(piece, 0)
+                end
+                failure = BodyError(kind = "Cancelled")
+                break
+            end
             if piece == nil then
                 failure = BodyError(kind = "ReadFailed", cause = why)
             elseif #piece == 0 then
@@ -594,3 +247,4 @@ export record ResponseChecksumPolicy
         return replacement, algorithm, nil
     end
 end
+

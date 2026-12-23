@@ -73,20 +73,20 @@ local record GzipReader is io.Reader
     function advance(exclusive self): string?
         const piece, problem = self.source:read(STEP)
         if piece == nil then
-            return tostring(BodyError(kind = "ReadFailed", cause = problem))
+            return `ReadFailed: ${tostring(problem)}`
         end
         if #(piece as string) == 0 then
             const finishing = @unsafe own.adopt<bytes.CompressionWriter>(self.writer)
             self.writer = nil
             const done, why = finishing:finish()
             if not done then
-                return tostring(BodyError(kind = "ReadFailed", cause = why))
+                return `ReadFailed: ${tostring(why)}`
             end
             self.ended = true
         else
             const written, why = self.writer:write(piece)
             if not written then
-                return tostring(BodyError(kind = "ReadFailed", cause = why))
+                return `ReadFailed: ${tostring(why)}`
             end
         end
         self:drain()
@@ -140,7 +140,10 @@ local record GzipReader is io.Reader
         const writer = self.writer
         self.writer = nil
         if writer ~= nil then
-            own.drop(@unsafe own.adopt<bytes.CompressionWriter>(writer))
+            -- A compression writer closed before finish raises, so an
+            -- unfinished one is finished, and what it writes is dropped.
+            const unfinished = @unsafe own.adopt<bytes.CompressionWriter>(writer)
+            unfinished:finish()
         end
         return nil
     end
