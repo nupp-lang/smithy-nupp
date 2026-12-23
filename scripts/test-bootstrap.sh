@@ -35,7 +35,7 @@ writesEveryManifest() {
     name=writesEveryManifest
     sh "$WORK/scripts/bootstrap.sh" >/dev/null || fail $name "bootstrap.sh exited $?"
     count=$(find "$WORK" -name nupp.lua | wc -l | tr -d ' ')
-    [ "$count" -eq 19 ] || fail $name "wrote $count manifests, want 19"
+    [ "$count" -eq 21 ] || fail $name "wrote $count manifests, want 21"
 
     expect_manifest nupp.lua 'return { include = { "scripts" }, tasks = { ["check-all"] = { description = "Check, build, and test every package", argv = { "sh", "scripts/check-all.sh" } }, ["test-wrapper"] = { description = "Test the compiler wrapper", argv = { "sh", "scripts/test-wrapper.sh" } } } }'
 
@@ -45,27 +45,31 @@ writesEveryManifest() {
     E='"../smithy-endpoints/src"'
     C='"../smithy-codec/src"'
     AU='"../smithy-auth/src"'
-    CLIENT="$M, $S, $H, $AU, $E, $C"
+    R='"../smithy-retry/src"'
+    TE='"../smithy-telemetry/src"'
+    CLIENT="$M, $S, $H, $R, $TE, $AU, $E, $C"
     expect_manifest packages/smithy-model/nupp.lua "$(pkg '"src"')"
     expect_manifest packages/smithy-compat/nupp.lua "$(pkg '"src"')"
     expect_manifest packages/smithy-http/nupp.lua "$(pkg '"src"')"
-    expect_manifest packages/smithy-conformance/nupp.lua "$(pkg "\"src\", $M, $S, $H, \"tests/helpers\", $AU, $E, $C, \"../smithy-client/src\", \"../smithy-binding/src\", \"../smithy-aws/src\", \"../smithy-dynamic/src\"")"
+    expect_manifest packages/smithy-conformance/nupp.lua "$(pkg "\"src\", $M, $S, $H, \"tests/helpers\", $AU, $E, $C, $R, $TE, \"../smithy-client/src\", \"../smithy-binding/src\", \"../smithy-credentials/src\", \"../smithy-aws/src\", \"../smithy-dynamic/src\"")"
     expect_manifest packages/smithy-schema/nupp.lua "$(pkg "\"src\", $M, $H")"
     expect_manifest packages/smithy-retry/nupp.lua "$(pkg '"src"')"
     expect_manifest packages/smithy-telemetry/nupp.lua "$(pkg '"src"')"
     expect_manifest packages/smithy-auth/nupp.lua "$(pkg "\"src\", $M, $S, $H")"
+    expect_manifest packages/smithy-credentials/nupp.lua "$(pkg "\"src\", $M, $S, $H, \"../smithy-retry/src\", $AU")"
     expect_manifest packages/smithy-serverprotocol/nupp.lua "$(pkg "\"src\", $M, $S, $H")"
     expect_manifest packages/smithy-transport/nupp.lua "$(pkg "\"src\", $H, \"tests/helpers\"")"
     expect_manifest packages/smithy-endpoints/nupp.lua "$(pkg "\"src\", $M, $S, $H")"
     expect_manifest packages/smithy-codec/nupp.lua "$(pkg "\"src\", $M, $S, $H")"
+    expect_manifest packages/smithy-eventstream/nupp.lua "$(pkg "\"src\", $M, $S, $H, $C")"
     expect_manifest packages/smithy-client/nupp.lua "$(pkg "\"src\", $CLIENT, \"tests/helpers\"")"
     expect_manifest packages/smithy-binding/nupp.lua "$(pkg "\"src\", $CLIENT, \"../smithy-client/src\"")"
     expect_manifest packages/smithy-dynamic/nupp.lua "$(pkg "\"src\", $CLIENT, \"../smithy-client/src\", \"../smithy-client/tests/helpers\"")"
-    expect_manifest packages/smithy-aws/nupp.lua "$(pkg "\"src\", $CLIENT, \"../smithy-binding/src\", \"../smithy-client/src\", \"../smithy-transport/src\", \"../smithy-transport/tests/helpers\"")"
-    expect_manifest packages/smithy-codegen/nupp.lua "$(pkg "\"src\", $M, $S, $H, $E, $AU, \"../smithy-codec/src\", \"../smithy-binding/src\", \"../smithy-client/src\", \"../smithy-aws/src\"")"
+    expect_manifest packages/smithy-aws/nupp.lua "$(pkg "\"src\", $CLIENT, \"../smithy-credentials/src\", \"../smithy-binding/src\", \"../smithy-client/src\", \"../smithy-transport/src\", \"../smithy-transport/tests/helpers\"")"
+    expect_manifest packages/smithy-codegen/nupp.lua "$(pkg "\"src\", $M, $S, $H, $E, $AU, \"../smithy-codec/src\", \"../smithy-binding/src\", $R, $TE, \"../smithy-client/src\", \"../smithy-credentials/src\", \"../smithy-aws/src\"")"
 
     P='../../packages'
-    expect_manifest services/slice/nupp.lua "return { include = { \"build/generated/slice\", \"$P/smithy-model/src\", \"$P/smithy-schema/src\", \"$P/smithy-http/src\", \"$P/smithy-auth/src\", \"$P/smithy-codec/src\", \"$P/smithy-endpoints/src\", \"$P/smithy-client/src\", \"$P/smithy-binding/src\", \"$P/smithy-aws/src\", \"$P/smithy-dynamic/src\", \"$P/smithy-client/tests/helpers\" }, build = { outDir = \"build/out\" } }"
+    expect_manifest services/slice/nupp.lua "return { include = { \"build/generated/slice\", \"$P/smithy-model/src\", \"$P/smithy-schema/src\", \"$P/smithy-http/src\", \"$P/smithy-auth/src\", \"$P/smithy-codec/src\", \"$P/smithy-endpoints/src\", \"$P/smithy-retry/src\", \"$P/smithy-telemetry/src\", \"$P/smithy-client/src\", \"$P/smithy-binding/src\", \"$P/smithy-credentials/src\", \"$P/smithy-aws/src\", \"$P/smithy-dynamic/src\", \"$P/smithy-client/tests/helpers\" }, build = { outDir = \"build/out\" } }"
 
     # A rerun over an unchanged tree succeeds and --verify accepts it.
     sh "$WORK/scripts/bootstrap.sh" >/dev/null || fail $name "rerun exited $?"

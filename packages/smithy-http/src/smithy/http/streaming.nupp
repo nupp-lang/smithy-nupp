@@ -1,0 +1,35 @@
+--[[
+smithy.http.streaming: the data stream rules of a call: when an attempt may
+resend its request body, and the per-chunk validation of a streaming
+response whose chunks carry checksums, which ResponseChecksumPolicy.validate
+returns unvalidated.
+]]
+module smithy.http.streaming
+
+const {type TransferState} = require("smithy.http.transfer")
+const {type StreamBody} = require("smithy.http.body")
+const {type ChecksumAlgorithm} = require("smithy.http.checksum")
+
+--- Returns whether an attempt may resend its request body: the body is
+--- replayable, or no byte of it was sent.
+--- @raises string "unimplemented"
+export function canReplay(transfer: TransferState): boolean
+    error("unimplemented")
+end
+
+--- The chunks of a response whose chunks carry checksums: each call returns
+--- the next chunk's bytes and its expected checksum, base64, or nil at the
+--- end.
+export interface ChecksummedChunks
+    nextChunk: function(self: ChecksummedChunks): (string?, string?)
+    close: function(self: ChecksummedChunks): nil
+end
+
+--- Returns a stream body that checks each chunk of chunks with algorithm
+--- before handing on any of its bytes, holding at most one chunk; a
+--- mismatch fails the read with a BodyError and delivers none of that
+--- chunk.
+--- @raises string "unimplemented"
+export function chunkedChecksumBody(chunks: ChecksummedChunks, algorithm: ChecksumAlgorithm, size: integer): StreamBody
+    error("unimplemented")
+end

@@ -1,0 +1,42 @@
+--[[
+smithy.eventstream.codec: the frame codec of application/vnd.amazon.eventstream,
+as Smithy-Java's AwsFrameEncoder and AwsFrameDecoder: a prelude of the total
+length, the headers length and their CRC32, the typed headers, the payload
+and the message CRC32.
+]]
+module smithy.eventstream.codec
+
+const {type FrameEncoder, type FrameDecoder, type FrameProcessor} = require("smithy.schema")
+const {type AwsEventFrame} = require("smithy.eventstream.frame")
+const {type BodyError} = require("smithy.http")
+
+--- Encodes frames to messages, as Smithy-Java's AwsFrameEncoder.
+export record AwsFrameEncoder is FrameEncoder<AwsEventFrame>
+    --- @raises string "unimplemented"
+    function encode(self, frame: AwsEventFrame): string
+        error("unimplemented")
+    end
+end
+
+--- Decodes messages to frames, keeping a partial message for the next
+--- call, as Smithy-Java's AwsFrameDecoder, and applying frameProcessor to
+--- each decoded frame. A message over 16 MiB, the format's limit, fails
+--- before its payload is read.
+export record AwsFrameDecoder is FrameDecoder<AwsEventFrame>
+    @private frameProcessor: FrameProcessor<AwsEventFrame>
+    @private pending: string = ""
+
+    --- Builds a decoder that applies frameProcessor to each frame, as
+    --- Smithy-Java's AwsFrameDecoder constructor.
+    --- @raises string "unimplemented"
+    constructor(self, frameProcessor: FrameProcessor<AwsEventFrame>)
+        error("unimplemented")
+    end
+
+    --- Returns the frames the bytes complete.
+    --- @raises BodyError on a wrong length, header or CRC, naming the part
+    --- @raises string "unimplemented"
+    function decode(self, bytes: string): {AwsEventFrame}
+        error("unimplemented")
+    end
+end

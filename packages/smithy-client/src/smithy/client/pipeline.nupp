@@ -1,7 +1,10 @@
 --[[
 smithy.client.pipeline: the one invocation path, as smithy-java's
-client-core ClientConfig, ClientCall and ClientPipeline, and SdkError, the
-one failure value every client returns. Generated and dynamic clients build
+client-core ClientConfig, ClientCall and ClientPipeline, its interceptor
+hooks and request override, as ClientInterceptor and RequestOverrideConfig,
+and SdkError, the one failure value every client returns. The interceptor
+sits here because ClientConfig holds interceptors and CallHook holds a
+ClientConfig. Generated and dynamic clients build
 a ClientCall and run it through ClientPipeline:execute; no other path
 serializes, resolves an endpoint, signs, sends or deserializes.
 ]]
@@ -14,6 +17,7 @@ const {type ClientProtocol, type ProtocolFailure} = require("smithy.client.proto
 const {type AuthScheme, type IdentityResolver, type Identity} = require("smithy.auth")
 const {selectAuth} = require("smithy.client.auth")
 const {type Context} = require("smithy.schema")
+const {type RetryInfo, type RetrySafety, type RetryStrategy} = require("smithy.retry")
 
 --- What failed, as one of the pipeline's phases. "modeled" is a modeled
 --- error the operation declares; "service" is any other non-success
@@ -24,7 +28,7 @@ export type SdkErrorCategory = "serialization" | "endpoint" | "auth" | "identity
 --- CallException and ModeledException. It holds no body, header,
 --- credential, signature or full URL: reason is a fixed text, and value
 --- and document are the modeled error the response held.
-export record SdkError
+export record SdkError is RetryInfo
     @readonly category: SdkErrorCategory
     @readonly reason: string
     @readonly operation: string
@@ -34,6 +38,122 @@ export record SdkError
     @readonly schema: schema.Schema? = nil
     @readonly value: any? = nil
     @readonly document: schema.Document? = nil
+
+    --- Returns whether a retry is safe, as Smithy-Java's CallException:
+    --- a modeled error by its retryable trait, a transient status or a
+    --- transport failure before any byte was sent.
+    --- @raises string "unimplemented"
+    function isRetrySafe(self): RetrySafety
+        error("unimplemented")
+    end
+
+    --- Returns whether the failure is a throttle.
+    --- @raises string "unimplemented"
+    function isThrottle(self): boolean
+        error("unimplemented")
+    end
+
+    --- Returns the delay the service asked for, in milliseconds, or nil.
+    --- @raises string "unimplemented"
+    function retryAfterMs(self): integer?
+        error("unimplemented")
+    end
+end
+
+--- One call's settings over the client's, as Smithy-Java's
+--- RequestOverrideConfig. nil keeps the client's.
+export record RequestOverrideConfig
+    @readonly interceptors: {ClientInterceptor} = {}
+    @readonly identityResolvers: {IdentityResolver}? = nil
+    @readonly supportedAuthSchemes: {AuthScheme}? = nil
+    @readonly retryStrategy: RetryStrategy? = nil
+    @readonly context: Context? = nil
+end
+
+--- The call before it starts, with the config it runs under, as
+--- Smithy-Java's CallHook.
+export record CallHook
+    @readonly operation: schema.ApiOperation
+    @readonly input: schema.SerializableShape
+    @readonly config: ClientConfig
+end
+
+--- The input of a call, as Smithy-Java's InputHook.
+export record InputHook
+    @readonly operation: schema.ApiOperation
+    @readonly context: Context
+    @readonly input: schema.SerializableShape
+end
+
+--- The input and the request of an attempt, as Smithy-Java's RequestHook.
+export record RequestHook
+    @readonly operation: schema.ApiOperation
+    @readonly context: Context
+    @readonly input: schema.SerializableShape
+    @readonly request: http.HttpRequest
+end
+
+--- The request and the response of an attempt, as Smithy-Java's ResponseHook.
+export record ResponseHook
+    @readonly operation: schema.ApiOperation
+    @readonly context: Context
+    @readonly input: schema.SerializableShape
+    @readonly request: http.HttpRequest
+    @readonly response: http.HttpResponse
+end
+
+--- The output of an attempt or the call, as Smithy-Java's OutputHook, with
+--- the failure in place of an output.
+export record OutputHook
+    @readonly operation: schema.ApiOperation
+    @readonly context: Context
+    @readonly input: schema.SerializableShape
+    @readonly request: http.HttpRequest?
+    @readonly response: http.HttpResponse?
+    @readonly output: any = nil
+    @readonly failure: any = nil
+end
+
+--- A call's interceptor, as Smithy-Java's ClientInterceptor: each field is
+--- one of its hooks, nil where Smithy-Java's default would run. It is a
+--- record of optional hooks where Smithy-Java's is an interface with no-op
+--- defaults: a cross-module override of an interface default whose body
+--- can't suspend is refused at the pinned compiler (NUPP2118). A read hook
+--- sees its phase's value; a modify hook returns the value to use.
+--- modifyBeforeCall returns the settings the call runs under, or nil to
+--- keep them: Smithy-Java's returns a new ClientConfig, and a Nupp
+--- ClientConfig owns its transport. interceptCall wraps the whole call,
+--- outside the retry loop, calling next to run it; a set interceptCall is
+--- Smithy-Java's interceptCalls() returning true.
+export record ClientInterceptor
+    @readonly modifyBeforeCall: (function(hook: CallHook): RequestOverrideConfig?)? = nil
+    @readonly interceptCall: (function(hook: InputHook, next: function(hook: InputHook): any): any)? = nil
+    @readonly readBeforeExecution: (function(hook: InputHook): nil)? = nil
+    @readonly modifyBeforeSerialization: (function(hook: InputHook): schema.SerializableShape)? = nil
+    @readonly readBeforeSerialization: (function(hook: InputHook): nil)? = nil
+    @readonly readAfterSerialization: (function(hook: RequestHook): nil)? = nil
+    @readonly modifyBeforeRetryLoop: (function(hook: RequestHook): http.HttpRequest)? = nil
+    @readonly readBeforeAttempt: (function(hook: RequestHook): nil)? = nil
+    @readonly modifyBeforeSigning: (function(hook: RequestHook): http.HttpRequest)? = nil
+    @readonly readBeforeSigning: (function(hook: RequestHook): nil)? = nil
+    @readonly readAfterSigning: (function(hook: RequestHook): nil)? = nil
+    @readonly modifyBeforeTransmit: (function(hook: RequestHook): http.HttpRequest)? = nil
+    @readonly readBeforeTransmit: (function(hook: RequestHook): nil)? = nil
+    @readonly readAfterTransmit: (function(hook: ResponseHook): nil)? = nil
+    @readonly modifyBeforeDeserialization: (function(hook: ResponseHook): http.HttpResponse)? = nil
+    @readonly readBeforeDeserialization: (function(hook: ResponseHook): nil)? = nil
+    @readonly readAfterDeserialization: (function(hook: OutputHook): nil)? = nil
+    @readonly modifyBeforeAttemptCompletion: (function(hook: OutputHook): any)? = nil
+    @readonly readAfterAttempt: (function(hook: OutputHook): nil)? = nil
+    @readonly modifyBeforeCompletion: (function(hook: OutputHook): any)? = nil
+    @readonly readAfterExecution: (function(hook: OutputHook): nil)? = nil
+end
+
+--- Returns one interceptor that runs each of interceptors' hooks in order,
+--- as Smithy-Java's ClientInterceptor.chain.
+--- @raises string "unimplemented"
+export function chainInterceptors(interceptors: {ClientInterceptor}): ClientInterceptor
+    error("unimplemented")
 end
 
 -- The cleanup of an owned transport: closes it. It is module-private so
@@ -62,6 +182,11 @@ export record ClientConfig
     @readonly endpointBuiltIns: {[string]: any} = {}
     @readonly supportedAuthSchemes: {AuthScheme} = {}
     @readonly identityResolvers: {IdentityResolver} = {}
+    --- Interceptors in the order added, as smithy-java's
+    --- ClientConfig.interceptors.
+    @readonly interceptors: {ClientInterceptor} = {}
+    --- nil lets a client choose its default retry strategy.
+    @readonly retryStrategy: RetryStrategy? = nil
     --- Client-level properties, such as a region or a clock.
     @readonly context: Context
     --- Types the client knows beyond each operation's errors.
@@ -71,7 +196,7 @@ export record ClientConfig
     --- default. smithy-java builds its ClientConfig with a Builder; this
     --- constructor is the form the pinned compiler accepts for a config
     --- that owns any concrete transport, as decision D15 records.
-    constructor(self, takes transport: http.HttpTransport, protocol: ClientProtocol?, endpointResolver: endpoints.EndpointResolver?, endpointParameters: {[string]: any}?, endpointBuiltIns: {[string]: any}?, supportedAuthSchemes: {AuthScheme}?, identityResolvers: {IdentityResolver}?, context: Context, typeRegistry: schema.TypeRegistry): affine(ClientConfig, ClientConfig.close)
+    constructor(self, takes transport: http.HttpTransport, protocol: ClientProtocol?, endpointResolver: endpoints.EndpointResolver?, endpointParameters: {[string]: any}?, endpointBuiltIns: {[string]: any}?, supportedAuthSchemes: {AuthScheme}?, identityResolvers: {IdentityResolver}?, context: Context, typeRegistry: schema.TypeRegistry, interceptors: {ClientInterceptor}?, retryStrategy: RetryStrategy?): affine(ClientConfig, ClientConfig.close)
         self.transport = transport
         self.protocol = protocol
         self.endpointResolver = endpointResolver
@@ -81,6 +206,8 @@ export record ClientConfig
         self.identityResolvers = identityResolvers ?? self.identityResolvers
         self.context = context
         self.typeRegistry = typeRegistry
+        self.interceptors = interceptors ?? self.interceptors
+        self.retryStrategy = retryStrategy
     end
 
     --- Closes the transport the config still owns, once.
@@ -106,9 +233,11 @@ export record ClientCall
     @private identityResolvers: {IdentityResolver}
     @private context: Context
     @private typeRegistry: schema.TypeRegistry
+    @private interceptors: {ClientInterceptor} = {}
+    @private retryStrategy: RetryStrategy? = nil
 
     --- Holds one call's operation, input and settings.
-    constructor(self, operation: schema.ApiOperation, input: schema.SerializableShape, endpointResolver: endpoints.EndpointResolver, endpointParameters: {[string]: any}, endpointBuiltIns: {[string]: any}, supportedAuthSchemes: {AuthScheme}, identityResolvers: {IdentityResolver}, context: Context, typeRegistry: schema.TypeRegistry)
+    constructor(self, operation: schema.ApiOperation, input: schema.SerializableShape, endpointResolver: endpoints.EndpointResolver, endpointParameters: {[string]: any}, endpointBuiltIns: {[string]: any}, supportedAuthSchemes: {AuthScheme}, identityResolvers: {IdentityResolver}, context: Context, typeRegistry: schema.TypeRegistry, interceptors: {ClientInterceptor}?, retryStrategy: RetryStrategy?)
         self.operation = operation
         self.input = input
         self.endpointResolver = endpointResolver
@@ -118,6 +247,8 @@ export record ClientCall
         self.identityResolvers = identityResolvers
         self.context = context
         self.typeRegistry = typeRegistry
+        self.interceptors = interceptors ?? self.interceptors
+        self.retryStrategy = retryStrategy
     end
 end
 

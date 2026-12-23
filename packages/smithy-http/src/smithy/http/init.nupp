@@ -16,6 +16,7 @@ const checksum = require("smithy.http.checksum")
 const eventstream = require("smithy.http.eventstream")
 const awschunked = require("smithy.http.awschunked")
 const compression = require("smithy.http.compression")
+const streaming = require("smithy.http.streaming")
 
 export type HttpRequest = request.HttpRequest
 export const HttpRequest = request.HttpRequest
@@ -63,3 +64,7 @@ export type RequestCompressionPolicy = compression.RequestCompressionPolicy
 export const RequestCompressionPolicy = compression.RequestCompressionPolicy
 export type EventStreamUnsupported = eventstream.EventStreamUnsupported
 export const EventStreamUnsupported = eventstream.EventStreamUnsupported
+
+export const canReplay = streaming.canReplay
+export type ChecksummedChunks = streaming.ChecksummedChunks
+export const chunkedChecksumBody = streaming.chunkedChecksumBody

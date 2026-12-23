@@ -1,0 +1,25 @@
+--[[
+smithy.eventstream: the AWS event stream frame codec and event mapping,
+after Smithy-Java's aws-event-streams module. The event stream contracts it implements are
+smithy.schema's.
+]]
+module smithy.eventstream
+
+const frame = require("smithy.eventstream.frame")
+const codec = require("smithy.eventstream.codec")
+const events = require("smithy.eventstream.events")
+
+export type HeaderValue = frame.HeaderValue
+export const HeaderValue = frame.HeaderValue
+export type AwsEventFrame = frame.AwsEventFrame
+export const AwsEventFrame = frame.AwsEventFrame
+
+export type AwsFrameEncoder = codec.AwsFrameEncoder
+export const AwsFrameEncoder = codec.AwsFrameEncoder
+export type AwsFrameDecoder = codec.AwsFrameDecoder
+export const AwsFrameDecoder = codec.AwsFrameDecoder
+export type InitialEventType = events.InitialEventType
+export type AwsEventEncoderFactory = events.AwsEventEncoderFactory
+export const AwsEventEncoderFactory = events.AwsEventEncoderFactory
+export type AwsEventDecoderFactory = events.AwsEventDecoderFactory
+export const AwsEventDecoderFactory = events.AwsEventDecoderFactory

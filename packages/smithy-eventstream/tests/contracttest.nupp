@@ -1,0 +1,16 @@
+local test = require("assert")
+const eventstream = require("smithy.eventstream")
+local suite = {}
+
+-- A frame's and a header value's fields, without calling a stub.
+function suite.framesKeepTheirFields(): nil
+    const frame = eventstream.AwsEventFrame(
+        headers = {[":event-type"] = eventstream.HeaderValue(type = "string", value = "Records")},
+        payload = "{}"
+    )
+    test.eq(frame.payload, "{}")
+    test.eq((frame.headers[":event-type"] as eventstream.HeaderValue).type, "string")
+    test.eq((frame.headers[":event-type"] as eventstream.HeaderValue).value, "Records")
+end
+
+return suite

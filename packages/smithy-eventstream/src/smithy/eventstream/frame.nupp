@@ -1,0 +1,31 @@
+--[[
+smithy.eventstream.frame: one application/vnd.amazon.eventstream message, as
+Smithy-Java's AwsEventFrame over the event stream library's Message and
+HeaderValue.
+]]
+module smithy.eventstream.frame
+
+const {type Frame} = require("smithy.schema")
+
+--- One typed header value, as the event stream library's HeaderValue. type
+--- is one of the format's ten wire types, "boolTrue", "boolFalse", "byte",
+--- "short", "integer", "long", "byteArray", "string", "timestamp" and
+--- "uuid", numbered 0 to 9 on the wire; a timestamp is epoch milliseconds,
+--- a byte array and a uuid are bytes.
+export record HeaderValue
+    @readonly type: string
+    @readonly value: any
+end
+
+--- One event stream message, as Smithy-Java's AwsEventFrame: its headers by
+--- name and its payload bytes.
+export record AwsEventFrame is Frame<AwsEventFrame>
+    @readonly headers: {[string]: HeaderValue}
+    @readonly payload: string
+
+    --- Returns the frame itself, the message Smithy-Java's unwrap returns.
+    --- @raises string "unimplemented"
+    function unwrap(self): AwsEventFrame
+        error("unimplemented")
+    end
+end

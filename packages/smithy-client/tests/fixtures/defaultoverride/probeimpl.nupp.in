@@ -1,0 +1,12 @@
+-- A record in another module that overrides the default above, the form
+-- Smithy-Java's interface defaults would need. clienttest compiles it.
+module probeimpl
+
+const {type Named} = require("probeiface")
+
+export record Plain is Named
+    @override
+    function name(self): string
+        return "plain"
+    end
+end

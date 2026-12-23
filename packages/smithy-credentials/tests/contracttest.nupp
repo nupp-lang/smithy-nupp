@@ -1,0 +1,24 @@
+local test = require("assert")
+const credentials = require("smithy.credentials")
+local suite = {}
+
+-- The frozen slot order and the contract's records, without calling a stub.
+function suite.slotsKeepTheirOrderAndRecords(): nil
+    test.eq(table.concat(credentials.STANDARD_PROVIDERS, ","), table.concat({
+        "ENVIRONMENT", "WEB_IDENTITY_TOKEN_ENV", "SHARED_CONFIG", "PROFILE_SESSION_KEYS",
+        "PROFILE_STATIC_KEYS", "PROFILE_ASSUME_ROLE", "PROFILE_WEB_IDENTITY", "PROFILE_SSO_SESSION",
+        "PROFILE_LEGACY_SSO", "PROFILE_LOGIN", "PROFILE_CREDENTIAL_PROCESS", "ECS_CONTAINER",
+        "EC2_INSTANCE_METADATA",
+    }, ","))
+    const constraint = credentials.OrderingConstraint(kind = "before", slot = "ENVIRONMENT")
+    test.eq(constraint.kind, "before")
+    test.eq(constraint.slot, "ENVIRONMENT")
+    test.eq(credentials.CredentialFeatureId(id = "g").id, "g")
+    const diagnostics = credentials.ChainResolutionDiagnostics(providersTried = {"Environment"}, moduleSuggestions = {})
+    test.eq(diagnostics.providersTried[1], "Environment")
+    test.eq(credentials.AWS_CREDENTIALS, "aws.credentials")
+    test.eq(credentials.IdentityChainOptions().profileNameOverride, nil)
+    test.eq(#credentials.IdentityChainOptions().providers, 0)
+end
+
+return suite

@@ -1,0 +1,16 @@
+-- The control for probeimpl: the same interface default and override in
+-- one module. clienttest compiles it and expects no error.
+module probesame
+
+export interface Named
+    function name(self): string
+        return "default"
+    end
+end
+
+export record Plain is Named
+    @override
+    function name(self): string
+        return "plain"
+    end
+end

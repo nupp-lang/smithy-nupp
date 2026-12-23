@@ -1,0 +1,89 @@
+local test = require("assert")
+local suite = {}
+
+local function quote(text: string): string
+    return "'" .. text:gsub("'", "'\\''") .. "'"
+end
+
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`cannot read ${path}`)
+    end
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function write(path: string, text: string): nil
+    const file = io.open(path, "wb")
+    if file == nil then
+        error(`cannot write ${path}`)
+    end
+    file:write(text)
+    file:close()
+    return nil
+end
+
+-- Compiles file with the pinned compiler from directory, and returns
+-- whether it compiled and what the compiler printed.
+local function compile(directory: string, file: string): (boolean, string)
+    const home = os.getenv("NUPP_HOME") as string
+    -- process-boundary: a compile probe runs the compiler's own check command.
+    const child = io.popen(`cd ${quote(directory)} && ${quote(home .. "/bin/nupp")} check ${quote(file)} 2>&1`, "r")
+    if child == nil then
+        error("cannot start the compiler")
+    end
+    const output = child:read("*a") ?? ""
+    const ok = child:close()
+    return ok == true, output
+end
+
+-- Whether a static function may return the pipeline as an owner whose
+-- cleanup is its close method, the form Smithy-Java's ClientPipeline.of
+-- would take. The pinned compiler refuses it with NUPP2131, so the pipeline
+-- keeps its constructor; this test fails the day the compiler accepts it.
+function suite.staticOwnerProbe(): nil
+    -- build/ is the package's ignored output folder; it may exist already.
+    os.mkdir("build")
+    write("build/staticownerprobe.nupp", read("tests/fixtures/staticowner/probe.nupp.in"))
+    const compiled, output = compile(".", "build/staticownerprobe.nupp")
+    test.eq(compiled, false)
+    test.contains(output, "NUPP2131")
+end
+
+-- Whether a record may override, from another module, an interface default
+-- whose body can't suspend. The pinned compiler refuses it with NUPP2118,
+-- so the client's interfaces make such members required, and the
+-- interceptor is a record of optional hooks; this test fails the day the
+-- compiler accepts it.
+function suite.interfaceDefaultProbe(): nil
+    os.mkdir("build")
+    os.mkdir("build/defaultprobe")
+    write("build/defaultprobe/nupp.lua", "return { include = { \".\" } }\n")
+    write("build/defaultprobe/probeiface.nupp", read("tests/fixtures/defaultoverride/probeiface.nupp.in"))
+    write("build/defaultprobe/probeimpl.nupp", read("tests/fixtures/defaultoverride/probeimpl.nupp.in"))
+    write("build/defaultprobe/probesame.nupp", read("tests/fixtures/defaultoverride/probesame.nupp.in"))
+    const compiled, output = compile("build/defaultprobe", "probeimpl.nupp")
+    test.eq(compiled, false)
+    test.contains(output, "NUPP2118")
+    -- The control: the same override inside one module compiles.
+    const sameCompiled, sameOutput = compile("build/defaultprobe", "probesame.nupp")
+    test.eq(sameCompiled, true, sameOutput)
+end
+
+-- Whether a body that only raises may take an owner, the form Client's
+-- constructor and ClientConfigBuilder.build would take. The pinned
+-- compiler refuses both with NUPP2603, so both borrow the value for now;
+-- this test fails the day the compiler accepts either.
+function suite.stubOwnerProbe(): nil
+    os.mkdir("build")
+    for _, name in ipairs({"constructor", "method"}) do
+        write(`build/stubowner${name}.nupp`, read(`tests/fixtures/stubowner/${name}.nupp.in`))
+        const compiled, output = compile(".", `build/stubowner${name}.nupp`)
+        test.eq(compiled, false, name)
+        test.contains(output, "NUPP2603")
+    end
+end
+
+return suite

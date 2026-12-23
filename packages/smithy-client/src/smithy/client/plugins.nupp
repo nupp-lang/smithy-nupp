@@ -1,0 +1,139 @@
+--[[
+smithy.client.plugins: the plugins the core ships, as Smithy-Java's
+EndpointRulesPlugin, HttpChecksumPlugin, RequestCompressionPlugin,
+ApplyModelRetryInfoPlugin and OperationMetricsPlugin.
+]]
+module smithy.client.plugins
+
+const {type ClientPlugin, type ClientPluginPhase, type ClientConfigBuilder} = require("smithy.client.plugin")
+
+--- Where OperationMetricsPlugin records, in place of OpenTelemetry's Meter:
+--- a duration in seconds or a count, by instrument name, with attributes
+--- that keep smithy.telemetry's allow list.
+export interface MetricsRecorder
+    recordDuration: function(self: MetricsRecorder, name: string, seconds: number, attributes: {[string]: any}): nil
+    addCount: function(self: MetricsRecorder, name: string, count: integer, attributes: {[string]: any}): nil
+end
+
+--- Installs the endpoint rules resolver of the service's
+--- smithy.rules#endpointBdd trait when the client sets none, as
+--- Smithy-Java's EndpointRulesPlugin.
+export record EndpointRulesPlugin is ClientPlugin
+    --- @raises string "unimplemented"
+    function name(self): string
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function configureClient(self, config: ClientConfigBuilder): nil
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function childPlugins(self): {ClientPlugin}
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function pluginPhase(self): ClientPluginPhase
+        error("unimplemented")
+    end
+end
+
+--- Applies the httpChecksum trait through smithy.http's checksum policies,
+--- as Smithy-Java's HttpChecksumPlugin.
+export record HttpChecksumPlugin is ClientPlugin
+    --- @raises string "unimplemented"
+    function name(self): string
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function configureClient(self, config: ClientConfigBuilder): nil
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function childPlugins(self): {ClientPlugin}
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function pluginPhase(self): ClientPluginPhase
+        error("unimplemented")
+    end
+end
+
+--- Applies the requestCompression trait through smithy.http's compression
+--- policy, as Smithy-Java's RequestCompressionPlugin.
+export record RequestCompressionPlugin is ClientPlugin
+    --- @raises string "unimplemented"
+    function name(self): string
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function configureClient(self, config: ClientConfigBuilder): nil
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function childPlugins(self): {ClientPlugin}
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function pluginPhase(self): ClientPluginPhase
+        error("unimplemented")
+    end
+end
+
+--- Reads a modeled error's retryable trait into its retry info, as
+--- Smithy-Java's ApplyModelRetryInfoPlugin.
+export record ApplyModelRetryInfoPlugin is ClientPlugin
+    --- @raises string "unimplemented"
+    function name(self): string
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function configureClient(self, config: ClientConfigBuilder): nil
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function childPlugins(self): {ClientPlugin}
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function pluginPhase(self): ClientPluginPhase
+        error("unimplemented")
+    end
+end
+
+--- Records each call's durations and counts to recorder, as Smithy-Java's
+--- OperationMetricsPlugin.
+export record OperationMetricsPlugin is ClientPlugin
+    @readonly recorder: MetricsRecorder
+
+    --- @raises string "unimplemented"
+    function name(self): string
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function configureClient(self, config: ClientConfigBuilder): nil
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function childPlugins(self): {ClientPlugin}
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function pluginPhase(self): ClientPluginPhase
+        error("unimplemented")
+    end
+end

@@ -1,0 +1,14 @@
+--[[
+smithy.auth.nonrecoverable: NonRecoverableIdentityException, as Smithy-Java's
+auth-api holds it beside the identity cache that catches it.
+]]
+module smithy.auth.nonrecoverable
+
+--- A resolution that can't succeed without action outside the SDK, such as
+--- a revoked login, as Smithy-Java's NonRecoverableIdentityException. A
+--- resolver raises it with error; a caching resolver passes it on from an
+--- on-demand resolution with no refresh backoff. message holds no secret.
+export record NonRecoverableIdentityException
+    @readonly message: string
+    @readonly cause: any = nil
+end

@@ -1,0 +1,3 @@
+# smithy.eventstream: the rewrite packages it may import, one per line, from
+# the architecture's ## Levels table: smithy.codec, smithy.http and
+# smithy.schema, which its row names.

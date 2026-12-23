@@ -1,0 +1,8 @@
+-- An interface with a default whose body cannot suspend.
+module probeiface
+
+export interface Named
+    function name(self): string
+        return "default"
+    end
+end

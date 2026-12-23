@@ -1,0 +1,45 @@
+--[[
+smithy.client.client: the client every generated and dynamic client is, as
+Smithy-Java's Client and RequestOverrideConfig.
+]]
+module smithy.client.client
+
+const schema = require("smithy.schema")
+const http = require("smithy.http")
+const {type ClientPlugin} = require("smithy.client.plugin")
+const {type ClientConfig, type SdkError, type ClientInterceptor, type RequestOverrideConfig} = require("smithy.client.pipeline")
+const {type RetryStrategy} = require("smithy.retry")
+
+--- The transport a client sends through: an HTTP transport, so a pipeline
+--- pairs only an HTTP protocol with an HTTP transport.
+export type ClientTransport = http.HttpTransport
+
+--- A client, as Smithy-Java's Client: built from its config and plugins,
+--- it owns one pipeline and closes it once.
+export record Client
+    @private config: ClientConfig
+    @private plugins: {ClientPlugin}
+    @private interceptors: {ClientInterceptor}
+    @private retryStrategy: RetryStrategy
+
+    --- Builds the client of config, applying plugins in order over it, as
+    --- Smithy-Java's Client.Builder.build.
+    --- @raises string "unimplemented"
+    constructor(self, config: ClientConfig, plugins: {ClientPlugin}?)
+        error("unimplemented")
+    end
+
+    --- Runs one call of operation with input, applying override over the
+    --- client's settings, as Smithy-Java's Client.call. Returns the output
+    --- value or the call's SdkError.
+    --- @raises string "unimplemented"
+    function call(self, operation: schema.ApiOperation, input: schema.SerializableShape, override: RequestOverrideConfig?): (any?, SdkError?)
+        error("unimplemented")
+    end
+
+    --- Closes the client's pipeline and its transport, once.
+    --- @raises string "unimplemented"
+    function close(self): nil
+        error("unimplemented")
+    end
+end

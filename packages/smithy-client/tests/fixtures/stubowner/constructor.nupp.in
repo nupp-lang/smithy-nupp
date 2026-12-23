@@ -1,0 +1,15 @@
+-- A constructor whose body only raises, over a config it takes that owns
+-- its transport: the form Client's constructor would take.
+-- clienttest/stubOwnerProbe compiles it with the pinned compiler.
+const {type ClientConfig} = require("smithy.client")
+
+local record Holder
+    @private config: ClientConfig
+
+    --- @raises string "unimplemented"
+    constructor(self, takes config: ClientConfig)
+        error("unimplemented")
+    end
+end
+
+return Holder
