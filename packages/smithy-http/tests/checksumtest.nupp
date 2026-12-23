@@ -64,22 +64,35 @@ function suite.mismatchAndLengthFailClosed(): nil
     test.eq(problem?.actual, 11)
 end
 
-function suite.streamBodyRejectsRequestChecksum(): nil
+-- The stream cases of D5: a stream of known length gets an aws-chunked
+-- trailer, one of unknown length is sent unchanged, and a byte body keeps
+-- its body with the checksum in a header.
+function suite.streamBodyGetsTrailerChecksum(): nil
     const policy = http.RequestChecksumPolicy(when = "required", algorithm = "crc32")
     const streamed = http.HttpRequestBuilder("PUT", uri())
     streamed:setBody(http.StreamBody(io.Reader.of("Hello world"), 11, nil))
-    const refused, problem = policy:apply(streamed:build() as http.HttpRequest)
-    test.eq(refused, nil)
-    test.eq(problem?.kind, "AlreadyConsumed")
+    const framed, none = policy:apply(streamed:build() as http.HttpRequest)
+    test.eq(none, nil)
+    test.eq((framed as http.HttpRequest).headers:firstValue("x-amz-trailer"), "x-amz-checksum-crc32")
+    test.eq((framed as http.HttpRequest).headers:firstValue("x-amz-checksum-crc32"), nil)
+    const body = (framed as http.HttpRequest).body as http.StreamBody
+    const reader = body:reader() as io.Reader
+    test.eq(reader:readall(), "b\r\nHello world\r\n0\r\nx-amz-checksum-crc32:i9aeUg==\r\n\r\n")
+
+    const unknown = http.HttpRequestBuilder("PUT", uri())
+    unknown:setBody(http.StreamBody(io.Reader.of("Hello world"), nil, nil))
+    const original = unknown:build() as http.HttpRequest
+    const kept = policy:apply(original)
+    test.eq(rawequal(kept, original), true)
 
     const builder = http.HttpRequestBuilder("PUT", uri())
-    const body = http.ByteBody("Hello world")
-    builder:setBody(body)
+    const bytesBody = http.ByteBody("Hello world")
+    builder:setBody(bytesBody)
     const request = builder:build() as http.HttpRequest
-    const signed, none = policy:apply(request)
-    test.eq(none, nil)
+    const signed, problem = policy:apply(request)
+    test.eq(problem, nil)
     test.eq((signed as http.HttpRequest).headers:firstValue("x-amz-checksum-crc32"), "i9aeUg==")
-    test.eq(rawequal((signed as http.HttpRequest).body, body), true)
+    test.eq(rawequal((signed as http.HttpRequest).body, bytesBody), true)
     test.eq(request.headers:firstValue("x-amz-checksum-crc32"), nil)
 end
 

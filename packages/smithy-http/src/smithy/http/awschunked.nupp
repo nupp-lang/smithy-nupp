@@ -7,6 +7,7 @@ framed body as it sends any other body.
 module smithy.http.awschunked
 
 const {type BodyError} = require("smithy.http.body")
+const checksum = require("smithy.http.checksum")
 const {type ChecksumAlgorithm} = require("smithy.http.checksum")
 const {type HttpRequest} = require("smithy.http.request")
 
@@ -38,9 +39,10 @@ export const DEFAULT_CHUNK_SIZE: integer = 65536
 --- because x-amz-decoded-content-length needs it; nil and AlreadyConsumed
 --- when the stream body's reader was already handed out; and LengthMismatch
 --- from the framed reader when the source produces more or fewer bytes than
---- its length, with no trailer written.
---- @raises string "unimplemented"
+--- its length, with no trailer written. The framing itself sits in
+--- smithy.http.checksum, beside the checksum it carries, so
+--- RequestChecksumPolicy.apply can use it.
 --- @raises string when chunkSize is less than 1
 export function frame(request: HttpRequest, algorithm: ChecksumAlgorithm, chunkSize: integer?): (HttpRequest?, BodyError?)
-    error("unimplemented")
+    return checksum.frameAwsChunked(request, algorithm, chunkSize ?? DEFAULT_CHUNK_SIZE)
 end

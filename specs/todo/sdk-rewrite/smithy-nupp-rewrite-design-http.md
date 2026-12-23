@@ -232,9 +232,9 @@ graph TD
 <!-- /task-graph -->
 
 ## Tasks
-- [ ] `smithy-nupp-rewrite-http-level-0` Fill the HTTP body and checksum stubs (**PHASE**)
-  - [ ] `smithy-nupp-rewrite-http-encodings` Frame and compress request bodies (**PARALLEL**)
-    - [ ] `smithy-nupp-rewrite-http-aws-chunked` Implement `aws-chunked` framing and the stream request checksum
+- [x] `smithy-nupp-rewrite-http-level-0` Fill the HTTP body and checksum stubs (**PHASE**)
+  - [x] `smithy-nupp-rewrite-http-encodings` Frame and compress request bodies (**PARALLEL**)
+    - [x] `smithy-nupp-rewrite-http-aws-chunked` Implement `aws-chunked` framing and the stream request checksum
       - Implements: H1.1, H3.1, AR7.2, AR12.2, §D1, §D4, §D5
       - Replaces every stub body in `packages/smithy-http/src/smithy/http/awschunked.nupp`, keeping each stub signature.
       - Changes `packages/smithy-http/src/smithy/http/checksum.nupp`: `RequestChecksumPolicy.apply` frames a stream body of known length with `awsChunked`, sends one of unknown length unchanged and keeps a checksum header the caller set, as its doc states; and `ChecksumStream` replaces the chunk list it keeps for `sha1` and `sha256` with a running `bytes.digest` digest, so every algorithm hashes in bounded memory.
@@ -242,13 +242,13 @@ graph TD
       - Uses: `smithy.http`
       - `httptest/messages`, `httptest/awsChunkedTrailer` and `httptest/requestChecksum` prove the cases of D1, D4 and D5, and the `sha256` memory test of `httptest/awsChunkedTrailer` passes; the pre-ready checks pass.
       - Rollback: revert the PR; the stubs stay and still build.
-    - [ ] `smithy-nupp-rewrite-http-compression` Implement request compression
+    - [x] `smithy-nupp-rewrite-http-compression` Implement request compression
       - Implements: H4.1, AR7.2, §D7
       - Replaces every stub body in `packages/smithy-http/src/smithy/http/compression.nupp`, keeping each stub signature.
       - Uses: `smithy.http`
       - `httptest/requestCompression` proves the cases of D7 and bounded memory on a stream; the pre-ready checks pass.
       - Rollback: revert the PR; the stubs stay and still build.
-  - [ ] `smithy-nupp-rewrite-http-response-checksum` Validate response checksums before delivery
+  - [x] `smithy-nupp-rewrite-http-response-checksum` Validate response checksums before delivery
     - Implements: H3.2, AR7.2, §D6
     - Replaces the stub bodies of `ResponseChecksumPolicy` in `packages/smithy-http/src/smithy/http/checksum.nupp`, keeping each stub signature.
     - Uses: `smithy.http`

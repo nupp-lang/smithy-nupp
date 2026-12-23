@@ -1,0 +1,525 @@
+local test = require("assert")
+const http = require("smithy.http")
+const memory = require("smithy.http.testing.memory")
+local suite = {}
+
+const KIB: integer = 1024
+const MIB: integer = 1024 * 1024
+
+-- A reader of count bytes of a repeating pattern, made as it is read, that
+-- counts its reads and can fail or stop early.
+local record Pattern is io.Reader
+    remaining: integer
+    @readonly piece: string
+    reads: {integer}
+    @readonly failWith: string? = nil
+    @readonly onRead: (function(): nil)? = nil
+
+    function read(exclusive self, count: integer): (string?, string?)
+        self.reads[1] += 1
+        const hook = self.onRead
+        if hook ~= nil then
+            hook()
+        end
+        if self.failWith ~= nil then
+            return nil, self.failWith
+        end
+        const n: integer = math.min(count, self.remaining, #self.piece)
+        self.remaining -= n
+        return self.piece:sub(1, n), nil
+    end
+
+    function readspan(exclusive self, exclusive destination: bytes.span.ByteWriteSpan): (integer?, string?)
+        const piece, problem = self:read(#destination)
+        if piece == nil then
+            return nil, problem
+        end
+        const text = piece as string
+        for index = 1, #text do
+            destination[index] = text:byte(index)
+        end
+        return #text, nil
+    end
+
+    function close(takes self): nil
+        return nil
+    end
+end
+
+-- A 64 KiB block of mixed bytes.
+const BLOCK: string = (function(): string
+    const parts: {string} = {}
+    for index = 1, 64 * KIB do
+        parts[index] = string.char((index * 31 + 7) % 251)
+    end
+    return table.concat(parts)
+end)()
+
+local function pattern(count: integer, reads: {integer}): Pattern
+    return Pattern(remaining = count, piece = BLOCK, reads = reads)
+end
+
+local function uri(): io.URI
+    return io.URI.of("https://example.com/object") as io.URI
+end
+
+local function request(body: http.HttpBody, headers: {{string}}?): http.HttpRequest
+    const builder = http.HttpRequestBuilder("PUT", uri())
+    for _, pair in ipairs(headers ?? {}) do
+        builder:addHeader(pair[1], pair[2])
+    end
+    builder:setBody(body)
+    return builder:build() as http.HttpRequest
+end
+
+local function checksum(algorithm: http.ChecksumAlgorithm, text: string): string
+    const stream = http.ChecksumStream(algorithm, nil)
+    stream:write(text)
+    return (stream:finish()) as string
+end
+
+-- Reads a stream body's reader to its end in steps, and returns the bytes or
+-- the reader's error.
+local function readAll(body: http.HttpBody): (string?, string?)
+    const stream = body as http.StreamBody
+    const reader = stream:reader() as io.Reader
+    const parts: {string} = {}
+    while true do
+        const piece, problem = reader:read(64 * KIB)
+        if piece == nil then
+            reader:close()
+            return nil, problem
+        end
+        if #(piece as string) == 0 then
+            break
+        end
+        parts[#parts + 1] = piece as string
+    end
+    reader:close()
+    return table.concat(parts), nil
+end
+
+-- Reads a stream body's reader to its end and returns the most memory, in
+-- KiB above the start, held at any sample.
+local function peakWhileReading(body: http.HttpBody): number
+    collectgarbage("collect")
+    const base = collectgarbage("count")
+    local peak: number = 0
+    const stream = body as http.StreamBody
+    const reader = stream:reader() as io.Reader
+    local steps: integer = 0
+    while true do
+        const piece = reader:read(64 * KIB)
+        if piece == nil or #(piece as string) == 0 then
+            break
+        end
+        steps += 1
+        if steps % 256 == 0 then
+            collectgarbage("collect")
+            peak = math.max(peak, collectgarbage("count") - base)
+        end
+    end
+    reader:close()
+    return peak
+end
+
+-- D1: messages change by copy, and bodies keep their length and close once.
+function suite.messages(): nil
+    const empty = http.HttpHeaders.empty()
+    const one = empty:with("X-A", "1") as http.HttpHeaders
+    test.eq(empty:hasHeader("x-a"), false)
+    const two = one:with("X-A", "2") as http.HttpHeaders
+    test.eq(two:firstValue("x-a"), "1")
+    test.eq(table.concat(two:allValues("x-a"), ","), "1,2")
+    test.eq(two:hasHeader("X-a"), true)
+    test.eq(two:firstValue("x-b"), nil)
+    test.eq(#two:allValues("x-b"), 0)
+    test.eq(two:hasHeader("x-b"), false)
+
+    const bytesBody = http.ByteBody("payload")
+    test.eq(bytesBody:reader():read(100), "payload")
+    test.eq(bytesBody:reader():read(100), "payload")
+
+    const stream = http.StreamBody(io.Reader.of("abc"), 3, nil)
+    const first = stream:reader()
+    test.eq(first == nil, false)
+    const second, problem = stream:reader()
+    test.eq(second == nil, true)
+    test.eq(problem?.kind, "AlreadyConsumed")
+    if first ~= nil then
+        first:close()
+    end
+
+    const unknown = http.StreamBody(io.Reader.of("abc"), nil, nil)
+    test.eq(unknown:length(), -1)
+    test.eq(unknown:hasKnownLength(), false)
+    test.raises(function(): nil
+        http.StreamBody(io.Reader.of(""), -1, nil)
+    end, "non%-negative")
+
+    unknown:close()
+    unknown:close()
+    bytesBody:close()
+    bytesBody:close()
+    http.EmptyBody.instance():close()
+    http.EmptyBody.instance():close()
+
+    const secret = empty:with("authorization", "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE") as http.HttpHeaders
+    test.eq(tostring(secret):find("AKIDEXAMPLE", 1, true), nil)
+end
+
+-- D4: aws-chunked framing, in Smithy-Java's form, and bounded memory for a
+-- stream body.
+function suite.awsChunkedTrailer(): nil
+    const five = http.awsChunked(request(http.ByteBody("Hello")), "crc32", nil) as http.HttpRequest
+    const fiveBody = five.body as http.ByteBody
+    test.eq(fiveBody.bytes, `5\r\nHello\r\n0\r\nx-amz-checksum-crc32:${checksum("crc32", "Hello")}\r\n\r\n`)
+    test.eq(five.headers:firstValue("content-encoding"), "aws-chunked")
+    test.eq(five.headers:firstValue("x-amz-trailer"), "x-amz-checksum-crc32")
+    test.eq(five.headers:firstValue("x-amz-decoded-content-length"), "5")
+    test.eq(five.headers:firstValue("content-length"), tostring(fiveBody:length()))
+
+    const large = string.rep("a", 150 * KIB)
+    const oneChunk = http.awsChunked(request(http.ByteBody(large)), "crc32", 64 * KIB) as http.HttpRequest
+    test.eq(((oneChunk.body as http.ByteBody).bytes as string):sub(1, 7), "25800\r\n")
+
+    const emptyFramed = "0\r\n\r\n0\r\nx-amz-checksum-crc32:AAAAAA==\r\n\r\n"
+    const empty = http.awsChunked(request(http.ByteBody("")), "crc32", nil) as http.HttpRequest
+    test.eq((empty.body as http.ByteBody).bytes, emptyFramed)
+    const emptyBody = http.awsChunked(request(http.EmptyBody.instance()), "crc32", nil) as http.HttpRequest
+    test.eq((emptyBody.body as http.ByteBody).bytes, emptyFramed)
+
+    const streamed = http.awsChunked(request(http.StreamBody(io.Reader.of(large), #large, nil)), "crc32", 64 * KIB) as http.HttpRequest
+    const framed = readAll(streamed.body) as string
+    const expected = `10000\r\n${large:sub(1, 65536)}\r\n10000\r\n${large:sub(65537, 131072)}\r\n5800\r\n${large:sub(131073)}\r\n0\r\nx-amz-checksum-crc32:${checksum("crc32", large)}\r\n\r\n`
+    test.eq(#framed, #expected)
+    test.eq(framed == expected, true)
+    test.eq(streamed.headers:firstValue("content-length"), tostring(#expected))
+    test.eq((streamed.body as http.StreamBody):length(), #expected)
+    test.eq(streamed.headers:firstValue("x-amz-decoded-content-length"), tostring(#large))
+
+    const defaultSize = http.awsChunked(request(http.StreamBody(io.Reader.of(large), #large, nil)), "crc32", nil) as http.HttpRequest
+    test.eq((readAll(defaultSize.body) as string) == expected, true)
+
+    const emptyStream = http.awsChunked(request(http.StreamBody(io.Reader.of(""), 0, nil)), "crc32", nil) as http.HttpRequest
+    test.eq(readAll(emptyStream.body), emptyFramed)
+
+    const short = http.awsChunked(request(http.StreamBody(io.Reader.of("abcd"), 5, nil)), "crc32", nil) as http.HttpRequest
+    const shortBytes, shortProblem = readAll(short.body)
+    test.eq(shortBytes, nil)
+    test.contains(shortProblem as string, "LengthMismatch")
+
+    const long = http.awsChunked(request(http.StreamBody(io.Reader.of("abcdef"), 5, nil)), "crc32", nil) as http.HttpRequest
+    const longBytes, longProblem = readAll(long.body)
+    test.eq(longBytes, nil)
+    test.contains(longProblem as string, "LengthMismatch")
+
+    const none, unknownProblem = http.awsChunked(request(http.StreamBody(io.Reader.of("abc"), nil, nil)), "crc32", nil)
+    test.eq(none, nil)
+    test.eq(unknownProblem?.kind, "UnknownLength")
+
+    const handed = http.StreamBody(io.Reader.of("abc"), 3, nil)
+    const handedReader = handed:reader()
+    if handedReader ~= nil then
+        handedReader:close()
+    end
+    const spent, spentProblem = http.awsChunked(request(handed), "crc32", nil)
+    test.eq(spent, nil)
+    test.eq(spentProblem?.kind, "AlreadyConsumed")
+
+    const gzipped = http.awsChunked(request(http.ByteBody("x"), {{"content-encoding", "gzip"}}), "crc32", nil) as http.HttpRequest
+    test.eq(gzipped.headers:joined("content-encoding"), "gzip, aws-chunked")
+
+    test.raises(function(): nil
+        http.awsChunked(request(http.ByteBody("x")), "crc32", 0)
+    end, "chunkSize")
+
+    -- 64 MiB through sha256 holds about two chunks, not the body.
+    const reads: {integer} = {0}
+    const big = http.awsChunked(request(http.StreamBody(pattern(64 * MIB, reads), 64 * MIB, nil)), "sha256", nil) as http.HttpRequest
+    const peak = peakWhileReading(big.body)
+    test.eq(peak < 8 * KIB, true, `peak ${peak} KiB above the start`)
+    test.eq(reads[1] > 0, true)
+end
+
+-- D5: a request checksum is computed once, or kept as the caller sent it.
+function suite.requestChecksum(): nil
+    local function apply(algorithm: http.ChecksumAlgorithm, body: http.HttpBody, headers: {{string}}?): (http.HttpRequest?, http.BodyError?)
+        return http.RequestChecksumPolicy(when = "required", algorithm = algorithm):apply(request(body, headers))
+    end
+
+    const crc = apply("crc32c", http.ByteBody("Hello world")) as http.HttpRequest
+    test.eq(crc.headers:firstValue("x-amz-checksum-crc32c"), checksum("crc32c", "Hello world"))
+    test.eq(crc.headers:firstValue("x-amz-checksum-crc32c"), "crUfeA==")
+    const sha1 = apply("sha1", http.ByteBody("Hello world")) as http.HttpRequest
+    test.eq(sha1.headers:firstValue("x-amz-checksum-sha1"), "e1AsOh9IyGCa4hLN+2Od7jlnP14=")
+    const empty = apply("crc32", http.EmptyBody.instance()) as http.HttpRequest
+    test.eq(empty.headers:firstValue("x-amz-checksum-crc32"), "AAAAAA==")
+
+    const supported = http.RequestChecksumPolicy(when = "supported", algorithm = "sha256")
+    const framed = supported:apply(request(http.StreamBody(io.Reader.of("Hello world"), 11, nil))) as http.HttpRequest
+    test.eq(framed.headers:firstValue("x-amz-trailer"), "x-amz-checksum-sha256")
+    test.eq(readAll(framed.body), `b\r\nHello world\r\n0\r\nx-amz-checksum-sha256:ZOyIygCyaOW6GjVnihtTFtIS9PNmskdyMlNKiuyjfzw=\r\n\r\n`)
+
+    for _, when in ipairs({"supported", "required"} as {"supported" | "required"}) do
+        const policy = http.RequestChecksumPolicy(when = when, algorithm = "crc32")
+        const original = request(http.StreamBody(io.Reader.of("abc"), nil, nil))
+        const kept = policy:apply(original) as http.HttpRequest
+        test.eq(rawequal(kept, original), true, when)
+        test.eq(kept.headers:hasHeader("x-amz-checksum-crc32"), false, when)
+    end
+
+    const compression = http.RequestCompressionPolicy()
+    const unknownCompressed = compression:apply(request(http.StreamBody(io.Reader.of(string.rep("a", 100)), nil, nil)), {"gzip"}, {http.Gzip()}) as http.HttpRequest
+    const afterUnknown = http.RequestChecksumPolicy(when = "supported", algorithm = "crc32"):apply(unknownCompressed) as http.HttpRequest
+    test.eq(rawequal(afterUnknown, unknownCompressed), true)
+
+    const knownText = string.rep("b", 20 * KIB)
+    const knownCompressed = compression:apply(request(http.StreamBody(io.Reader.of(knownText), #knownText, nil)), {"gzip"}, {http.Gzip()}) as http.HttpRequest
+    const afterKnown = http.RequestChecksumPolicy(when = "required", algorithm = "crc32"):apply(knownCompressed) as http.HttpRequest
+    const gz = (knownCompressed.body as http.ByteBody).bytes as string
+    test.eq(afterKnown.headers:firstValue("x-amz-checksum-crc32"), checksum("crc32", gz))
+
+    const preset = request(http.ByteBody("Hello world"), {{"x-amz-checksum-crc32", "preset=="}})
+    const unchanged = http.RequestChecksumPolicy(when = "required", algorithm = "crc32"):apply(preset) as http.HttpRequest
+    test.eq(rawequal(unchanged, preset), true)
+    test.eq(table.concat(unchanged.headers:allValues("x-amz-checksum-crc32"), ","), "preset==")
+end
+
+-- A response with headers and body, whose dispose hook counts its calls.
+local function response(headers: {{string}}, body: http.HttpBody, disposals: {integer}): http.HttpResponse
+    return http.HttpResponse(
+        status = 200,
+        headers = http.HttpHeaders.of(headers) as http.HttpHeaders,
+        body = body,
+        transfer = http.TransferState.at("head-received", false),
+        onDispose = function(): nil
+            disposals[1] += 1
+            return nil
+        end
+    )
+end
+
+-- D6: a bounded response body is validated whole, in memory, before any of
+-- it reaches the caller.
+function suite.responseChecksum(): nil
+    const both = http.ResponseChecksumPolicy(when = "supported", algorithms = {"crc32", "crc64nvme"} as {http.ChecksumAlgorithm})
+    const d: {integer} = {0}
+    const twoHeaders = response({{"x-amz-checksum-crc32", "a"}, {"x-amz-checksum-crc64nvme", "b"}}, http.ByteBody("x"), d)
+    test.eq(both:select(twoHeaders, true), "crc64nvme")
+
+    for _, algorithm in ipairs({"crc32", "sha256"} as {http.ChecksumAlgorithm}) do
+        const policy = http.ResponseChecksumPolicy(when = "supported", algorithms = {algorithm} as {http.ChecksumAlgorithm})
+        const value = checksum(algorithm, "Hello world")
+        const header = http.checksumHeader(algorithm)
+
+        const none = response({}, http.ByteBody("Hello world"), {0})
+        test.eq(policy:select(none, true), nil)
+        const keptNone, noAlgorithm = policy:validate(none, true, MIB)
+        test.eq(rawequal(keptNone, none), true)
+        test.eq(noAlgorithm, nil)
+
+        const matching = response({{header, value}}, http.ByteBody("Hello world"), {0})
+        const kept, used = policy:validate(matching, true, MIB)
+        test.eq(rawequal(kept, matching), true)
+        test.eq(used, algorithm)
+
+        const mismatchDisposed: {integer} = {0}
+        const mismatching = response({{header, checksum(algorithm, "other")}}, http.ByteBody("Hello world"), mismatchDisposed)
+        const bad, badAlgorithm, badProblem = policy:validate(mismatching, true, MIB)
+        test.eq(bad, nil)
+        test.eq(badAlgorithm, nil)
+        test.eq(badProblem?.kind, "ChecksumMismatch")
+        test.eq(mismatchDisposed[1], 1)
+
+        const exact = response({{header, value}}, http.StreamBody(io.Reader.of("Hello world"), 11, nil), {0})
+        const loaded, loadedAlgorithm = policy:validate(exact, true, 11)
+        test.eq((loaded as http.HttpResponse).body is http.ByteBody, true)
+        test.eq(((loaded as http.HttpResponse).body as http.ByteBody).bytes, "Hello world")
+        test.eq(loadedAlgorithm, algorithm)
+
+        const streamDisposed: {integer} = {0}
+        const streamReads: {integer} = {0}
+        const wrong = response({{header, checksum(algorithm, "other")}}, http.StreamBody(pattern(11, streamReads), 11, nil), streamDisposed)
+        const wrongResponse, wrongAlgorithm, wrongProblem = policy:validate(wrong, true, 11)
+        test.eq(wrongResponse, nil)
+        test.eq(wrongAlgorithm, nil)
+        test.eq(wrongProblem?.kind, "ChecksumMismatch")
+        test.eq(streamDisposed[1], 1)
+    end
+
+    const crc = http.ResponseChecksumPolicy(when = "supported", algorithms = {"crc32"} as {http.ChecksumAlgorithm})
+    const sha = http.ResponseChecksumPolicy(when = "supported", algorithms = {"crc32"} as {http.ChecksumAlgorithm})
+    const onlySha = response({{"x-amz-checksum-sha256", "x"}}, http.ByteBody("x"), {0})
+    test.eq(sha:select(onlySha, true), nil)
+
+    const overReads: {integer} = {0}
+    const over = response({{"x-amz-checksum-crc32", "x"}}, http.StreamBody(pattern(12, overReads), 12, nil), {0})
+    const overKept, overAlgorithm = crc:validate(over, true, 11)
+    test.eq(rawequal(overKept, over), true)
+    test.eq(overAlgorithm, nil)
+    test.eq(overReads[1], 0)
+
+    const unknownReads: {integer} = {0}
+    const unknown = response({{"x-amz-checksum-crc32", "x"}}, http.StreamBody(pattern(12, unknownReads), nil, nil), {0})
+    test.eq(rawequal(crc:validate(unknown, true, MIB), unknown), true)
+    test.eq(unknownReads[1], 0)
+
+    const shortDisposed: {integer} = {0}
+    const short = response({{"x-amz-checksum-crc32", "x"}}, http.StreamBody(io.Reader.of("abc"), 5, nil), shortDisposed)
+    const shortResponse, shortAlgorithm, shortProblem = crc:validate(short, true, MIB)
+    test.eq(shortResponse, nil)
+    test.eq(shortAlgorithm, nil)
+    test.eq(shortProblem?.kind, "LengthMismatch")
+    test.eq(shortDisposed[1], 1)
+
+    const failedDisposed: {integer} = {0}
+    const failing = Pattern(remaining = 5, piece = BLOCK, reads = {0}, failWith = "reset")
+    const failed = response({{"x-amz-checksum-crc32", "x"}}, http.StreamBody(failing, 5, nil), failedDisposed)
+    const failedResponse, failedAlgorithm, failedProblem = crc:validate(failed, true, MIB)
+    test.eq(failedResponse, nil)
+    test.eq(failedAlgorithm, nil)
+    test.eq(failedProblem?.kind, "ReadFailed")
+    test.eq(failedProblem?.cause, "reset")
+    test.eq(failedDisposed[1], 1)
+
+    -- A cancel of the caller's task scope while the body is read.
+    const scope = coroutine.scope()
+    const cancelDisposed: {integer} = {0}
+    local cancelProblem: http.BodyError? = nil
+    scope:spawn(|| -> do
+        const stopping = Pattern(remaining = 5, piece = BLOCK, reads = {0}, onRead = function(): nil
+            scope:cancel("caller stopped")
+            return nil
+        end)
+        const cancelled = response({{"x-amz-checksum-crc32", "x"}}, http.StreamBody(stopping, 5, nil), cancelDisposed)
+        const cancelledResponse, cancelledAlgorithm, problem = crc:validate(cancelled, true, MIB)
+        test.eq(cancelledResponse, nil)
+        test.eq(cancelledAlgorithm, nil)
+        cancelProblem = problem
+        return nil
+    end)
+    scope:close()
+    test.eq(cancelProblem?.kind, "Cancelled")
+    test.eq(cancelDisposed[1], 1)
+
+    -- The validated response takes over the transport's dispose hook.
+    const script: {memory.ScriptedExchange} = {
+        memory.ScriptedExchange(status = 200, headers = {{"x-amz-checksum-crc32", "i9aeUg=="}}, body = "Hello world"),
+    }
+    const transport = memory.InMemoryTransport(script)
+    const sent = transport:send(request(http.ByteBody("q")), http.TransportOptions()) as http.HttpResponse
+    sent.body = http.StreamBody(io.Reader.of("Hello world"), 11, nil)
+    const validated, validatedAlgorithm = crc:validate(sent, true, MIB)
+    test.eq(validatedAlgorithm, "crc32")
+    test.eq(transport:liveResponses(), 1)
+    const delivered = validated as http.HttpResponse
+    delivered:close()
+    test.eq(transport:liveResponses(), 0)
+    delivered:close()
+    test.eq(transport:liveResponses(), 0)
+    transport:close()
+
+    const head = response({{"x-amz-checksum-crc32", "x"}}, http.EmptyBody.instance(), {0})
+    const headKept, headAlgorithm = crc:validate(head, true, MIB)
+    test.eq(rawequal(headKept, head), true)
+    test.eq(headAlgorithm, nil)
+
+    const zeroReads: {integer} = {0}
+    const zero = response({{"x-amz-checksum-crc32", "x"}}, http.StreamBody(pattern(1, zeroReads), 1, nil), {0})
+    test.eq(rawequal(crc:validate(zero, true, 0), zero), true)
+    test.eq(zeroReads[1], 0)
+    const zeroBytes = response({{"x-amz-checksum-crc32", "i9aeUg=="}}, http.ByteBody("Hello world"), {0})
+    test.eq(select(2, crc:validate(zeroBytes, true, 0)), "crc32")
+
+    test.raises(function(): nil
+        crc:validate(response({}, http.ByteBody("x"), {0}), true, -1)
+    end, "limitBytes")
+
+    const composite = response({{"x-amz-checksum-crc32", "abc==-3"}}, http.ByteBody("x"), {0})
+    test.eq(crc:select(composite, true), nil)
+    const compositeKept, compositeAlgorithm = crc:validate(composite, true, MIB)
+    test.eq(rawequal(compositeKept, composite), true)
+    test.eq(compositeAlgorithm, nil)
+
+    const required = http.ResponseChecksumPolicy(when = "required", algorithms = {"crc32"} as {http.ChecksumAlgorithm})
+    const notRequested = response({{"x-amz-checksum-crc32", "x"}}, http.ByteBody("x"), {0})
+    test.eq(required:select(notRequested, false), nil)
+    test.eq(select(2, required:validate(notRequested, false, MIB)), nil)
+
+    -- A 64 MiB stream past a 1 MiB limit comes back unread.
+    const bigReads: {integer} = {0}
+    const big = response({{"x-amz-checksum-sha256", "x"}}, http.StreamBody(pattern(64 * MIB, bigReads), 64 * MIB, nil), {0})
+    const shaPolicy = http.ResponseChecksumPolicy(when = "supported", algorithms = {"sha256"} as {http.ChecksumAlgorithm})
+    test.eq(rawequal(shaPolicy:validate(big, true, MIB), big), true)
+    test.eq(bigReads[1], 0)
+end
+
+-- D7: a request body is compressed when the policy allows it.
+function suite.requestCompression(): nil
+    const policy = http.RequestCompressionPolicy()
+    const gzip: {http.CompressionAlgorithm} = {http.Gzip()}
+    local function gunzip(text: string): string
+        return bytes.compress("gzip"):decompress(text)
+    end
+
+    const text = string.rep("abcdefgh", 20 * KIB // 8)
+    const compressed = policy:apply(request(http.ByteBody(text)), {"gzip"}, gzip) as http.HttpRequest
+    const gz = (compressed.body as http.ByteBody).bytes as string
+    test.eq(gunzip(gz), text)
+    test.eq(compressed.headers:firstValue("content-encoding"), "gzip")
+    test.eq(compressed.headers:firstValue("content-length"), tostring(#gz))
+
+    const exact = string.rep("x", policy.minCompressionSizeBytes)
+    const atMinimum = policy:apply(request(http.ByteBody(exact)), {"gzip"}, gzip) as http.HttpRequest
+    test.eq(atMinimum.headers:firstValue("content-encoding"), "gzip")
+    const below = request(http.ByteBody(exact:sub(2)))
+    test.eq(rawequal(policy:apply(below, {"gzip"}, gzip), below), true)
+
+    const unknown = policy:apply(request(http.StreamBody(io.Reader.of(text), nil, nil)), {"gzip"}, gzip) as http.HttpRequest
+    test.eq(unknown.body is http.StreamBody, true)
+    test.eq((unknown.body as http.StreamBody):length(), -1)
+    test.eq(unknown.headers:firstValue("content-encoding"), "gzip")
+    test.eq(unknown.headers:hasHeader("content-length"), false)
+    test.eq(gunzip(readAll(unknown.body) as string), text)
+
+    const known = policy:apply(request(http.StreamBody(io.Reader.of(text), #text, nil)), {"gzip"}, gzip) as http.HttpRequest
+    test.eq(known.body is http.ByteBody, true)
+    test.eq(gunzip((known.body as http.ByteBody).bytes as string), text)
+    test.eq(known.headers:firstValue("content-length"), tostring((known.body as http.ByteBody):length()))
+
+    const small = request(http.StreamBody(io.Reader.of(string.rep("y", KIB)), KIB, nil))
+    test.eq(rawequal(policy:apply(small, {"gzip"}, gzip), small), true)
+
+    const brotli = policy:apply(request(http.ByteBody(text), {{"content-encoding", "br"}}), {"gzip"}, gzip) as http.HttpRequest
+    test.eq(brotli.headers:joined("content-encoding"), "br, gzip")
+
+    const disabled = http.RequestCompressionPolicy(disabled = true)
+    const off = request(http.ByteBody(text))
+    test.eq(rawequal(disabled:apply(off, {"gzip"}, gzip), off), true)
+    const offStream = request(http.StreamBody(io.Reader.of(text), nil, nil))
+    test.eq(rawequal(disabled:apply(offStream, {"gzip"}, gzip), offStream), true)
+
+    for _, size in ipairs({-1, 10485761}) do
+        const invalid = http.RequestCompressionPolicy(minCompressionSizeBytes = size)
+        test.contains(http.RequestCompressionPolicy.validate(invalid) as string, "minCompressionSizeBytes")
+        test.raises(function(): nil
+            invalid:apply(request(http.ByteBody(text)), {"gzip"}, gzip)
+        end, "minCompressionSizeBytes")
+    end
+    for _, size in ipairs({0, 10485760}) do
+        test.eq(http.RequestCompressionPolicy.validate(http.RequestCompressionPolicy(minCompressionSizeBytes = size)), nil)
+    end
+
+    const firstSupported = policy:apply(request(http.ByteBody(text)), {"br", "gzip"}, gzip) as http.HttpRequest
+    test.eq(firstSupported.headers:firstValue("content-encoding"), "gzip")
+
+    -- 64 MiB of unknown length is compressed in bounded memory.
+    const reads: {integer} = {0}
+    const big = policy:apply(request(http.StreamBody(pattern(64 * MIB, reads), nil, nil)), {"gzip"}, gzip) as http.HttpRequest
+    const peak = peakWhileReading(big.body)
+    test.eq(peak < 8 * KIB, true, `peak ${peak} KiB above the start`)
+    test.eq(reads[1] > 0, true)
+end
+
+return suite
