@@ -1,14 +1,16 @@
 --[[
 smithy.schema.eventstream: the event stream contracts, as Smithy-Java's
-core serde.event package: frames and their processors, encoders and
-decoders, and the event stream a protocol writes and reads. The AWS frame
-codec is smithy.eventstream's.
+core serde.event package: frames and their processors, event and frame
+encoders and decoders with their factories, the event stream a protocol
+writes and reads, and its binding to a request or response body. The AWS
+frame codec and event mapping are smithy.eventstream's.
 ]]
 module smithy.schema.eventstream
 
 const {type Schema} = require("smithy.schema.schema")
 const {type Context} = require("smithy.schema.context")
 const {type SerializableStruct, type ShapeSerializer, type ShapeDeserializer} = require("smithy.schema.serialization")
+const {type StreamBody} = require("smithy.http")
 
 --- One frame of an event stream, as Smithy-Java's Frame.
 export interface Frame<T>
@@ -17,28 +19,19 @@ end
 
 --- Transforms each frame, such as a signer does, as Smithy-Java's
 --- FrameProcessor. closingFrame returns the frame to send after the last,
---- or nil; it is required, since a cross-module override of an interface
---- default doesn't compile at the pinned compiler.
+--- or nil; it is required where Smithy-Java defaults it, since a
+--- cross-module override of an interface default whose body can't suspend
+--- is refused at the pinned compiler (NUPP2118).
 export interface FrameProcessor<F>
     transformFrame: function(self: FrameProcessor<F>, frame: F): F
     closingFrame: function(self: FrameProcessor<F>): F?
 end
 
--- Smithy-Java's FrameProcessor.IdentityFrameProcessor.
-local record IdentityFrameProcessor is FrameProcessor<any>
-    function transformFrame(self, frame: any): any
-        return frame
-    end
-
-    function closingFrame(self): any
-        return nil
-    end
-end
-
 --- Returns the processor that passes each frame unchanged and sends no
 --- closing frame, as Smithy-Java's FrameProcessor.identity().
+--- @raises string "unimplemented"
 export function identityFrameProcessor(): FrameProcessor<any>
-    return IdentityFrameProcessor()
+    error("unimplemented")
 end
 
 --- Encodes a frame to bytes, as Smithy-Java's FrameEncoder.
@@ -56,6 +49,7 @@ end
 export interface EventEncoder<F>
     encode: function(self: EventEncoder<F>, item: SerializableStruct): F
     encodeFailure: function(self: EventEncoder<F>, failure: any): F
+    --- The frame after the last event, or nil; required, as FrameProcessor's is.
     closingFrame: function(self: EventEncoder<F>): F?
 end
 
@@ -65,10 +59,34 @@ export interface EventDecoder<F>
     decodeInitialEvent: function(self: EventDecoder<F>, frame: F, stream: EventStream<any>): SerializableStruct
 end
 
---- A failure of an event stream, as Smithy-Java's EventStreamingException.
+--- Makes a protocol's event and frame encoders, as Smithy-Java's
+--- EventEncoderFactory.
+export interface EventEncoderFactory<F>
+    newEventEncoder: function(self: EventEncoderFactory<F>): EventEncoder<F>
+    newFrameEncoder: function(self: EventEncoderFactory<F>): FrameEncoder<F>
+    contentType: function(self: EventEncoderFactory<F>): string
+end
+
+--- Makes a protocol's event and frame decoders, as Smithy-Java's
+--- EventDecoderFactory.
+export interface EventDecoderFactory<F>
+    newEventDecoder: function(self: EventDecoderFactory<F>): EventDecoder<F>
+    newFrameDecoder: function(self: EventDecoderFactory<F>): FrameDecoder<F>
+end
+
+--- Returns a factory whose event encoders pass each frame, and the closing
+--- frame, through processor after factory's encoder, as Smithy-Java's
+--- EventEncoderFactory.withFrameProcessor and ProcessingEventEncoder.
+--- @raises string "unimplemented"
+export function withFrameProcessor<F>(factory: EventEncoderFactory<F>, processor: FrameProcessor<F>): EventEncoderFactory<F>
+    error("unimplemented")
+end
+
+--- A failure of an event stream, as Smithy-Java's EventStreamingException:
+--- an error code and an error message, which hold no secret.
 export record EventStreamingException
-    @readonly message: string
-    @readonly cause: any = nil
+    @readonly errorCode: string
+    @readonly errorMessage: string
 end
 
 --- The reading end of an event stream, as Smithy-Java's EventStreamReader.
@@ -76,10 +94,10 @@ export record EventStreamReader<T>
     @private stream: EventStream<T>
 
     --- Returns the next event, or nil at the end.
-    --- @raises EventStreamingException when the writer closed with an error;
-    --- "unimplemented: smithy-nupp-rewrite-streaming-contracts" until that task lands.
+    --- @raises EventStreamingException when the writer closed with an error
+    --- @raises string "unimplemented"
     function read(self): T?
-        error("unimplemented: smithy-nupp-rewrite-streaming-contracts")
+        error("unimplemented")
     end
 end
 
@@ -88,9 +106,9 @@ export record EventStreamWriter<T>
     @private stream: EventStream<T>
 
     --- Writes one event.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-streaming-contracts" until that task lands.
+    --- @raises string "unimplemented"
     function write(self, event: T): nil
-        error("unimplemented: smithy-nupp-rewrite-streaming-contracts")
+        error("unimplemented")
     end
 end
 
@@ -101,37 +119,107 @@ export record EventStream<T>
     @private failure: any = nil
     @private closed: boolean = false
 
+    --- Returns a new event stream to write to, as Smithy-Java's
+    --- EventStream.newWriter().
+    --- @raises string "unimplemented"
+    function newWriter(): EventStream<T>
+        error("unimplemented")
+    end
+
     --- Returns the reading end.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-streaming-contracts" until that task lands.
+    --- @raises string "unimplemented"
     function asReader(self): EventStreamReader<T>
-        error("unimplemented: smithy-nupp-rewrite-streaming-contracts")
+        error("unimplemented")
     end
 
     --- Returns the writing end.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-streaming-contracts" until that task lands.
+    --- @raises string "unimplemented"
     function asWriter(self): EventStreamWriter<T>
-        error("unimplemented: smithy-nupp-rewrite-streaming-contracts")
+        error("unimplemented")
     end
 
     --- Ends the stream; a second close does nothing.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-streaming-contracts" until that task lands.
+    --- @raises string "unimplemented"
     function close(self): nil
-        error("unimplemented: smithy-nupp-rewrite-streaming-contracts")
+        error("unimplemented")
     end
 
     --- Ends the stream so the reader fails with failure after the events
     --- written before it.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-streaming-contracts" until that task lands.
+    --- @raises string "unimplemented"
     function closeWithError(self, failure: any): nil
-        error("unimplemented: smithy-nupp-rewrite-streaming-contracts")
+        error("unimplemented")
     end
 end
 
---- Returns a new event stream to write to, as Smithy-Java's
---- EventStream.newWriter().
---- @raises string "unimplemented: smithy-nupp-rewrite-streaming-contracts" until that task lands.
-export function newEventStreamWriter<T>(): EventStreamWriter<T>
-    error("unimplemented: smithy-nupp-rewrite-streaming-contracts")
+--- The writer of an outgoing event stream bound to a request body, as
+--- Smithy-Java's ProtocolEventStreamWriter: the protocol sets its encoder
+--- factory and initial event, a signer adds its frame processor, and
+--- activate starts encoding the written events into the body.
+export record ProtocolEventStreamWriter<F>
+    @private stream: EventStream<any>
+    @private processors: {FrameProcessor<F>}
+
+    --- Returns the writer of stream, as Smithy-Java's ProtocolEventStreamWriter.of.
+    --- @raises string "unimplemented"
+    function of(stream: EventStream<any>): ProtocolEventStreamWriter<F>
+        error("unimplemented")
+    end
+
+    --- Returns the request body the encoded frames flow into.
+    --- @raises string "unimplemented"
+    function toDataStream(self): StreamBody
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function setEventEncoderFactory(self, factory: EventEncoderFactory<F>): nil
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function setInitialEvent(self, initialEvent: SerializableStruct): nil
+        error("unimplemented")
+    end
+
+    --- Adds processor after the ones added before it.
+    --- @raises string "unimplemented"
+    function addFrameProcessor(self, processor: FrameProcessor<F>): nil
+        error("unimplemented")
+    end
+
+    --- Starts encoding: the initial event first, then each written event.
+    --- @raises string "unimplemented"
+    function activate(self): nil
+        error("unimplemented")
+    end
+end
+
+--- The reader of an incoming event stream bound to a response body, as
+--- Smithy-Java's ProtocolEventStreamReader.
+export record ProtocolEventStreamReader<F>
+    @private body: StreamBody
+    @private factory: EventDecoderFactory<F>
+    @private initialEventExpected: boolean
+
+    --- Returns the reader of body's frames, as Smithy-Java's
+    --- ProtocolEventStreamReader.newReader.
+    --- @raises string "unimplemented"
+    function newReader(body: StreamBody, factory: EventDecoderFactory<F>, initialEventExpected: boolean): ProtocolEventStreamReader<F>
+        error("unimplemented")
+    end
+
+    --- Returns the initial event, the first frame, when one is expected.
+    --- @raises string "unimplemented"
+    function readInitialEvent(self): SerializableStruct?
+        error("unimplemented")
+    end
+
+    --- Returns the event stream of the frames after the initial event.
+    --- @raises string "unimplemented"
+    function eventStream(self): EventStream<any>
+        error("unimplemented")
+    end
 end
 
 --- An auth scheme that signs event stream frames, the member Smithy-Java's
@@ -146,9 +234,9 @@ end
 --- Returns scheme's event signer for identity, or the identity processor
 --- when the scheme has none, as Smithy-Java's AuthScheme.eventSigner
 --- defaults to FrameProcessor.identity().
---- @raises string "unimplemented: smithy-nupp-rewrite-streaming-contracts" until that task lands.
+--- @raises string "unimplemented"
 export function eventSignerOf(scheme: any, identity: any, context: Context, seedSignature: string): FrameProcessor<any>
-    error("unimplemented: smithy-nupp-rewrite-streaming-contracts")
+    error("unimplemented")
 end
 
 --- A serializer that writes event streams, the member Smithy-Java's
@@ -165,16 +253,16 @@ end
 
 --- Writes stream through serializer's writeEventStream, as Smithy-Java's
 --- ShapeSerializer.writeEventStream.
---- @raises string "Cannot write event stream with this serializer" when it
---- has none; "unimplemented: smithy-nupp-rewrite-streaming-contracts" until that task lands.
+--- @raises string "Cannot write event stream with this serializer" when it has none
+--- @raises string "unimplemented"
 export function writeEventStream(serializer: ShapeSerializer, schema: Schema, stream: EventStream<any>): nil
-    error("unimplemented: smithy-nupp-rewrite-streaming-contracts")
+    error("unimplemented")
 end
 
 --- Reads an event stream through deserializer's readEventStream, as
 --- Smithy-Java's ShapeDeserializer.readEventStream.
---- @raises string "Cannot read event stream from this deserializer" when it
---- has none; "unimplemented: smithy-nupp-rewrite-streaming-contracts" until that task lands.
+--- @raises string "Cannot read event stream from this deserializer" when it has none
+--- @raises string "unimplemented"
 export function readEventStream(deserializer: ShapeDeserializer, schema: Schema): EventStream<any>
-    error("unimplemented: smithy-nupp-rewrite-streaming-contracts")
+    error("unimplemented")
 end

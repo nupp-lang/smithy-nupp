@@ -10,26 +10,24 @@ const {type FrameEncoder, type FrameDecoder} = require("smithy.schema")
 const {type AwsEventFrame} = require("smithy.eventstream.frame")
 const {type BodyError} = require("smithy.http")
 
---- The largest message the decoder reads, 16 MiB, as the format allows.
-export const MAX_MESSAGE_BYTES: integer = 16 * 1024 * 1024
-
 --- Encodes frames to messages, as Smithy-Java's AwsFrameEncoder.
 export record AwsFrameEncoder is FrameEncoder<AwsEventFrame>
-    --- @raises string "unimplemented: smithy-nupp-rewrite-streaming-frames" until that task lands.
+    --- @raises string "unimplemented"
     function encode(self, frame: AwsEventFrame): string
-        error("unimplemented: smithy-nupp-rewrite-streaming-frames")
+        error("unimplemented")
     end
 end
 
 --- Decodes messages to frames, keeping a partial message for the next
---- call, as Smithy-Java's AwsFrameDecoder.
+--- call, as Smithy-Java's AwsFrameDecoder. A message over 16 MiB, the
+--- format's limit, fails before its payload is read.
 export record AwsFrameDecoder is FrameDecoder<AwsEventFrame>
     @private pending: string = ""
 
     --- Returns the frames the bytes complete.
-    --- @raises BodyError on a wrong length, header or CRC, naming the part;
-    --- "unimplemented: smithy-nupp-rewrite-streaming-frames" until that task lands.
+    --- @raises BodyError on a wrong length, header or CRC, naming the part
+    --- @raises string "unimplemented"
     function decode(self, bytes: string): {AwsEventFrame}
-        error("unimplemented: smithy-nupp-rewrite-streaming-frames")
+        error("unimplemented")
     end
 end

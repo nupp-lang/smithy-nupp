@@ -68,4 +68,3 @@ export const EventStreamUnsupported = eventstream.EventStreamUnsupported
 export const canReplay = streaming.canReplay
 export type ChecksummedChunks = streaming.ChecksummedChunks
 export const chunkedChecksumBody = streaming.chunkedChecksumBody
-export const streamChecksumBody = streaming.streamChecksumBody

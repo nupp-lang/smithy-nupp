@@ -1,14 +1,21 @@
 --[[
 smithy.client.plugin: the client plugin contract, as Smithy-Java's
-ClientPlugin and ClientPlugin.Phase, and the settings a plugin configures,
-as Smithy-Java's ClientSetting, with the source of each value.
+ClientPlugin and ClientPlugin.Phase, the ClientSetting mixin, and the
+config builder a plugin configures, as Smithy-Java's ClientConfig.Builder,
+with the source of each value.
 ]]
 module smithy.client.plugin
 
 const {type Context, type ContextKey} = require("smithy.schema")
+const endpoints = require("smithy.endpoints")
+const {type AuthScheme, type IdentityResolver} = require("smithy.auth")
+const {type RetryStrategy} = require("smithy.retry")
+const {type ClientInterceptor} = require("smithy.client.interceptor")
 
---- Where a setting came from, highest precedence first.
-export type ConfigSource = "override" | "client" | "plugin" | "default"
+--- Where a setting came from, highest precedence first. smithy.client
+--- writes override, client, plugin and default; an AWS client's settings
+--- add environment and profile.
+export type ConfigSource = "override" | "client" | "environment" | "profile" | "plugin" | "default"
 
 --- One setting's value and its source.
 export record ConfigValue
@@ -16,30 +23,82 @@ export record ConfigValue
     @readonly source: ConfigSource
 end
 
---- The settings of a client under construction, as Smithy-Java's
---- ClientSetting over a Context: putConfig sets a value, putConfigIfAbsent
---- sets it only when no source of higher precedence did.
-export record ClientSetting
+--- The config setters a builder offers, as Smithy-Java's ClientSetting
+--- mixin: putConfig sets a value, putConfigIfAbsent sets it only when none
+--- is set.
+export interface ClientSetting
+    putConfig: function<T>(self: ClientSetting, key: ContextKey<T>, value: T): nil
+    putConfigIfAbsent: function<T>(self: ClientSetting, key: ContextKey<T>, value: T): nil
+end
+
+--- A client's settings under construction, as Smithy-Java's
+--- ClientConfig.Builder, with the ClientSetting mixin. Each value keeps the
+--- source it came from, the source of the plugin or caller writing it, so a
+--- value of higher precedence is never replaced by one of lower.
+export record ClientConfigBuilder is ClientSetting
+    @readonly source: ConfigSource
     @private values: {[any]: ConfigValue}
-    @readonly context: Context
+    @private interceptorList: {ClientInterceptor}
+    @private resolverList: {IdentityResolver}
+    @private schemeList: {AuthScheme}
 
-    --- Sets key to value from source, unless a source of higher precedence
-    --- set it.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-client-config" until that task lands.
-    function putConfig<T>(self, key: ContextKey<T>, value: T, source: ConfigSource): nil
-        error("unimplemented: smithy-nupp-rewrite-client-config")
+    --- @raises string "unimplemented"
+    function putConfig<T>(self, key: ContextKey<T>, value: T): nil
+        error("unimplemented")
     end
 
-    --- Sets key to value from source only when it has no value yet.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-client-config" until that task lands.
-    function putConfigIfAbsent<T>(self, key: ContextKey<T>, value: T, source: ConfigSource): nil
-        error("unimplemented: smithy-nupp-rewrite-client-config")
+    --- @raises string "unimplemented"
+    function putConfigIfAbsent<T>(self, key: ContextKey<T>, value: T): nil
+        error("unimplemented")
     end
 
-    --- Returns key's value and source, or nil.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-client-config" until that task lands.
+    --- Returns key's value and its source, or nil.
+    --- @raises string "unimplemented"
     function get<T>(self, key: ContextKey<T>): ConfigValue?
-        error("unimplemented: smithy-nupp-rewrite-client-config")
+        error("unimplemented")
+    end
+
+    --- Adds an interceptor after the ones added before it.
+    --- @raises string "unimplemented"
+    function addInterceptor(self, interceptor: ClientInterceptor): nil
+        error("unimplemented")
+    end
+
+    --- Adds an identity resolver; one the client sets replaces every
+    --- resolver of its identity type a plugin added.
+    --- @raises string "unimplemented"
+    function addIdentityResolver(self, resolver: IdentityResolver): nil
+        error("unimplemented")
+    end
+
+    --- Adds auth schemes the client supports.
+    --- @raises string "unimplemented"
+    function putSupportedAuthSchemes(self, schemes: {AuthScheme}): nil
+        error("unimplemented")
+    end
+
+    --- Sets the retry strategy, by this builder's source's precedence.
+    --- @raises string "unimplemented"
+    function retryStrategy(self, strategy: RetryStrategy): nil
+        error("unimplemented")
+    end
+
+    --- Sets the endpoint resolver, by this builder's source's precedence.
+    --- @raises string "unimplemented"
+    function endpointResolver(self, resolver: endpoints.EndpointResolver): nil
+        error("unimplemented")
+    end
+
+    --- Adds a plugin, applied after the ones the builder holds.
+    --- @raises string "unimplemented"
+    function addPlugin(self, plugin: ClientPlugin): nil
+        error("unimplemented")
+    end
+
+    --- Returns the context of the settings, for a value no setter names.
+    --- @raises string "unimplemented"
+    function context(self): Context
+        error("unimplemented")
     end
 end
 
@@ -47,26 +106,22 @@ end
 export type ClientPluginPhase = "FIRST" | "BEFORE_DEFAULTS" | "DEFAULTS" | "AFTER_DEFAULTS"
     | "BEFORE_APPLY" | "APPLY" | "AFTER_APPLY" | "LAST"
 
---- The phases in order.
-export const CLIENT_PLUGIN_PHASES: {ClientPluginPhase} = {
-    "FIRST", "BEFORE_DEFAULTS", "DEFAULTS", "AFTER_DEFAULTS", "BEFORE_APPLY", "APPLY", "AFTER_APPLY", "LAST",
-} as {ClientPluginPhase}
-
 --- A plugin that configures a client, as Smithy-Java's ClientPlugin.
---- childPlugins and pluginPhase are required: a cross-module override of an
---- interface default doesn't compile at the pinned compiler.
+--- childPlugins and pluginPhase are required where Smithy-Java defaults
+--- them to none and APPLY: a cross-module override of an interface default
+--- whose body can't suspend is refused at the pinned compiler (NUPP2118).
 export interface ClientPlugin
     --- The plugin's name; a client applies each name once, where Smithy-Java
     --- skips a plugin class it applied, since Nupp has no class identity.
     name: function(self: ClientPlugin): string
-    configureClient: function(self: ClientPlugin, settings: ClientSetting): nil
+    configureClient: function(self: ClientPlugin, config: ClientConfigBuilder): nil
     childPlugins: function(self: ClientPlugin): {ClientPlugin}
     pluginPhase: function(self: ClientPlugin): ClientPluginPhase
 end
 
 --- Returns plugins and their children in application order: by phase,
 --- each parent before its children, each name once.
---- @raises string "unimplemented: smithy-nupp-rewrite-client-config" until that task lands.
+--- @raises string "unimplemented"
 export function orderPlugins(plugins: {ClientPlugin}): {ClientPlugin}
-    error("unimplemented: smithy-nupp-rewrite-client-config")
+    error("unimplemented")
 end

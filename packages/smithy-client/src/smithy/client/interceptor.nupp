@@ -1,14 +1,37 @@
 --[[
 smithy.client.interceptor: the interceptor hooks of a call, as Smithy-Java's
-ClientInterceptor and its hook records. An interface default can't be
-overridden across modules at the pinned compiler, so an interceptor is a
-record of optional hook functions: it sets only the hooks it needs.
+ClientInterceptor and its hook records, and a call's override settings. A
+cross-module override of an interface default whose body can't suspend is
+refused at the pinned compiler (NUPP2118), so an interceptor is a record of
+optional hook functions where Smithy-Java's has no-op defaults: it sets only
+the hooks it needs.
 ]]
 module smithy.client.interceptor
 
 const schema = require("smithy.schema")
 const http = require("smithy.http")
 const {type Context} = require("smithy.schema")
+const {type ClientConfig} = require("smithy.client.pipeline")
+const {type AuthScheme, type IdentityResolver} = require("smithy.auth")
+const {type RetryStrategy} = require("smithy.retry")
+
+--- One call's settings over the client's, as Smithy-Java's
+--- RequestOverrideConfig. nil keeps the client's.
+export record RequestOverrideConfig
+    @readonly interceptors: {ClientInterceptor} = {}
+    @readonly identityResolvers: {IdentityResolver}? = nil
+    @readonly supportedAuthSchemes: {AuthScheme}? = nil
+    @readonly retryStrategy: RetryStrategy? = nil
+    @readonly context: Context? = nil
+end
+
+--- The call before it starts, with the config it runs under, as
+--- Smithy-Java's CallHook.
+export record CallHook
+    @readonly operation: schema.ApiOperation
+    @readonly input: schema.SerializableShape
+    @readonly config: ClientConfig
+end
 
 --- The input of a call, as Smithy-Java's InputHook.
 export record InputHook
@@ -31,7 +54,7 @@ export record ResponseHook
     @readonly context: Context
     @readonly input: schema.SerializableShape
     @readonly request: http.HttpRequest
-    @readonly response: http.HttpResponse?
+    @readonly response: http.HttpResponse
 end
 
 --- The output of an attempt or the call, as Smithy-Java's OutputHook, with
@@ -47,10 +70,16 @@ export record OutputHook
 end
 
 --- A call's interceptor, as Smithy-Java's ClientInterceptor: each field is
---- one of its twenty hooks, nil when the interceptor doesn't use it. A read
---- hook sees its phase's value; a modify hook returns the value to use.
+--- one of its hooks, nil where Smithy-Java's default would run. A read hook
+--- sees its phase's value; a modify hook returns the value to use.
+--- modifyBeforeCall returns the settings the call runs under, or nil to
+--- keep them: Smithy-Java's returns a new ClientConfig, and a Nupp
+--- ClientConfig owns its transport. interceptCall wraps the whole call,
+--- outside the retry loop, calling next to run it; a set interceptCall is
+--- Smithy-Java's interceptCalls() returning true.
 export record ClientInterceptor
-    @readonly modifyBeforeCall: (function(hook: InputHook): nil)? = nil
+    @readonly modifyBeforeCall: (function(hook: CallHook): RequestOverrideConfig?)? = nil
+    @readonly interceptCall: (function(hook: InputHook, next: function(hook: InputHook): any): any)? = nil
     @readonly readBeforeExecution: (function(hook: InputHook): nil)? = nil
     @readonly modifyBeforeSerialization: (function(hook: InputHook): schema.SerializableShape)? = nil
     @readonly readBeforeSerialization: (function(hook: InputHook): nil)? = nil
@@ -74,7 +103,7 @@ end
 
 --- Returns one interceptor that runs each of interceptors' hooks in order,
 --- as Smithy-Java's ClientInterceptor.chain.
---- @raises string "unimplemented: smithy-nupp-rewrite-client-attempt-loop" until that task lands.
+--- @raises string "unimplemented"
 export function chainInterceptors(interceptors: {ClientInterceptor}): ClientInterceptor
-    error("unimplemented: smithy-nupp-rewrite-client-attempt-loop")
+    error("unimplemented")
 end

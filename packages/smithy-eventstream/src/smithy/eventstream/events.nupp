@@ -1,0 +1,87 @@
+--[[
+smithy.eventstream.events: the mapping between a modeled event and an AWS
+event stream frame, as Smithy-Java's aws-event-streams AwsEventEncoderFactory
+and AwsEventDecoderFactory over its package-private AwsEventShapeEncoder and
+AwsEventShapeDecoder: the :message-type, :event-type, :exception-type and
+:content-type headers, the initial event and the payload through a codec.
+Every protocol that carries AWS event streams uses this one mapping.
+]]
+module smithy.eventstream.events
+
+const {type ApiOperation, type Codec, type EventEncoderFactory, type EventDecoderFactory, type EventEncoder, type EventDecoder, type FrameEncoder, type FrameDecoder, type EventStreamingException} = require("smithy.schema")
+const {type AwsEventFrame} = require("smithy.eventstream.frame")
+
+--- The event type of an initial request or response, as Smithy-Java's
+--- InitialEventType.
+export type InitialEventType = "initial-request" | "initial-response"
+
+--- Makes the encoders of one operation's event stream, as Smithy-Java's
+--- AwsEventEncoderFactory.
+export record AwsEventEncoderFactory is EventEncoderFactory<AwsEventFrame>
+    @private operation: ApiOperation
+    @private codec: Codec
+    @private payloadMediaType: string
+    @private input: boolean
+    @private exceptionHandler: function(failure: any): EventStreamingException
+
+    --- The factory of the operation's input stream, as
+    --- AwsEventEncoderFactory.forInputStream.
+    --- @raises string "unimplemented"
+    function forInputStream(operation: ApiOperation, codec: Codec, payloadMediaType: string, exceptionHandler: function(failure: any): EventStreamingException): AwsEventEncoderFactory
+        error("unimplemented")
+    end
+
+    --- The factory of the operation's output stream, as
+    --- AwsEventEncoderFactory.forOutputStream.
+    --- @raises string "unimplemented"
+    function forOutputStream(operation: ApiOperation, codec: Codec, payloadMediaType: string, exceptionHandler: function(failure: any): EventStreamingException): AwsEventEncoderFactory
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function newEventEncoder(self): EventEncoder<AwsEventFrame>
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function newFrameEncoder(self): FrameEncoder<AwsEventFrame>
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function contentType(self): string
+        error("unimplemented")
+    end
+end
+
+--- Makes the decoders of one operation's event stream, as Smithy-Java's
+--- AwsEventDecoderFactory.
+export record AwsEventDecoderFactory is EventDecoderFactory<AwsEventFrame>
+    @private operation: ApiOperation
+    @private codec: Codec
+    @private input: boolean
+
+    --- The factory of the operation's input stream, as
+    --- AwsEventDecoderFactory.forInputStream.
+    --- @raises string "unimplemented"
+    function forInputStream(operation: ApiOperation, codec: Codec): AwsEventDecoderFactory
+        error("unimplemented")
+    end
+
+    --- The factory of the operation's output stream, as
+    --- AwsEventDecoderFactory.forOutputStream.
+    --- @raises string "unimplemented"
+    function forOutputStream(operation: ApiOperation, codec: Codec): AwsEventDecoderFactory
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function newEventDecoder(self): EventDecoder<AwsEventFrame>
+        error("unimplemented")
+    end
+
+    --- @raises string "unimplemented"
+    function newFrameDecoder(self): FrameDecoder<AwsEventFrame>
+        error("unimplemented")
+    end
+end

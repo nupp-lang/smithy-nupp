@@ -1,0 +1,21 @@
+--[[
+smithy.auth.features: the business metric feature IDs of a call, as
+Smithy-Java's client-core FeatureId and CallContext.FEATURE_IDS. They sit
+here so the credential chain, which may not import smithy.client, and the
+client, which re-exports the key as CallContext.FEATURE_IDS, write one set.
+]]
+module smithy.auth.features
+
+const {type ContextKey} = require("smithy.schema")
+const {Context} = require("smithy.schema")
+
+--- A business metric feature ID, as Smithy-Java's FeatureId. shortName is
+--- required, since a cross-module override of an interface default doesn't
+--- compile at the pinned compiler.
+export interface FeatureId
+    getShortName: function(self: FeatureId): string
+end
+
+--- The request context key of the feature IDs used with a call, by short
+--- name, as Smithy-Java's CallContext.FEATURE_IDS.
+export const FEATURE_IDS: ContextKey<{[string]: FeatureId}> = Context.key<{[string]: FeatureId}>("Feature IDs used with a request")

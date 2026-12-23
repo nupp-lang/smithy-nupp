@@ -39,21 +39,21 @@ export record SdkError is RetryInfo
     --- Returns whether a retry is safe, as Smithy-Java's CallException:
     --- a modeled error by its retryable trait, a transient status or a
     --- transport failure before any byte was sent.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-client-attempt-loop" until that task lands.
+    --- @raises string "unimplemented"
     function isRetrySafe(self): RetrySafety
-        error("unimplemented: smithy-nupp-rewrite-client-attempt-loop")
+        error("unimplemented")
     end
 
     --- Returns whether the failure is a throttle.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-client-attempt-loop" until that task lands.
+    --- @raises string "unimplemented"
     function isThrottle(self): boolean
-        error("unimplemented: smithy-nupp-rewrite-client-attempt-loop")
+        error("unimplemented")
     end
 
     --- Returns the delay the service asked for, in milliseconds, or nil.
-    --- @raises string "unimplemented: smithy-nupp-rewrite-client-attempt-loop" until that task lands.
+    --- @raises string "unimplemented"
     function retryAfterMs(self): integer?
-        error("unimplemented: smithy-nupp-rewrite-client-attempt-loop")
+        error("unimplemented")
     end
 end
 

@@ -2,20 +2,15 @@ local test = require("assert")
 const eventstream = require("smithy.eventstream")
 local suite = {}
 
--- The ten header type codes and a frame's fields, without calling a stub.
-function suite.headerTypesAndFrames(): nil
-    const codes: {string} = {}
-    for _, name in ipairs({"boolTrue", "boolFalse", "byte", "short", "integer", "long", "byteArray", "string", "timestamp", "uuid"}) do
-        codes[#codes + 1] = `${name}=${eventstream.HEADER_TYPES[name]}`
-    end
-    test.eq(table.concat(codes, ","), "boolTrue=0,boolFalse=1,byte=2,short=3,integer=4,long=5,byteArray=6,string=7,timestamp=8,uuid=9")
+-- A frame's and a header value's fields, without calling a stub.
+function suite.framesKeepTheirFields(): nil
     const frame = eventstream.AwsEventFrame(
         headers = {[":event-type"] = eventstream.HeaderValue(type = "string", value = "Records")},
         payload = "{}"
     )
-    test.eq(frame:unwrap().payload, "{}")
+    test.eq(frame.payload, "{}")
+    test.eq((frame.headers[":event-type"] as eventstream.HeaderValue).type, "string")
     test.eq((frame.headers[":event-type"] as eventstream.HeaderValue).value, "Records")
-    test.eq(eventstream.MAX_MESSAGE_BYTES, 16777216)
 end
 
 return suite

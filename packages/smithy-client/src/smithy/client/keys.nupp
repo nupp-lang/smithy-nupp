@@ -9,10 +9,10 @@ const {type ContextKey} = require("smithy.schema")
 const {Context} = require("smithy.schema")
 const endpoints = require("smithy.endpoints")
 const {type RetryToken} = require("smithy.retry")
+const {type FeatureId, FEATURE_IDS} = require("smithy.auth")
 
---- The keys of one call, as Smithy-Java's CallContext. Durations are
---- milliseconds; FEATURE_IDS holds the business metric feature IDs a call
---- emits, by ID.
+--- The keys of one call, as Smithy-Java's CallContext. FEATURE_IDS is
+--- smithy.auth's key, so the credential chain writes the same set.
 export const CallContext: {
     ENDPOINT: ContextKey<endpoints.Endpoint>,
     IDENTITY: ContextKey<any>,
@@ -20,8 +20,7 @@ export const CallContext: {
     RETRY_ATTEMPT: ContextKey<integer>,
     RETRY_MAX: ContextKey<integer>,
     RETRY_TOKEN: ContextKey<RetryToken>,
-    IDEMPOTENCY_TOKEN: ContextKey<string>,
-    FEATURE_IDS: ContextKey<{[string]: boolean}>,
+    FEATURE_IDS: ContextKey<{[string]: FeatureId}>,
 } = {
     ENDPOINT = Context.key<endpoints.Endpoint>("Endpoint of the request"),
     IDENTITY = Context.key<any>("Identity of the caller"),
@@ -29,11 +28,11 @@ export const CallContext: {
     RETRY_ATTEMPT = Context.key<integer>("Retry attempt"),
     RETRY_MAX = Context.key<integer>("Max retries"),
     RETRY_TOKEN = Context.key<RetryToken>("Retry token"),
-    IDEMPOTENCY_TOKEN = Context.key<string>("Idempotency token"),
-    FEATURE_IDS = Context.key<{[string]: boolean}>("Feature IDs used with a request"),
+    FEATURE_IDS = FEATURE_IDS,
 }
 
---- The keys of a client, as Smithy-Java's ClientContext.
+--- The keys of a client, as Smithy-Java's ClientContext. Durations are
+--- milliseconds.
 export const ClientContext: {
     APPLICATION_ID: ContextKey<string>,
     API_CALL_TIMEOUT: ContextKey<integer>,

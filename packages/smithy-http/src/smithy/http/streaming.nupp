@@ -1,7 +1,8 @@
 --[[
 smithy.http.streaming: the data stream rules of a call: when an attempt may
-resend its request body, and the validation of a streaming response
-checksum that ResponseChecksumPolicy.validate returns unvalidated.
+resend its request body, and the per-chunk validation of a streaming
+response whose chunks carry checksums, which ResponseChecksumPolicy.validate
+returns unvalidated.
 ]]
 module smithy.http.streaming
 
@@ -11,8 +12,9 @@ const {type ChecksumAlgorithm} = require("smithy.http.checksum")
 
 --- Returns whether an attempt may resend its request body: the body is
 --- replayable, or no byte of it was sent.
+--- @raises string "unimplemented"
 export function canReplay(transfer: TransferState): boolean
-    return transfer.bodyReplayable or not transfer.bodyTransmissionStarted
+    error("unimplemented")
 end
 
 --- The chunks of a response whose chunks carry checksums: each call returns
@@ -27,16 +29,7 @@ end
 --- before handing on any of its bytes, holding at most one chunk; a
 --- mismatch fails the read with a BodyError and delivers none of that
 --- chunk.
---- @raises string "unimplemented: smithy-nupp-rewrite-streaming-replay-checksums" until that task lands.
+--- @raises string "unimplemented"
 export function chunkedChecksumBody(chunks: ChecksummedChunks, algorithm: ChecksumAlgorithm, size: integer): StreamBody
-    error("unimplemented: smithy-nupp-rewrite-streaming-replay-checksums")
-end
-
---- Returns a stream body over body that checksums as it is read and fails
---- the read that reaches the end with a BodyError when the whole-body
---- checksum isn't expected, base64. Its bytes reach the caller before the
---- check, as Open items 1 of the streaming design says.
---- @raises string "unimplemented: smithy-nupp-rewrite-streaming-replay-checksums" until that task lands.
-export function streamChecksumBody(body: StreamBody, algorithm: ChecksumAlgorithm, expected: string): StreamBody
-    error("unimplemented: smithy-nupp-rewrite-streaming-replay-checksums")
+    error("unimplemented")
 end

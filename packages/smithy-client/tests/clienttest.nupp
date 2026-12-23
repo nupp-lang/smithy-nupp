@@ -5,36 +5,67 @@ local function quote(text: string): string
     return "'" .. text:gsub("'", "'\\''") .. "'"
 end
 
--- The probe of the architecture's D3: whether a static function may return
--- the pipeline as an owner whose cleanup is its close method, the form
--- Smithy-Java's ClientPipeline.of would take. The pinned compiler refuses it
--- with NUPP2131, so the pipeline keeps its constructor; when this test fails,
--- the compiler accepts the form and D3 is due for review.
-function suite.staticOwnerProbe(): nil
-    const source = io.open("tests/fixtures/staticowner/probe.nupp.in", "rb")
-    if source == nil then
-        error("cannot read the probe fixture")
+local function read(path: string): string
+    const file = io.open(path, "rb")
+    if file == nil then
+        error(`cannot read ${path}`)
     end
-    const text = source:read("*a") ?? ""
-    source:close()
-    -- build/ is the package's ignored output folder; it may exist already.
-    os.mkdir("build")
-    const copy = io.open("build/staticownerprobe.nupp", "wb")
-    if copy == nil then
-        error("cannot write the probe copy")
+    const text = file:read("*a") ?? ""
+    file:close()
+    return text
+end
+
+local function write(path: string, text: string): nil
+    const file = io.open(path, "wb")
+    if file == nil then
+        error(`cannot write ${path}`)
     end
-    copy:write(text)
-    copy:close()
+    file:write(text)
+    file:close()
+    return nil
+end
+
+-- Compiles file with the pinned compiler from directory, and returns
+-- whether it compiled and what the compiler printed.
+local function compile(directory: string, file: string): (boolean, string)
     const home = os.getenv("NUPP_HOME") as string
-    -- process-boundary: the probe is a compile, which only the compiler's own command runs.
-    const child = io.popen(`${quote(home .. "/bin/nupp")} check build/staticownerprobe.nupp 2>&1`, "r")
+    -- process-boundary: a compile probe runs the compiler's own check command.
+    const child = io.popen(`cd ${quote(directory)} && ${quote(home .. "/bin/nupp")} check ${quote(file)} 2>&1`, "r")
     if child == nil then
         error("cannot start the compiler")
     end
     const output = child:read("*a") ?? ""
     const ok = child:close()
-    test.eq(ok, nil)
+    return ok == true, output
+end
+
+-- Whether a static function may return the pipeline as an owner whose
+-- cleanup is its close method, the form Smithy-Java's ClientPipeline.of
+-- would take. The pinned compiler refuses it with NUPP2131, so the pipeline
+-- keeps its constructor; this test fails the day the compiler accepts it.
+function suite.staticOwnerProbe(): nil
+    -- build/ is the package's ignored output folder; it may exist already.
+    os.mkdir("build")
+    write("build/staticownerprobe.nupp", read("tests/fixtures/staticowner/probe.nupp.in"))
+    const compiled, output = compile(".", "build/staticownerprobe.nupp")
+    test.eq(compiled, false)
     test.contains(output, "NUPP2131")
+end
+
+-- Whether a record may override, from another module, an interface default
+-- whose body can't suspend. The pinned compiler refuses it with NUPP2118,
+-- so the client's interfaces make such members required, and the
+-- interceptor is a record of optional hooks; this test fails the day the
+-- compiler accepts it.
+function suite.interfaceDefaultProbe(): nil
+    os.mkdir("build")
+    os.mkdir("build/defaultprobe")
+    write("build/defaultprobe/nupp.lua", "return { include = { \".\" } }\n")
+    write("build/defaultprobe/probeiface.nupp", read("tests/fixtures/defaultoverride/probeiface.nupp.in"))
+    write("build/defaultprobe/probeimpl.nupp", read("tests/fixtures/defaultoverride/probeimpl.nupp.in"))
+    const compiled, output = compile("build/defaultprobe", "probeimpl.nupp")
+    test.eq(compiled, false)
+    test.contains(output, "NUPP2118")
 end
 
 return suite
